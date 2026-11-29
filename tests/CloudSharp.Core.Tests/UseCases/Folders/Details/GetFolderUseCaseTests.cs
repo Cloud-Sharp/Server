@@ -83,6 +83,20 @@ public sealed class GetFolderUseCaseTests
         Assert.That(result.Errors.Single(), Is.SameAs(failure));
     }
 
+    [Test]
+    public async Task ExecuteAsync_ShouldReturnDependencyUnavailableWithoutDependencies()
+    {
+        // Arrange
+        var useCase = new GetFolderUseCase();
+        var query = new GetFolderQuery(ReadContext(), PublicId(11));
+
+        // Act
+        var result = await useCase.ExecuteAsync(query);
+
+        // Assert
+        AssertError(result, ErrorCodes.Common.DependencyUnavailable);
+    }
+
     [TestCase(false, ErrorCodes.Content.InvalidReference, nameof(GetFolderQuery.FolderPublicId))]
     [TestCase(true, ErrorCodes.Mount.AuthorizationContextRequired, nameof(GetFolderQuery.Mount))]
     public async Task ExecuteAsync_ShouldReturnValidationErrorWithoutReading(

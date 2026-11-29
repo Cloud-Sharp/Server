@@ -323,6 +323,20 @@ public sealed class UpdateFolderUseCaseTests
         harness.AssertRolledBack();
     }
 
+    [Test]
+    public async Task ExecuteAsync_ShouldReturnDependencyUnavailableWithoutDependencies()
+    {
+        // Arrange
+        var useCase = new UpdateFolderUseCase();
+        var command = new UpdateFolderCommand(WriteContext(), PublicId(11), 7, new FolderNameChange("Renamed"));
+
+        // Act
+        var result = await useCase.ExecuteAsync(command);
+
+        // Assert
+        AssertError(result, ErrorCodes.Common.DependencyUnavailable);
+    }
+
     [TestCaseSource(nameof(InvalidCommands))]
     public async Task ExecuteAsync_ShouldReturnValidationErrorBeforeTransaction(
         UpdateFolderCommand command, string expectedCode, string property)

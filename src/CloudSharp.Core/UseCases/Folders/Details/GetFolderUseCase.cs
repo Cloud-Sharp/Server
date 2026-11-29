@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Folders.Dtos;
 using FluentResults;
@@ -11,12 +12,12 @@ public sealed class GetFolderUseCase : IUseCase<GetFolderQuery, FolderResultDto>
 
     public GetFolderUseCase() { }
 
-    internal GetFolderUseCase(IFolderReader folderReader)
+    public GetFolderUseCase(IFolderReader folderReader)
     {
         FolderReader = folderReader;
     }
 
-    public Task<Result<FolderResultDto>> ExecuteAsync(
+    public async Task<Result<FolderResultDto>> ExecuteAsync(
         GetFolderQuery query,
         CancellationToken cancellationToken = default)
     {
@@ -25,9 +26,30 @@ public sealed class GetFolderUseCase : IUseCase<GetFolderQuery, FolderResultDto>
         var validation = new GetFolderQueryValidator().Validate(query);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<FolderResultDto>());
+            return validation.ToFailureResult<FolderResultDto>();
         }
 
-        return Task.FromException<Result<FolderResultDto>>(new NotImplementedException());
+        if (FolderReader is null)
+        {
+            return Result.Fail<FolderResultDto>(CommonError.DependencyUnavailable());
+        }
+
+        var readResult = await FolderReader.ReadAsync(query.Mount.MountId, query.FolderPublicId, cancellationToken);
+        if (readResult.IsFailed)
+        {
+            return Result.Fail<FolderResultDto>(readResult.Errors);
+        }
+
+        var visibleResult = FolderUseCaseSupport.RequireVisible(
+            readResult.Value,
+            query.Mount,
+            query.FolderPublicId);
+        if (visibleResult.IsFailed)
+        {
+            return Result.Fail<FolderResultDto>(visibleResult.Errors);
+        }
+
+        var snapshot = visibleResult.Value;
+        return Result.Ok(FolderUseCaseSupport.ToResult(query.Mount, snapshot, snapshot.ParentFolderPublicId));
     }
 }

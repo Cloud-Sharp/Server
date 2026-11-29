@@ -121,6 +121,20 @@ public sealed class ListContentChildrenUseCaseTests
         Assert.That(result.Errors.Single(), Is.SameAs(failure));
     }
 
+    [Test]
+    public async Task ExecuteAsync_ShouldReturnDependencyUnavailableWithoutDependencies()
+    {
+        // Arrange
+        var useCase = new ListContentChildrenUseCase();
+        var query = new ListContentChildrenQuery(ReadContext());
+
+        // Act
+        var result = await useCase.ExecuteAsync(query);
+
+        // Assert
+        AssertError(result, ErrorCodes.Common.DependencyUnavailable);
+    }
+
     [TestCaseSource(nameof(InvalidQueries))]
     public async Task ExecuteAsync_ShouldReturnValidationErrorWithoutReading(
         ListContentChildrenQuery query, string expectedCode, string property)

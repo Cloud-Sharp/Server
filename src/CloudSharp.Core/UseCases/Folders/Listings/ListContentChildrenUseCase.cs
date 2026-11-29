@@ -1,5 +1,7 @@
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
+using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.UseCases.Folders.Dtos;
 using FluentResults;
 
@@ -12,7 +14,7 @@ public sealed class ListContentChildrenUseCase : IUseCase<ListContentChildrenQue
 
     public ListContentChildrenUseCase() { }
 
-    internal ListContentChildrenUseCase(
+    public ListContentChildrenUseCase(
         IFolderReader folderReader,
         IContentChildrenReader childrenReader)
     {
@@ -20,7 +22,7 @@ public sealed class ListContentChildrenUseCase : IUseCase<ListContentChildrenQue
         ChildrenReader = childrenReader;
     }
 
-    public Task<Result<ContentChildrenPageDto>> ExecuteAsync(
+    public async Task<Result<ContentChildrenPageDto>> ExecuteAsync(
         ListContentChildrenQuery query,
         CancellationToken cancellationToken = default)
     {
@@ -29,9 +31,46 @@ public sealed class ListContentChildrenUseCase : IUseCase<ListContentChildrenQue
         var validation = new ListContentChildrenQueryValidator().Validate(query);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<ContentChildrenPageDto>());
+            return validation.ToFailureResult<ContentChildrenPageDto>();
         }
 
-        return Task.FromException<Result<ContentChildrenPageDto>>(new NotImplementedException());
+        if (FolderReader is null || ChildrenReader is null)
+        {
+            return Result.Fail<ContentChildrenPageDto>(CommonError.DependencyUnavailable());
+        }
+
+        long? parentFolderId = null;
+        if (query.FolderPublicId is { } folderPublicId)
+        {
+            var readResult = await FolderReader.ReadAsync(query.Mount.MountId, folderPublicId, cancellationToken);
+            if (readResult.IsFailed)
+            {
+                return Result.Fail<ContentChildrenPageDto>(readResult.Errors);
+            }
+
+            var visibleResult = FolderUseCaseSupport.RequireVisible(readResult.Value, query.Mount, folderPublicId);
+            if (visibleResult.IsFailed)
+            {
+                return Result.Fail<ContentChildrenPageDto>(visibleResult.Errors);
+            }
+
+            var parent = visibleResult.Value.Folder;
+            if (parent.Status != ContentLifecycleStatus.Active)
+            {
+                return Result.Fail<ContentChildrenPageDto>(FolderUseCaseSupport.InvalidStatus());
+            }
+
+            parentFolderId = parent.Id;
+        }
+
+        return await ChildrenReader.ReadAsync(
+            query.Mount.MountId,
+            parentFolderId,
+            query.Cursor,
+            query.Limit,
+            query.Type,
+            query.Sort,
+            query.Descending,
+            cancellationToken);
     }
 }

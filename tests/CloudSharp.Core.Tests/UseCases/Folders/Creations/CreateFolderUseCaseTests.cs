@@ -194,6 +194,20 @@ public sealed class CreateFolderUseCaseTests
         harness.AssertRolledBack();
     }
 
+    [Test]
+    public async Task ExecuteAsync_ShouldReturnDependencyUnavailableWithoutDependencies()
+    {
+        // Arrange
+        var useCase = new CreateFolderUseCase();
+        var command = new CreateFolderCommand(WriteContext(), null, "Documents");
+
+        // Act
+        var result = await useCase.ExecuteAsync(command);
+
+        // Assert
+        AssertError(result, ErrorCodes.Common.DependencyUnavailable);
+    }
+
     [TestCase(null)]
     [TestCase("  ")]
     [TestCase(" . ")]
