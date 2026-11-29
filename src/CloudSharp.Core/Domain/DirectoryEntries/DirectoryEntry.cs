@@ -141,6 +141,36 @@ internal sealed class DirectoryEntry
         return ApplyChange(now, () => ParentFolderId = parentFolderId, hasChange: ParentFolderId != parentFolderId);
     }
 
+    internal Result UpdateNameAndParent(string? name, long? parentFolderId, DateTimeOffset now)
+    {
+        if (Status != ContentLifecycleStatus.Active)
+        {
+            return InvalidStatus(ContentLifecycleStatus.Active);
+        }
+
+        if (parentFolderId is <= 0)
+        {
+            return InvalidReference("Parent folder id must be positive when supplied.");
+        }
+
+        var newName = Name;
+        if (name is not null)
+        {
+            newName = name.Trim();
+            var validation = NameValidator.Validate(newName);
+            if (!validation.IsValid)
+            {
+                return validation.ToFailureResult();
+            }
+        }
+
+        return ApplyChange(now, () =>
+        {
+            SetName(newName);
+            ParentFolderId = parentFolderId;
+        }, hasChange: newName != Name || ParentFolderId != parentFolderId);
+    }
+
     internal Result BeginTrash(long operationId, DateTimeOffset now) =>
         BeginOperation(ContentLifecycleStatus.Active, ContentLifecycleStatus.Trashing, operationId, now);
 

@@ -112,6 +112,7 @@ public static class ErrorCodes
 
     public static class Mount
     {
+        public const string Archived = "MOUNT_ARCHIVED";
         public const string PublicIdInvalid = "MOUNT_PUBLIC_ID_INVALID";
         public const string SpaceIdInvalid = "MOUNT_SPACE_ID_INVALID";
         public const string NameInvalid = "MOUNT_NAME_INVALID";
@@ -133,13 +134,20 @@ public static class ErrorCodes
     {
         public const string InvalidReference = "CONTENT_INVALID_REFERENCE";
         public const string InvalidState = "CONTENT_INVALID_STATE";
+        public const string ListLimitInvalid = "CONTENT_LIST_LIMIT_INVALID";
+        public const string ListSortInvalid = "CONTENT_LIST_SORT_INVALID";
+        public const string ListTypeInvalid = "CONTENT_LIST_TYPE_INVALID";
+        public const string NameConflict = "CONTENT_NAME_CONFLICT";
         public const string NameInvalid = "CONTENT_NAME_INVALID";
     }
 
     public static class Folder
     {
+        public const string ChangesRequired = "FOLDER_CHANGES_REQUIRED";
         public const string Cycle = "FOLDER_CYCLE";
+        public const string ExpectedVersionInvalid = "FOLDER_EXPECTED_VERSION_INVALID";
         public const string InvalidStatus = "FOLDER_INVALID_STATUS";
+        public const string NameConflict = "FOLDER_NAME_CONFLICT";
     }
 
     public static class File

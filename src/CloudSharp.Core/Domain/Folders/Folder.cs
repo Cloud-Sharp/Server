@@ -54,6 +54,11 @@ public sealed class Folder
             ? Result.Fail(new ContentError(ErrorCodes.Folder.Cycle, "A folder cannot be its own parent."))
             : _entry.MoveTo(parentFolderId, now);
 
+    public Result UpdateNameAndParent(string? name, long? parentFolderId, DateTimeOffset now) =>
+        Id > 0 && parentFolderId == Id
+            ? Result.Fail(new ContentError(ErrorCodes.Folder.Cycle, "A folder cannot be its own parent."))
+            : _entry.UpdateNameAndParent(name, parentFolderId, now);
+
     public Result BeginTrash(long operationId, DateTimeOffset now) => _entry.BeginTrash(operationId, now);
 
     public Result MarkTrashed(DateTimeOffset now) => _entry.MarkTrashed(now);

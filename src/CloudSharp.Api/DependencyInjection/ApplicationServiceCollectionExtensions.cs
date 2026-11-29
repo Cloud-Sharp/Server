@@ -21,6 +21,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddUserServices();
         services.AddSpaceServices();
         services.AddMountServices();
+        services.AddFolderServices();
         services.AddMembershipServices();
         services.AddInviteServices();
 

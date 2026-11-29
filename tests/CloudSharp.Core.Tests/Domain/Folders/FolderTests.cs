@@ -62,4 +62,44 @@ public sealed class FolderTests
         Assert.That(folder.ParentFolderId, Is.Null);
         Assert.That(folder.Version, Is.EqualTo(7));
     }
+
+    [Test]
+    public void UpdateNameAndParent_ShouldPreserveStateForInvalidParent()
+    {
+        var folder = Folder.Reconstitute(
+            3, Guid.CreateVersion7(Now), 1, 2, 5, 4, "Reports", "REPORTS",
+            ContentLifecycleStatus.Active, null, 7, Now, Now.AddMinutes(1), null, null);
+
+        var result = folder.UpdateNameAndParent("Renamed", 0, Now.AddMinutes(2));
+
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors[0].Metadata["ErrorCode"], Is.EqualTo(ErrorCodes.Content.InvalidReference));
+        Assert.Multiple(() =>
+        {
+            Assert.That(folder.Name, Is.EqualTo("Reports"));
+            Assert.That(folder.ParentFolderId, Is.EqualTo(5));
+            Assert.That(folder.Version, Is.EqualTo(7));
+            Assert.That(folder.UpdatedAt, Is.EqualTo(Now.AddMinutes(1)));
+        });
+    }
+
+    [Test]
+    public void UpdateNameAndParent_ShouldPreserveStateForInvalidTimestamp()
+    {
+        var folder = Folder.Reconstitute(
+            3, Guid.CreateVersion7(Now), 1, 2, 5, 4, "Reports", "REPORTS",
+            ContentLifecycleStatus.Active, null, 7, Now, Now.AddMinutes(1), null, null);
+
+        var result = folder.UpdateNameAndParent("Renamed", 6, Now);
+
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors[0].Metadata["ErrorCode"], Is.EqualTo(ErrorCodes.Content.InvalidState));
+        Assert.Multiple(() =>
+        {
+            Assert.That(folder.Name, Is.EqualTo("Reports"));
+            Assert.That(folder.ParentFolderId, Is.EqualTo(5));
+            Assert.That(folder.Version, Is.EqualTo(7));
+            Assert.That(folder.UpdatedAt, Is.EqualTo(Now.AddMinutes(1)));
+        });
+    }
 }
