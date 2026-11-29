@@ -129,6 +129,37 @@ public static class ErrorCodes
         public const string AuthorizationContextRequired = "MOUNT_AUTHORIZATION_CONTEXT_REQUIRED";
     }
 
+    public static class Content
+    {
+        public const string InvalidReference = "CONTENT_INVALID_REFERENCE";
+        public const string InvalidState = "CONTENT_INVALID_STATE";
+        public const string NameInvalid = "CONTENT_NAME_INVALID";
+    }
+
+    public static class Folder
+    {
+        public const string Cycle = "FOLDER_CYCLE";
+        public const string InvalidStatus = "FOLDER_INVALID_STATUS";
+    }
+
+    public static class File
+    {
+        public const string InvalidStatus = "FILE_INVALID_STATUS";
+        public const string MetadataInvalid = "FILE_METADATA_INVALID";
+        public const string Quarantined = "FILE_QUARANTINED";
+        public const string StorageInvalid = "FILE_STORAGE_INVALID";
+    }
+
+    public static class Tag
+    {
+        public const string NameInvalid = "TAG_NAME_INVALID";
+        public const string InvalidColor = "TAG_INVALID_COLOR";
+        public const string InvalidStatus = "TAG_INVALID_STATUS";
+        public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
+        public const string FileTagInvalid = "FILE_TAG_INVALID";
+        public const string AutoAnalysisRequired = "AUTO_TAG_ANALYSIS_REQUIRED";
+    }
+
     public static class Session
     {
         public const string TokenHashInvalid = "TOKEN_HASH_INVALID";
