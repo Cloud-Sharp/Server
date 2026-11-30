@@ -152,6 +152,8 @@ public static class ErrorCodes
 
     public static class File
     {
+        public const string ChangesRequired = "FILE_CHANGES_REQUIRED";
+        public const string ExpectedVersionInvalid = "FILE_EXPECTED_VERSION_INVALID";
         public const string InvalidStatus = "FILE_INVALID_STATUS";
         public const string MetadataInvalid = "FILE_METADATA_INVALID";
         public const string Quarantined = "FILE_QUARANTINED";
