@@ -156,6 +156,7 @@ public static class ErrorCodes
         public const string ExpectedVersionInvalid = "FILE_EXPECTED_VERSION_INVALID";
         public const string InvalidStatus = "FILE_INVALID_STATUS";
         public const string MetadataInvalid = "FILE_METADATA_INVALID";
+        public const string NameConflict = "FILE_NAME_CONFLICT";
         public const string Quarantined = "FILE_QUARANTINED";
         public const string StorageInvalid = "FILE_STORAGE_INVALID";
     }
