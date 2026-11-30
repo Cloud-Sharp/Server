@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using FluentResults;
@@ -7,10 +8,13 @@ namespace CloudSharp.Core.UseCases.Files.Details;
 
 public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
 {
+    private IFileReader? FileReader { get; }
+    private IFileAnnotationReader? AnnotationReader { get; }
+    private IMalwareScanPolicyReader? ScanPolicyReader { get; }
+
     public GetFileUseCase() { }
 
-    // 업무 구현 전 테스트에서 조회 의존성을 전달할 수 있는 진입점이다.
-    internal GetFileUseCase(
+    public GetFileUseCase(
         IFileReader fileReader,
         IFileAnnotationReader annotationReader,
         IMalwareScanPolicyReader scanPolicyReader)
@@ -18,9 +22,12 @@ public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
         ArgumentNullException.ThrowIfNull(fileReader);
         ArgumentNullException.ThrowIfNull(annotationReader);
         ArgumentNullException.ThrowIfNull(scanPolicyReader);
+        FileReader = fileReader;
+        AnnotationReader = annotationReader;
+        ScanPolicyReader = scanPolicyReader;
     }
 
-    public Task<Result<FileResultDto>> ExecuteAsync(
+    public async Task<Result<FileResultDto>> ExecuteAsync(
         GetFileQuery query,
         CancellationToken cancellationToken = default)
     {
@@ -29,9 +36,39 @@ public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
         var validation = new GetFileQueryValidator().Validate(query);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<FileResultDto>());
+            return validation.ToFailureResult<FileResultDto>();
         }
 
-        throw new NotImplementedException();
+        if (FileReader is null || AnnotationReader is null || ScanPolicyReader is null)
+        {
+            return Result.Fail<FileResultDto>(CommonError.DependencyUnavailable());
+        }
+
+        var readResult = await FileReader.ReadAsync(
+            query.Mount.MountId,
+            query.FilePublicId,
+            cancellationToken);
+        if (readResult.IsFailed)
+        {
+            return Result.Fail<FileResultDto>(readResult.Errors);
+        }
+
+        var visibleResult = FileUseCaseSupport.RequireVisible(
+            readResult.Value,
+            query.Mount,
+            query.FilePublicId);
+        if (visibleResult.IsFailed)
+        {
+            return Result.Fail<FileResultDto>(visibleResult.Errors);
+        }
+
+        var snapshot = visibleResult.Value;
+        return await FileUseCaseSupport.ReadResultAsync(
+            query.Mount,
+            snapshot,
+            snapshot.ParentFolderPublicId,
+            AnnotationReader,
+            ScanPolicyReader,
+            cancellationToken);
     }
 }
