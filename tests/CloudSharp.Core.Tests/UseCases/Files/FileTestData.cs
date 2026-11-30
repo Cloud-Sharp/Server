@@ -21,14 +21,14 @@ internal static class FileTestData
         ContentLifecycleStatus status = ContentLifecycleStatus.Active,
         FileScanStatus scanStatus = FileScanStatus.Pending,
         long mountId = MountId,
-        string? checksum = Checksum)
+        string? checksum = Checksum,
+        DateTimeOffset? malwareReleasedAt = null)
     {
         var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         var file = File.Reconstitute(
             id, PublicId(450_000 + id), SpaceId, mountId, parent?.Folder.Id, ActorUserId,
             name, name.ToUpperInvariant(), "test-storage", $"objects/{id}",
-            204800, "application/pdf", checksum, status, scanStatus,
-            scanStatus == FileScanStatus.Malicious ? FileAccessStatus.Quarantined : FileAccessStatus.Available,
+            204800, "application/pdf", checksum, status, scanStatus, malwareReleasedAt,
             status == ContentLifecycleStatus.Active ? null : 900,
             19, Now.AddDays(-3), Now.AddDays(-1),
             wasTrashed ? Now.AddDays(-2) : null, status == ContentLifecycleStatus.Purged ? Now.AddDays(-1) : null);
@@ -39,8 +39,21 @@ internal static class FileTestData
         File.Reconstitute(
             file.Id, file.PublicId, file.SpaceId, file.MountId, file.ParentFolderId, file.CreatedByUserId,
             file.Name, file.NormalizedName, file.StorageProvider, file.StorageObjectKey,
-            file.SizeBytes, file.MimeType, file.Sha256Checksum, file.LifecycleStatus, file.ScanStatus, file.AccessStatus,
+            file.SizeBytes, file.MimeType, file.Sha256Checksum, file.LifecycleStatus, file.ScanStatus, file.MalwareReleasedAt,
             file.TrashOperationId, file.Version, file.CreatedAt, file.UpdatedAt, file.TrashedAt, file.PurgedAt);
+}
+
+internal sealed class RecordingMalwareScanPolicyReader(MalwareScanPolicy? policy = null) : IMalwareScanPolicyReader
+{
+    public MalwareScanPolicy Policy { get; set; } = policy ?? MalwareScanPolicy.Default;
+    public int ReadCount { get; private set; }
+    public IError? Failure { get; set; }
+
+    public Task<Result<MalwareScanPolicy>> ReadAsync(CancellationToken cancellationToken = default)
+    {
+        ReadCount++;
+        return Task.FromResult(Failure is { } failure ? Result.Fail<MalwareScanPolicy>(failure) : Result.Ok(Policy));
+    }
 }
 
 internal sealed class RecordingFileReader(params FileReadSnapshot[] snapshots) : IFileReader

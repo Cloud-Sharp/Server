@@ -283,7 +283,7 @@ Redis Pub/Sub은 durable job에 사용하지 않는다. Worker는 pending reclai
 - 로그인, 공개 공유, 사용자 API, MCP API에 주체별 rate limit을 적용한다.
 - 파일명, MIME, `Content-Disposition`, preview를 서버 기준으로 sanitize한다.
 - HTML·SVG 같은 active content는 attachment 또는 sandboxed preview로 제한한다.
-- 악성 또는 미검사 정책 대상 파일은 quarantine하고 다운로드·공유를 차단한다.
+- 바이러스 스캔은 선택 기능이다. 켜져 있으면 악성 판정 파일을 시스템 어드민이 정한 대응 단계(경고·제한·격리)에 따라 제한하고, 시스템 어드민은 파일별로 격리를 해제할 수 있다. [바이러스 스캔 정책](decisions/virus-scan-policy.md)
 - Local FS adapter는 path traversal과 symbolic link를 통한 root 탈출을 차단한다.
 - CI의 dependency, container, secret scan에서 미해결 Critical/High 취약점을 차단한다.
 
@@ -430,5 +430,5 @@ Production Compose, migration·rollback runbook, dashboard·alert, 보안·부�
 | Outbox | 업무 DB commit과 이벤트 기록을 같은 트랜잭션으로 묶는 패턴 |
 | Redis Streams | Consumer Group과 pending recovery를 지원하는 durable 작업 전달 채널 |
 | Reconciliation | DB와 storage·queue 상태를 비교해 불일치를 탐지·복구하는 작업 |
-| Quarantine | 안전성 검증에 실패했거나 확인이 필요한 파일의 접근 차단 상태 |
+| Quarantine | 바이러스 스캔이 켜져 있을 때 악성 판정 파일의 다운로드·미리보기·공유를 모두 막는 대응 단계. 시스템 어드민이 파일별로 해제할 수 있다 |
 | Vertical slice | 한 기능을 Core부터 API·테스트·계약·운영까지 종단 간 완성하는 작업 단위 |

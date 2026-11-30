@@ -21,10 +21,12 @@ public sealed class UpdateFileUseCaseTests
         FileParentChange? parentChange,
         string expectedName,
         FolderReadSnapshot? expectedParent,
-        FileScanStatus scanStatus)
+        FileScanStatus scanStatus,
+        FileAccessStatus expectedAccessStatus)
     {
         // Arrange
         var harness = new FileUpdateTestHarness();
+        harness.ScanPolicy.Policy = new MalwareScanPolicy(true, MalwareResponseLevel.Quarantine);
         var parent = Snapshot(21);
         var destination = Snapshot(22);
         var stored = StoredFile(parent: parent, scanStatus: scanStatus);
@@ -45,7 +47,7 @@ public sealed class UpdateFileUseCaseTests
         Assert.That(changed.Name, Is.EqualTo(expectedName));
         Assert.That(changed.ParentFolderPublicId, Is.EqualTo(expectedParent?.Folder.PublicId));
         Assert.That(changed.UpdatedAt, Is.EqualTo(harness.Clock.UtcNow));
-        Assert.That(changed.AccessStatus, Is.EqualTo(original.AccessStatus));
+        Assert.That(changed.AccessStatus, Is.EqualTo(expectedAccessStatus));
         Assert.That(changed.MimeType, Is.EqualTo(original.MimeType));
         Assert.That(changed.Sha256Checksum, Is.EqualTo(original.Sha256Checksum));
 
@@ -58,7 +60,7 @@ public sealed class UpdateFileUseCaseTests
         Assert.That(update.File.StorageProvider, Is.EqualTo(original.StorageProvider));
         Assert.That(update.File.StorageObjectKey, Is.EqualTo(original.StorageObjectKey));
         Assert.That(update.File.ScanStatus, Is.EqualTo(original.ScanStatus));
-        Assert.That(update.File.AccessStatus, Is.EqualTo(original.AccessStatus));
+        Assert.That(update.File.MalwareReleasedAt, Is.EqualTo(original.MalwareReleasedAt));
 
         Assert.That(harness.Locks.Single(), Is.EqualTo((harness.Context.MountId, ContentTreeLockMode.Shared, 0, 0)));
         Assert.That(harness.SpaceReader.Reads.Single(), Is.EqualTo((harness.Context.Space.SpacePublicId, harness.Context.Space.UserId)));
@@ -414,12 +416,15 @@ public sealed class UpdateFileUseCaseTests
     {
         var parent = Snapshot(21);
         var destination = Snapshot(22);
-        yield return new TestCaseData(new FileNameChange("REPORT.pdf"), null, "REPORT.pdf", parent, FileScanStatus.Pending)
+        yield return new TestCaseData(new FileNameChange("REPORT.pdf"), null, "REPORT.pdf", parent, FileScanStatus.Pending,
+                FileAccessStatus.Available)
             .SetName("{m}(case-only rename preserves parent)");
-        yield return new TestCaseData(null, new FileParentChange(null), FileName, null, FileScanStatus.Pending)
+        yield return new TestCaseData(null, new FileParentChange(null), FileName, null, FileScanStatus.Pending,
+                FileAccessStatus.Available)
             .SetName("{m}(explicit null parent moves file to root)");
         yield return new TestCaseData(new FileNameChange(" Annual.txt "), new FileParentChange(destination.Folder.PublicId),
-            "Annual.txt", destination, FileScanStatus.Malicious).SetName("{m}(rename and move quarantined file)");
+                "Annual.txt", destination, FileScanStatus.Malicious, FileAccessStatus.Quarantined)
+            .SetName("{m}(rename and move malicious file keeps quarantine)");
     }
 
     private static IEnumerable<TestCaseData> UnresolvedDestinations()

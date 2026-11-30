@@ -3,3 +3,4 @@
 Non-architectural decision records (product / process).
 
 - [관리자 우회 감사](api-admin-bypass-audit.md)
+- [바이러스 스캔 정책](virus-scan-policy.md)

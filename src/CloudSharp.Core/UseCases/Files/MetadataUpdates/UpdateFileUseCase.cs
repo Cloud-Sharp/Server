@@ -21,6 +21,7 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
         IContentNameConflictReader nameConflictReader,
         IFileWriter fileWriter,
         IFileAnnotationReader annotationReader,
+        IMalwareScanPolicyReader scanPolicyReader,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock)
@@ -33,6 +34,7 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
         ArgumentNullException.ThrowIfNull(nameConflictReader);
         ArgumentNullException.ThrowIfNull(fileWriter);
         ArgumentNullException.ThrowIfNull(annotationReader);
+        ArgumentNullException.ThrowIfNull(scanPolicyReader);
         ArgumentNullException.ThrowIfNull(unitOfWork);
         ArgumentNullException.ThrowIfNull(transactionExecutor);
         ArgumentNullException.ThrowIfNull(clock);

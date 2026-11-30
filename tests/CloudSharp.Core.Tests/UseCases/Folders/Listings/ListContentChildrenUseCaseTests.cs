@@ -4,6 +4,7 @@ using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.UseCases.Files.Dtos;
 using CloudSharp.Core.UseCases.Folders.Dtos;
 using CloudSharp.Core.UseCases.Folders.Listings;
 using FluentResults;
@@ -24,7 +25,7 @@ public sealed class ListContentChildrenUseCaseTests
         var folder = new FolderChildDto(PublicId(1), null, "Documents", ContentLifecycleStatus.Trashing, Now);
         var file = new FileChildDto(
             PublicId(2), null, "report.pdf", ContentLifecycleStatus.Active, Now, 2048, "application/pdf",
-            FileScanStatus.Passed, FileAccessStatus.Available, "AVAILABLE", []);
+            FileScanStatus.Passed, FileAccessStatus.Available, FilePreviewStatus.Available, []);
         var folderReader = new RecordingFolderReader();
         var childrenReader = new RecordingChildrenReader(new ContentChildrenPageDto([folder, file], "next-position"));
 

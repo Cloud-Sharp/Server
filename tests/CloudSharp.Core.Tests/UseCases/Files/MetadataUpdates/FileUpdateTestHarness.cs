@@ -33,6 +33,7 @@ internal sealed class FileUpdateTestHarness : IContentTreeLock, IFolderAncestryR
     public RecordingFileReader FileReader { get; } = new();
     public RecordingFolderReader FolderReader { get; } = new();
     public RecordingFileAnnotationReader Annotations { get; }
+    public RecordingMalwareScanPolicyReader ScanPolicy { get; } = new();
     public FakeUnitOfWork UnitOfWork { get; }
     public FakeTransactionExecutor TransactionExecutor { get; }
     public FakeClock Clock { get; } = new(Now);
@@ -47,7 +48,7 @@ internal sealed class FileUpdateTestHarness : IContentTreeLock, IFolderAncestryR
 
     public UpdateFileUseCase UseCase =>
         new(this, SpaceReader, FileReader, FolderReader, this, this, this,
-            Annotations, UnitOfWork, TransactionExecutor, Clock);
+            Annotations, ScanPolicy, UnitOfWork, TransactionExecutor, Clock);
 
     public void SeedFolder(FolderReadSnapshot snapshot, params FolderReadSnapshot[] ancestors)
     {
@@ -73,6 +74,7 @@ internal sealed class FileUpdateTestHarness : IContentTreeLock, IFolderAncestryR
         Assert.That(AncestryReads, Is.Empty);
         Assert.That(ConflictChecks, Is.Empty);
         Assert.That(Annotations.Reads, Is.Empty);
+        Assert.That(ScanPolicy.ReadCount, Is.Zero);
         AssertNoWrites();
         Assert.That(TransactionExecutor.CommitCount, Is.Zero);
         Assert.That(TransactionExecutor.RollbackCount, Is.Zero);
