@@ -4,6 +4,7 @@ using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using FluentResults;
 
@@ -34,6 +35,7 @@ internal static class FileUseCaseSupport
         AuthorizedMountContext mount,
         FileReadSnapshot snapshot,
         Guid? parentFolderPublicId,
+        IReadOnlyList<ContentAncestorDto> ancestors,
         IFileAnnotationReader annotationReader,
         IMalwareScanPolicyReader scanPolicyReader,
         CancellationToken cancellationToken)
@@ -51,9 +53,7 @@ internal static class FileUseCaseSupport
             return Result.Fail<FileResultDto>(scanPolicyResult.Errors);
         }
 
-        var annotations = annotationsResult.Value.TryGetValue(file.Id, out var value)
-            ? value
-            : EmptyAnnotations;
+        var annotations = GetAnnotationsOrEmpty(annotationsResult.Value, file.Id);
         var accessStatus = file.GetAccessStatus(scanPolicyResult.Value);
         var preview = FilePreviewPolicy.Evaluate(file.LifecycleStatus, accessStatus, annotations);
         var aiMetadata = accessStatus is FileAccessStatus.Restricted or FileAccessStatus.Quarantined
@@ -68,6 +68,7 @@ internal static class FileUseCaseSupport
                 mount.Space.SpacePublicId,
                 mount.MountPublicId,
                 parentFolderPublicId,
+                ancestors,
                 file.Name,
                 file.SizeBytes,
                 file.MimeType,
@@ -105,7 +106,12 @@ internal static class FileUseCaseSupport
             : Result.Fail<T>(materialized);
     }
 
-    private static IReadOnlyList<FileTagDto> ProjectTags(IEnumerable<FileTagReadSnapshot> tags) =>
+    internal static FileAnnotationSnapshot GetAnnotationsOrEmpty(
+        IReadOnlyDictionary<long, FileAnnotationSnapshot> annotations,
+        long fileId) =>
+        annotations.TryGetValue(fileId, out var value) ? value : EmptyAnnotations;
+
+    internal static IReadOnlyList<FileTagDto> ProjectTags(IEnumerable<FileTagReadSnapshot> tags) =>
         tags.GroupBy(tag => tag.TagPublicId)
             .Select(group => group.FirstOrDefault(tag => tag.Source == FileTagSource.Manual)
                 ?? group.OrderByDescending(tag => tag.Confidence).First())

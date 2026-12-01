@@ -1,9 +1,10 @@
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Folders;
 using CloudSharp.Core.UseCases.Mounts;
 using FluentValidation;
 
-namespace CloudSharp.Core.UseCases.Folders.Listings;
+namespace CloudSharp.Core.UseCases.Contents.Listings;
 
 /// <summary>
 /// FILES_READ 인가를 받은 위치의 하위 항목을 조회한다. FolderPublicId가 null이면 Mount 최상위다.
@@ -14,16 +15,9 @@ public sealed record ListContentChildrenQuery(
     Guid? FolderPublicId = null,
     string? Cursor = null,
     int Limit = 50,
-    ContentChildrenType Type = ContentChildrenType.All,
+    ContentEntryTypeFilter Type = ContentEntryTypeFilter.All,
     ContentChildrenSort Sort = ContentChildrenSort.UpdatedAt,
     bool Descending = true);
-
-public enum ContentChildrenType
-{
-    All = 1,
-    File,
-    Folder,
-}
 
 public enum ContentChildrenSort
 {
@@ -40,15 +34,8 @@ internal sealed class ListContentChildrenQueryValidator : AbstractValidator<List
         RuleFor(query => query.FolderPublicId).ValidateOptionalFolderPublicId();
         RuleFor(query => query.Cursor).ValidateCursor();
 
-        RuleFor(query => query.Limit)
-            .InclusiveBetween(1, 100)
-            .WithErrorCode(ErrorCodes.Content.ListLimitInvalid)
-            .WithMessage("Limit must be between 1 and 100.");
-
-        RuleFor(query => query.Type)
-            .IsInEnum()
-            .WithErrorCode(ErrorCodes.Content.ListTypeInvalid)
-            .WithMessage("Type must be ALL, FILE or FOLDER.");
+        RuleFor(query => query.Limit).RequireContentPageLimit();
+        RuleFor(query => query.Type).RequireContentEntryType();
 
         RuleFor(query => query.Sort)
             .IsInEnum()

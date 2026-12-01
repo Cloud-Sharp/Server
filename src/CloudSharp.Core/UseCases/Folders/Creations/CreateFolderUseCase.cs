@@ -85,6 +85,7 @@ public sealed class CreateFolderUseCase : IUseCase<CreateFolderCommand, FolderRe
         }
 
         FolderReadSnapshot? parent = null;
+        IReadOnlyList<FolderAncestor> parentChain = [];
         if (command.ParentFolderPublicId is { } parentPublicId)
         {
             var readResult = await FolderReader!.ReadAsync(
@@ -115,6 +116,13 @@ public sealed class CreateFolderUseCase : IUseCase<CreateFolderCommand, FolderRe
             {
                 return Result.Fail<FolderResultDto>(ancestryResult.Errors);
             }
+
+            if (!FolderDepthPolicy.CanCreateUnder(ancestryResult.Value.Count))
+            {
+                return Result.Fail<FolderResultDto>(FolderUseCaseSupport.DepthExceeded());
+            }
+
+            parentChain = ancestryResult.Value;
         }
 
         var normalizedName = command.Name.Trim().ToUpperInvariant();
@@ -162,6 +170,7 @@ public sealed class CreateFolderUseCase : IUseCase<CreateFolderCommand, FolderRe
         return Result.Ok(FolderUseCaseSupport.ToResult(
             command.Mount,
             new FolderReadSnapshot(folder, parent?.Folder.PublicId),
-            parent?.Folder.PublicId));
+            parent?.Folder.PublicId,
+            ContentUseCaseSupport.ToAncestors(parentChain)));
     }
 }

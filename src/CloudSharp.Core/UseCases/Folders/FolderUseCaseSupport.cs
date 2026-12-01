@@ -2,6 +2,7 @@ using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Folders.Dtos;
 using FluentResults;
 
@@ -82,13 +83,18 @@ internal static class FolderUseCaseSupport
     internal static ContentError Cycle() =>
         new(ErrorCodes.Folder.Cycle, "A folder cannot be moved to itself or its descendant.");
 
+    internal static ContentError DepthExceeded() =>
+        new(ErrorCodes.Folder.DepthExceeded,
+            $"Folders cannot be nested deeper than {FolderDepthPolicy.MaxDepth} levels.");
+
     internal static ContentError NameConflict() =>
         new(ErrorCodes.Folder.NameConflict, "The destination already contains an entry with this name.");
 
     internal static FolderResultDto ToResult(
         AuthorizedMountContext mount,
         FolderReadSnapshot snapshot,
-        Guid? parentFolderPublicId)
+        Guid? parentFolderPublicId,
+        IReadOnlyList<ContentAncestorDto> ancestors)
     {
         var folder = snapshot.Folder;
         return new FolderResultDto(
@@ -97,6 +103,7 @@ internal static class FolderUseCaseSupport
                 mount.Space.SpacePublicId,
                 mount.MountPublicId,
                 parentFolderPublicId,
+                ancestors,
                 folder.Name,
                 folder.Status,
                 folder.CreatedAt,

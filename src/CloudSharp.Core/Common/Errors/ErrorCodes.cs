@@ -139,12 +139,23 @@ public static class ErrorCodes
         public const string ListTypeInvalid = "CONTENT_LIST_TYPE_INVALID";
         public const string NameConflict = "CONTENT_NAME_CONFLICT";
         public const string NameInvalid = "CONTENT_NAME_INVALID";
+        public const string SearchConditionRequired = "CONTENT_SEARCH_CONDITION_REQUIRED";
+        public const string SearchCriteriaRequired = "CONTENT_SEARCH_CRITERIA_REQUIRED";
+        public const string SearchLifecycleStatusInvalid = "CONTENT_SEARCH_LIFECYCLE_STATUS_INVALID";
+        public const string SearchRelevanceDirectionInvalid = "CONTENT_SEARCH_RELEVANCE_DIRECTION_INVALID";
+        public const string SearchRelevanceTextRequired = "CONTENT_SEARCH_RELEVANCE_TEXT_REQUIRED";
+        public const string SearchTagCountInvalid = "CONTENT_SEARCH_TAG_COUNT_INVALID";
+        public const string SearchTagPublicIdInvalid = "CONTENT_SEARCH_TAG_PUBLIC_ID_INVALID";
+        public const string SearchTagPublicIdsRequired = "CONTENT_SEARCH_TAG_PUBLIC_IDS_REQUIRED";
+        public const string SearchTermCountInvalid = "CONTENT_SEARCH_TERM_COUNT_INVALID";
+        public const string SearchTextLengthInvalid = "CONTENT_SEARCH_TEXT_LENGTH_INVALID";
     }
 
     public static class Folder
     {
         public const string ChangesRequired = "FOLDER_CHANGES_REQUIRED";
         public const string Cycle = "FOLDER_CYCLE";
+        public const string DepthExceeded = "FOLDER_DEPTH_EXCEEDED";
         public const string ExpectedVersionInvalid = "FOLDER_EXPECTED_VERSION_INVALID";
         public const string InvalidStatus = "FOLDER_INVALID_STATUS";
         public const string NameConflict = "FOLDER_NAME_CONFLICT";

@@ -43,9 +43,11 @@ public sealed class CreateFolderUseCaseTests
         Assert.That(added.NormalizedName, Is.EqualTo("DOCUMENTS"));
         Assert.That(added.Status, Is.EqualTo(ContentLifecycleStatus.Active));
         Assert.That(added.Version, Is.EqualTo(1L));
+        var ancestors = result.Value.Folder.Ancestors;
+        Assert.That(ancestors, Is.EqualTo(Ancestors(parent is null ? [] : [parent])));
         Assert.That(result.Value, Is.EqualTo(new FolderResultDto(new FolderDto(
             added.PublicId, mount.Space.SpacePublicId, mount.MountPublicId, parent?.Folder.PublicId,
-            "Documents", ContentLifecycleStatus.Active, Now, Now), 1)));
+            ancestors, "Documents", ContentLifecycleStatus.Active, Now, Now), 1)));
         Assert.That(harness.Locks.Single(), Is.EqualTo((mount.MountId, ContentTreeLockMode.Shared, 0, 0)));
         Assert.That(harness.SpaceReader.Reads.Single(), Is.EqualTo((mount.Space.SpacePublicId, mount.Space.UserId)));
         Assert.That(harness.ConflictChecks.Single(), Is.EqualTo((mount.MountId, parent?.Folder.Id, "DOCUMENTS", (long?)null)));
@@ -134,6 +136,44 @@ public sealed class CreateFolderUseCaseTests
 
         // Assert
         AssertError(result, ErrorCodes.Folder.InvalidStatus);
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [TestCase(1)]
+    [TestCase(99)]
+    public async Task ExecuteAsync_ShouldCreateFolderWithinMaximumDepth(int parentDepth)
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness();
+        var chain = harness.SeedChain(parentDepth);
+        var parent = chain[^1];
+
+        // Act
+        var result = await harness.CreateUseCase.ExecuteAsync(
+            new CreateFolderCommand(harness.Context, parent.Folder.PublicId, "Documents"));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(harness.AddedFolders.Single().ParentFolderId, Is.EqualTo(parent.Folder.Id));
+        Assert.That(result.Value.Folder.Ancestors, Is.EqualTo(Ancestors(chain)));
+        Assert.That(harness.TransactionExecutor.CommitCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRejectFolderBeyondMaximumDepth()
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness();
+        var parent = harness.SeedChain(100)[^1];
+
+        // Act
+        var result = await harness.CreateUseCase.ExecuteAsync(
+            new CreateFolderCommand(harness.Context, parent.Folder.PublicId, "Documents"));
+
+        // Assert
+        AssertError(result, ErrorCodes.Folder.DepthExceeded);
         Assert.That(harness.ConflictChecks, Is.Empty);
         harness.AssertNoWrites();
         harness.AssertRolledBack();

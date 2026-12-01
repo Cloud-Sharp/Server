@@ -3,6 +3,7 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using FluentResults;
 
 namespace CloudSharp.Core.UseCases;
@@ -84,4 +85,31 @@ internal static class ContentUseCaseSupport
 
         return Result.Ok(chain);
     }
+
+    /// <summary>
+    /// 부모 폴더의 조상 사슬을 읽어 최상위 폴더부터 부모 폴더까지의 위치를 반환한다. 부모가 없으면(Mount 최상위)
+    /// 읽지 않고 빈 목록이다.
+    /// </summary>
+    internal static async Task<Result<IReadOnlyList<ContentAncestorDto>>> ReadAncestorsAsync(
+        IFolderAncestryReader ancestryReader,
+        AuthorizedMountContext mount,
+        long? parentFolderId,
+        CancellationToken cancellationToken)
+    {
+        if (parentFolderId is not { } parentId)
+        {
+            return Result.Ok<IReadOnlyList<ContentAncestorDto>>([]);
+        }
+
+        var chainResult = await ReadAncestryAsync(ancestryReader, mount, parentId, cancellationToken);
+        return chainResult.IsFailed
+            ? Result.Fail<IReadOnlyList<ContentAncestorDto>>(chainResult.Errors)
+            : Result.Ok(ToAncestors(chainResult.Value));
+    }
+
+    /// <summary>부모 폴더부터 최상위까지의 사슬을 최상위 폴더부터 부모 폴더까지의 위치로 바꾼다.</summary>
+    internal static IReadOnlyList<ContentAncestorDto> ToAncestors(IEnumerable<FolderAncestor> parentChain) =>
+        parentChain.Reverse()
+            .Select(ancestor => new ContentAncestorDto(ancestor.PublicId, ancestor.Name))
+            .ToArray();
 }

@@ -163,23 +163,8 @@ public sealed class File
     }
 
     /// <summary>스캔이 켜져 있고 해제되지 않은 악성 판정 파일만 대응 단계에 따른 상태가 된다.</summary>
-    public FileAccessStatus GetAccessStatus(MalwareScanPolicy policy)
-    {
-        ArgumentNullException.ThrowIfNull(policy);
-
-        if (!policy.Enabled || ScanStatus != FileScanStatus.Malicious || MalwareReleasedAt is not null)
-        {
-            return FileAccessStatus.Available;
-        }
-
-        return policy.ResponseLevel switch
-        {
-            MalwareResponseLevel.Warn => FileAccessStatus.Warning,
-            MalwareResponseLevel.Restrict => FileAccessStatus.Restricted,
-            MalwareResponseLevel.Quarantine => FileAccessStatus.Quarantined,
-            _ => throw new ArgumentOutOfRangeException(nameof(policy), policy.ResponseLevel, "Unknown malware response level."),
-        };
-    }
+    public FileAccessStatus GetAccessStatus(MalwareScanPolicy policy) =>
+        FileAccessPolicy.Evaluate(ScanStatus, MalwareReleasedAt, policy);
 
     public Result CanDownload(MalwareScanPolicy policy) => EvaluateAccess(policy, blockedWhenRestricted: false);
 

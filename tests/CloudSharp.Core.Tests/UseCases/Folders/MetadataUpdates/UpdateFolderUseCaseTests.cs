@@ -52,9 +52,11 @@ public sealed class UpdateFolderUseCaseTests
         Assert.That(updated.ParentFolderId, Is.EqualTo(expectedParent?.Folder.Id));
         Assert.That(updated.Name, Is.EqualTo(expectedName));
         Assert.That(updated.Version, Is.EqualTo(8L));
+        var ancestors = result.Value.Folder.Ancestors;
+        Assert.That(ancestors, Is.EqualTo(Ancestors(expectedParent is null ? [] : [expectedParent])));
         Assert.That(result.Value, Is.EqualTo(new FolderResultDto(new FolderDto(
             target.Folder.PublicId, mount.Space.SpacePublicId, mount.MountPublicId,
-            expectedParent?.Folder.PublicId, expectedName, ContentLifecycleStatus.Active,
+            expectedParent?.Folder.PublicId, ancestors, expectedName, ContentLifecycleStatus.Active,
             target.Folder.CreatedAt, Now), 8)));
         Assert.That(harness.Locks.Single(), Is.EqualTo((mount.MountId, expectedLock, 0, 0)));
         Assert.That(harness.ConflictChecks.Single(), Is.EqualTo((
@@ -174,6 +176,7 @@ public sealed class UpdateFolderUseCaseTests
         Assert.That(result.Value.Folder.UpdatedAt, Is.EqualTo(target.Folder.UpdatedAt));
         Assert.That(result.Value.Folder.Name, Is.EqualTo(target.Folder.Name));
         Assert.That(result.Value.Folder.ParentFolderPublicId, Is.EqualTo(parent.Folder.PublicId));
+        Assert.That(result.Value.Folder.Ancestors, Is.EqualTo(Ancestors([parent])));
         var lockMode = includesSameParent ? ContentTreeLockMode.Exclusive : ContentTreeLockMode.Shared;
         Assert.That(harness.Locks.Single().Mode, Is.EqualTo(lockMode));
         harness.AssertNoWrites();
@@ -256,6 +259,93 @@ public sealed class UpdateFolderUseCaseTests
 
         // Assert
         AssertError(result, ErrorCodes.Folder.Cycle);
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [TestCase(1, 99)]
+    [TestCase(97, 3)]
+    public async Task ExecuteAsync_ShouldMoveFolderTreeWithinMaximumDepth(int destinationDepth, int subtreeHeight)
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness { SubtreeHeight = subtreeHeight };
+        var target = Snapshot(11);
+        var chain = harness.SeedChain(destinationDepth);
+        var destination = chain[^1];
+        harness.SeedFolder(target);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(harness.UpdatedFolders.Single().Folder.ParentFolderId, Is.EqualTo(destination.Folder.Id));
+        Assert.That(result.Value.Folder.Ancestors, Is.EqualTo(Ancestors(chain)));
+        Assert.That(harness.HeightChecks.Single(), Is.EqualTo((
+            harness.Context.MountId, target.Folder.Id, 100 - destinationDepth)));
+        Assert.That(harness.TransactionExecutor.CommitCount, Is.EqualTo(1));
+    }
+
+    [TestCase(1, 100)]
+    [TestCase(97, 4)]
+    public async Task ExecuteAsync_ShouldRejectMoveBeyondMaximumDepth(int destinationDepth, int subtreeHeight)
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness { SubtreeHeight = subtreeHeight };
+        var target = Snapshot(11);
+        var destination = harness.SeedChain(destinationDepth)[^1];
+        harness.SeedFolder(target);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        AssertError(result, ErrorCodes.Folder.DepthExceeded);
+        Assert.That(harness.HeightChecks.Single(), Is.EqualTo((
+            harness.Context.MountId, target.Folder.Id, 100 - destinationDepth)));
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRejectMoveBelowFolderAtMaximumDepth()
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness();
+        var target = Snapshot(11);
+        var destination = harness.SeedChain(100)[^1];
+        harness.SeedFolder(target);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        AssertError(result, ErrorCodes.Folder.DepthExceeded);
+        Assert.That(harness.HeightChecks, Is.Empty);
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldPropagateSubtreeHeightReadFailureAndRollback()
+    {
+        // Arrange
+        var failure = CommonError.DependencyUnavailable();
+        var harness = new FolderWriteTestHarness { HeightReadFailure = failure };
+        var target = Snapshot(11);
+        var destination = Snapshot(15, name: "Destination");
+        harness.SeedFolder(target);
+        harness.SeedFolder(destination);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors.Single(), Is.SameAs(failure));
         Assert.That(harness.ConflictChecks, Is.Empty);
         harness.AssertNoWrites();
         harness.AssertRolledBack();
@@ -373,4 +463,11 @@ public sealed class UpdateFolderUseCaseTests
 
     private static UpdateFolderCommand Rename(FolderWriteTestHarness harness, FolderReadSnapshot target) =>
         new(harness.Context, target.Folder.PublicId, target.Folder.Version, new FolderNameChange("Renamed"));
+
+    private static UpdateFolderCommand MoveTo(
+        FolderWriteTestHarness harness,
+        FolderReadSnapshot target,
+        FolderReadSnapshot destination) =>
+        new(harness.Context, target.Folder.PublicId, target.Folder.Version,
+            ParentFolderPublicId: new FolderParentChange(destination.Folder.PublicId));
 }

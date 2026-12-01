@@ -1,14 +1,27 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Observability;
+using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Actors;
+using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Memberships;
+using CloudSharp.Core.Domain.Mounts;
+using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.Domain.Users;
+using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Core.UseCases;
+using CloudSharp.Core.UseCases.Contents;
+using CloudSharp.Core.UseCases.Contents.Dtos;
+using CloudSharp.Core.UseCases.Contents.Listings;
+using CloudSharp.Core.UseCases.Contents.Searches;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using CloudSharp.Core.UseCases.Files.MetadataUpdates;
 using CloudSharp.Core.UseCases.Folders.Creations;
 using CloudSharp.Core.UseCases.Folders.Details;
 using CloudSharp.Core.UseCases.Folders.Dtos;
-using CloudSharp.Core.UseCases.Folders.Listings;
 using CloudSharp.Core.UseCases.Folders.MetadataUpdates;
+using FluentResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
@@ -38,12 +51,100 @@ public class FolderServiceCollectionExtensionsTests
         using var firstScope = provider.CreateScope();
         using var secondScope = provider.CreateScope();
 
-        AssertRegistration<ListContentChildrenQuery, ContentChildrenPageDto, ListContentChildrenUseCase>(firstScope, secondScope);
+        AssertRegistration<ListContentChildrenQuery, ContentEntryPageDto, ListContentChildrenUseCase>(firstScope, secondScope);
+        AssertRegistration<SearchMountContentQuery, ContentSearchPageDto, SearchMountContentUseCase>(firstScope, secondScope);
+        AssertRegistration<SearchSpaceContentQuery, ContentSearchPageDto, SearchSpaceContentUseCase>(firstScope, secondScope);
         AssertRegistration<GetFolderQuery, FolderResultDto, GetFolderUseCase>(firstScope, secondScope);
         AssertRegistration<CreateFolderCommand, FolderResultDto, CreateFolderUseCase>(firstScope, secondScope);
         AssertRegistration<UpdateFolderCommand, FolderResultDto, UpdateFolderUseCase>(firstScope, secondScope);
         AssertRegistration<GetFileQuery, FileResultDto, GetFileUseCase>(firstScope, secondScope);
         AssertRegistration<UpdateFileCommand, FileResultDto, UpdateFileUseCase>(firstScope, secondScope);
+    }
+
+    [Test]
+    public async Task AddContentServices_ShouldExecuteMixedPageWithRegisteredReaders()
+    {
+        // Arrange
+        var now = new DateTimeOffset(2026, 11, 24, 4, 30, 0, TimeSpan.Zero);
+        ContentEntryReadSnapshot[] snapshots =
+        [
+            new FolderEntryReadSnapshot(
+                101, 11, Guid.Parse("00000000-0000-7000-8000-000000000101"), null,
+                "Documents", ContentLifecycleStatus.Active, now),
+            new FileEntryReadSnapshot(
+                801, 11, Guid.Parse("00000000-0000-7000-8000-000000000801"), null,
+                "Report.pdf", ContentLifecycleStatus.Active, now,
+                2048, "application/pdf", FileScanStatus.Passed, null),
+        ];
+        var readers = new MixedContentReaders(new ContentEntryReadPage(snapshots, "next-position"));
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IFolderReader>(readers);
+        services.AddSingleton<IContentChildrenReader>(readers);
+        services.AddSingleton<IFileAnnotationReader>(readers);
+        services.AddSingleton<IMalwareScanPolicyReader>(readers);
+        services.AddContentServices();
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var useCase = scope.ServiceProvider.GetRequiredService<IUseCase<ListContentChildrenQuery, ContentEntryPageDto>>();
+
+        // Act
+        var result = await useCase.ExecuteAsync(new ListContentChildrenQuery(CreateMountContext(now)));
+
+        // Assert
+        Assert.That(useCase, Is.TypeOf<LoggingUseCaseDecorator<ListContentChildrenQuery, ContentEntryPageDto>>());
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.Items.Select(item => item.EntryType),
+            Is.EqualTo(new[] { ContentEntryType.Folder, ContentEntryType.File }));
+        Assert.That(result.Value.NextCursor, Is.EqualTo("next-position"));
+    }
+
+    private static AuthorizedMountContext CreateMountContext(DateTimeOffset now)
+    {
+        var actor = CurrentActor.ForSession(
+            21,
+            Guid.Parse("00000000-0000-7000-8000-000000000021"),
+            SystemRole.User,
+            Guid.Parse("00000000-0000-7000-8000-000000000921"));
+        var space = Space.Reconstitute(
+            7,
+            Guid.Parse("00000000-0000-7000-8000-000000000007"),
+            actor.UserId,
+            "Space",
+            null,
+            SpaceStatus.Active,
+            null,
+            0,
+            0,
+            1,
+            now,
+            now,
+            null,
+            null,
+            null);
+        var mount = Mount.Reconstitute(
+            11,
+            Guid.Parse("00000000-0000-7000-8000-000000000011"),
+            space.Id,
+            "Mount",
+            MountVisibility.Public,
+            MountStatus.Active,
+            1,
+            now,
+            now,
+            null,
+            []);
+        var query = new MountAuthorizationQuery(
+            actor,
+            space.PublicId,
+            mount.PublicId,
+            [SpacePermission.FilesRead],
+            [SpaceStatus.Active],
+            [MountStatus.Active]);
+        return MountAuthorizationPolicy.Evaluate(
+            query,
+            new SpaceAuthorizationSnapshot(space, null, []),
+            mount).Value;
     }
 
     private static void AssertRegistration<TInput, TOutput, TUseCase>(IServiceScope firstScope, IServiceScope secondScope)
@@ -63,5 +164,36 @@ public class FolderServiceCollectionExtensionsTests
             Assert.That(firstProvider.GetRequiredService<TUseCase>(), Is.SameAs(concrete));
             Assert.That(secondProvider.GetRequiredService<TUseCase>(), Is.Not.SameAs(concrete));
         });
+    }
+
+    private sealed class MixedContentReaders(ContentEntryReadPage page)
+        : IFolderReader, IContentChildrenReader, IFileAnnotationReader, IMalwareScanPolicyReader
+    {
+        public Task<Result<FolderReadSnapshot?>> ReadAsync(
+            long mountId,
+            Guid folderPublicId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Ok<FolderReadSnapshot?>(null));
+
+        public Task<Result<ContentEntryReadPage>> ReadAsync(
+            long spaceId,
+            long mountId,
+            long? parentFolderId,
+            string? cursor,
+            int limit,
+            ContentEntryTypeFilter type,
+            ContentChildrenSort sort,
+            bool descending,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Ok(page));
+
+        public Task<Result<IReadOnlyDictionary<long, FileAnnotationSnapshot>>> ReadAsync(
+            IReadOnlyCollection<long> fileIds,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Ok<IReadOnlyDictionary<long, FileAnnotationSnapshot>>(
+                new Dictionary<long, FileAnnotationSnapshot>()));
+
+        public Task<Result<MalwareScanPolicy>> ReadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Ok(MalwareScanPolicy.Default));
     }
 }

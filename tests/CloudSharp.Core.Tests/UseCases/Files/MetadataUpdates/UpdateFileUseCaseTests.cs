@@ -46,6 +46,7 @@ public sealed class UpdateFileUseCaseTests
         Assert.That(changed.FilePublicId, Is.EqualTo(original.PublicId));
         Assert.That(changed.Name, Is.EqualTo(expectedName));
         Assert.That(changed.ParentFolderPublicId, Is.EqualTo(expectedParent?.Folder.PublicId));
+        Assert.That(changed.Ancestors, Is.EqualTo(Ancestors(expectedParent is null ? [] : [expectedParent])));
         Assert.That(changed.UpdatedAt, Is.EqualTo(harness.Clock.UtcNow));
         Assert.That(changed.AccessStatus, Is.EqualTo(expectedAccessStatus));
         Assert.That(changed.MimeType, Is.EqualTo(original.MimeType));
@@ -96,6 +97,7 @@ public sealed class UpdateFileUseCaseTests
         Assert.That(result.Value.File.UpdatedAt, Is.EqualTo(stored.File.UpdatedAt));
         Assert.That(result.Value.File.Name, Is.EqualTo(stored.File.Name));
         Assert.That(result.Value.File.ParentFolderPublicId, Is.EqualTo(stored.ParentFolderPublicId));
+        Assert.That(result.Value.File.Ancestors, Is.EqualTo(Ancestors([parent])));
         Assert.That(harness.ConflictChecks, Is.Empty);
         harness.AssertNoWrites();
         Assert.That(harness.TransactionExecutor.RollbackCount, Is.Zero);

@@ -6,6 +6,7 @@ using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using FluentResults;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.TestSupport.Builders.TestMountReadSnapshots;
@@ -47,16 +48,43 @@ internal static class FolderTestData
         FolderReadSnapshot? parent = null,
         ContentLifecycleStatus status = ContentLifecycleStatus.Active,
         long version = 7,
-        long mountId = MountId)
+        long mountId = MountId,
+        long spaceId = SpaceId)
     {
         var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         var folder = Folder.Reconstitute(
-            id, PublicId(400_000 + id), SpaceId, mountId, parent?.Folder.Id, Actor().UserId,
+            id, PublicId(400_000 + id), spaceId, mountId, parent?.Folder.Id, Actor().UserId,
             name, name.ToUpperInvariant(), status, status == ContentLifecycleStatus.Active ? null : 900,
             version, Now.AddDays(-3), Now.AddDays(-1),
             wasTrashed ? Now.AddDays(-2) : null, status == ContentLifecycleStatus.Purged ? Now.AddDays(-1) : null);
         return new FolderReadSnapshot(folder, parent?.Folder.PublicId);
     }
+
+    /// <summary>Mount 최상위부터 <paramref name="depth"/>단계까지 이어진 활성 폴더를 위에서부터 차례로 반환한다.</summary>
+    public static IReadOnlyList<FolderReadSnapshot> Chain(int depth)
+    {
+        var chain = new List<FolderReadSnapshot>(depth);
+        FolderReadSnapshot? parent = null;
+        for (var level = 1; level <= depth; level++)
+        {
+            parent = Snapshot(1_000 + level, name: $"Level {level}", parent: parent);
+            chain.Add(parent);
+        }
+
+        return chain;
+    }
+
+    /// <summary>폴더와, 가까운 것부터 차례로 준 조상으로 저장소가 반환할 조상 사슬을 만든다.</summary>
+    public static IReadOnlyList<FolderAncestor> AncestorChain(
+        FolderReadSnapshot folder,
+        IEnumerable<FolderReadSnapshot> ancestors) =>
+        ancestors.Prepend(folder)
+            .Select(node => new FolderAncestor(node.Folder.Id, node.Folder.PublicId, node.Folder.Name, node.Folder.Status))
+            .ToArray();
+
+    /// <summary>최상위 폴더부터 부모 폴더까지 차례로 준 폴더로 기대하는 위치를 만든다.</summary>
+    public static IReadOnlyList<ContentAncestorDto> Ancestors(IEnumerable<FolderReadSnapshot> topToParent) =>
+        topToParent.Select(node => new ContentAncestorDto(node.Folder.PublicId, node.Folder.Name)).ToArray();
 
     public static Folder Copy(Folder folder) =>
         Folder.Reconstitute(
@@ -77,6 +105,36 @@ internal static class FolderTestData
             Code: error.Metadata[CloudSharpError.ErrorCodeMetadataKey] as string,
             Property: error.Metadata["PropertyName"] as string)),
             Does.Contain((errorCode, propertyName)));
+    }
+}
+
+internal sealed class RecordingFolderAncestryReader : IFolderAncestryReader
+{
+    private readonly Dictionary<(long MountId, long FolderId), IReadOnlyList<FolderAncestor>> _chains = [];
+
+    public List<(long MountId, long FolderId)> Reads { get; } = [];
+    public IError? Failure { get; set; }
+
+    /// <summary>최상위부터 차례로 준 폴더마다 자신부터 최상위까지의 사슬을 등록한다.</summary>
+    public void SeedChain(IReadOnlyList<FolderReadSnapshot> topToDeepest)
+    {
+        for (var index = 0; index < topToDeepest.Count; index++)
+        {
+            var folder = topToDeepest[index];
+            _chains[(folder.Folder.MountId, folder.Folder.Id)] =
+                FolderTestData.AncestorChain(folder, topToDeepest.Take(index).Reverse());
+        }
+    }
+
+    public Task<Result<IReadOnlyList<FolderAncestor>>> ReadAsync(
+        long mountId,
+        long folderId,
+        CancellationToken cancellationToken = default)
+    {
+        Reads.Add((mountId, folderId));
+        return Task.FromResult(Failure is { } failure
+            ? Result.Fail<IReadOnlyList<FolderAncestor>>(failure)
+            : Result.Ok(_chains.GetValueOrDefault((mountId, folderId)) ?? []));
     }
 }
 

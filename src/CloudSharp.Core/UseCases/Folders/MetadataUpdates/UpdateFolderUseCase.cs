@@ -14,6 +14,7 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
     private ISpaceAuthorizationReader? SpaceReader { get; }
     private IFolderReader? FolderReader { get; }
     private IFolderAncestryReader? AncestryReader { get; }
+    private IFolderHeightReader? HeightReader { get; }
     private IContentNameConflictReader? NameConflictReader { get; }
     private IFolderWriter? FolderWriter { get; }
     private IUnitOfWork? UnitOfWork { get; }
@@ -27,6 +28,7 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
         ISpaceAuthorizationReader spaceReader,
         IFolderReader folderReader,
         IFolderAncestryReader ancestryReader,
+        IFolderHeightReader heightReader,
         IContentNameConflictReader nameConflictReader,
         IFolderWriter folderWriter,
         IUnitOfWork unitOfWork,
@@ -37,6 +39,7 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
         SpaceReader = spaceReader;
         FolderReader = folderReader;
         AncestryReader = ancestryReader;
+        HeightReader = heightReader;
         NameConflictReader = nameConflictReader;
         FolderWriter = folderWriter;
         UnitOfWork = unitOfWork;
@@ -57,7 +60,7 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
         }
 
         if (TreeLock is null || SpaceReader is null || FolderReader is null || AncestryReader is null
-            || NameConflictReader is null || FolderWriter is null || UnitOfWork is null
+            || HeightReader is null || NameConflictReader is null || FolderWriter is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<FolderResultDto>(CommonError.DependencyUnavailable());
@@ -123,6 +126,7 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
 
         var finalParentId = target.ParentFolderId;
         var finalParentPublicId = targetSnapshot.ParentFolderPublicId;
+        IEnumerable<FolderAncestor> finalParentChain = targetAncestryResult.Value.Skip(1);
         if (command.ParentFolderPublicId is { } parentChange)
         {
             if (parentChange.Value is { } destinationPublicId)
@@ -161,20 +165,39 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
                     return Result.Fail<FolderResultDto>(FolderUseCaseSupport.Cycle());
                 }
 
+                if (destination.Id != target.ParentFolderId)
+                {
+                    var depthResult = await ConfirmDepthAsync(
+                        command.Mount.MountId,
+                        target.Id,
+                        destinationAncestryResult.Value.Count,
+                        cancellationToken);
+                    if (depthResult.IsFailed)
+                    {
+                        return Result.Fail<FolderResultDto>(depthResult.Errors);
+                    }
+                }
+
                 finalParentId = destination.Id;
                 finalParentPublicId = destination.PublicId;
+                finalParentChain = destinationAncestryResult.Value;
             }
             else
             {
                 finalParentId = null;
                 finalParentPublicId = null;
+                finalParentChain = [];
             }
         }
 
         var finalName = command.Name?.Value?.Trim() ?? target.Name;
         if (finalName == target.Name && finalParentId == target.ParentFolderId)
         {
-            return Result.Ok(FolderUseCaseSupport.ToResult(command.Mount, targetSnapshot, finalParentPublicId));
+            return Result.Ok(FolderUseCaseSupport.ToResult(
+                command.Mount,
+                targetSnapshot,
+                finalParentPublicId,
+                ContentUseCaseSupport.ToAncestors(finalParentChain)));
         }
 
         var conflictResult = await NameConflictReader!.ExistsAsync(
@@ -212,6 +235,35 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
             return FolderUseCaseSupport.TranslatePersistenceFailure<FolderResultDto>(saveResult.Errors);
         }
 
-        return Result.Ok(FolderUseCaseSupport.ToResult(command.Mount, targetSnapshot, finalParentPublicId));
+        return Result.Ok(FolderUseCaseSupport.ToResult(
+            command.Mount,
+            targetSnapshot,
+            finalParentPublicId,
+            ContentUseCaseSupport.ToAncestors(finalParentChain)));
+    }
+
+    /// <summary>
+    /// 단계가 <paramref name="destinationDepth"/>인 폴더 아래로 옮긴 뒤에도 가장 깊은 하위 폴더가 상한을 넘지 않는지 확인한다.
+    /// Mount 최상위나 현재 부모로 옮기면 깊이가 늘지 않으므로 호출하지 않는다.
+    /// </summary>
+    private async Task<Result> ConfirmDepthAsync(
+        long mountId,
+        long targetId,
+        int destinationDepth,
+        CancellationToken cancellationToken)
+    {
+        var allowedHeight = FolderDepthPolicy.AllowedHeightUnder(destinationDepth);
+        if (allowedHeight < 1)
+        {
+            return Result.Fail(FolderUseCaseSupport.DepthExceeded());
+        }
+
+        var heightResult = await HeightReader!.ExceedsAsync(mountId, targetId, allowedHeight, cancellationToken);
+        if (heightResult.IsFailed)
+        {
+            return Result.Fail(heightResult.Errors);
+        }
+
+        return heightResult.Value ? Result.Fail(FolderUseCaseSupport.DepthExceeded()) : Result.Ok();
     }
 }

@@ -9,6 +9,7 @@ namespace CloudSharp.Core.UseCases.Files.Details;
 public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
 {
     private IFileReader? FileReader { get; }
+    private IFolderAncestryReader? AncestryReader { get; }
     private IFileAnnotationReader? AnnotationReader { get; }
     private IMalwareScanPolicyReader? ScanPolicyReader { get; }
 
@@ -16,13 +17,16 @@ public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
 
     public GetFileUseCase(
         IFileReader fileReader,
+        IFolderAncestryReader ancestryReader,
         IFileAnnotationReader annotationReader,
         IMalwareScanPolicyReader scanPolicyReader)
     {
         ArgumentNullException.ThrowIfNull(fileReader);
+        ArgumentNullException.ThrowIfNull(ancestryReader);
         ArgumentNullException.ThrowIfNull(annotationReader);
         ArgumentNullException.ThrowIfNull(scanPolicyReader);
         FileReader = fileReader;
+        AncestryReader = ancestryReader;
         AnnotationReader = annotationReader;
         ScanPolicyReader = scanPolicyReader;
     }
@@ -39,7 +43,7 @@ public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
             return validation.ToFailureResult<FileResultDto>();
         }
 
-        if (FileReader is null || AnnotationReader is null || ScanPolicyReader is null)
+        if (FileReader is null || AncestryReader is null || AnnotationReader is null || ScanPolicyReader is null)
         {
             return Result.Fail<FileResultDto>(CommonError.DependencyUnavailable());
         }
@@ -63,10 +67,21 @@ public sealed class GetFileUseCase : IUseCase<GetFileQuery, FileResultDto>
         }
 
         var snapshot = visibleResult.Value;
+        var ancestorsResult = await ContentUseCaseSupport.ReadAncestorsAsync(
+            AncestryReader,
+            query.Mount,
+            snapshot.File.ParentFolderId,
+            cancellationToken);
+        if (ancestorsResult.IsFailed)
+        {
+            return Result.Fail<FileResultDto>(ancestorsResult.Errors);
+        }
+
         return await FileUseCaseSupport.ReadResultAsync(
             query.Mount,
             snapshot,
             snapshot.ParentFolderPublicId,
+            ancestorsResult.Value,
             AnnotationReader,
             ScanPolicyReader,
             cancellationToken);
