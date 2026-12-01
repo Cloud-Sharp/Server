@@ -1,9 +1,10 @@
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Folders;
 using CloudSharp.Core.UseCases.Mounts;
 using FluentValidation;
 
-namespace CloudSharp.Core.UseCases.Folders.Listings;
+namespace CloudSharp.Core.UseCases.Contents.Listings;
 
 /// <summary>
 /// FILES_READ 인가를 받은 위치의 하위 항목을 조회한다. FolderPublicId가 null이면 Mount 최상위다.
@@ -14,16 +15,9 @@ public sealed record ListContentChildrenQuery(
     Guid? FolderPublicId = null,
     string? Cursor = null,
     int Limit = 50,
-    ContentChildrenType Type = ContentChildrenType.All,
+    ContentEntryTypeFilter Type = ContentEntryTypeFilter.All,
     ContentChildrenSort Sort = ContentChildrenSort.UpdatedAt,
     bool Descending = true);
-
-public enum ContentChildrenType
-{
-    All = 1,
-    File,
-    Folder,
-}
 
 public enum ContentChildrenSort
 {

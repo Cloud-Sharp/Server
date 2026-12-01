@@ -2,7 +2,7 @@ using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.Files.Dtos;
 
-namespace CloudSharp.Core.UseCases.Folders.Dtos;
+namespace CloudSharp.Core.UseCases.Contents.Dtos;
 
 public enum ContentEntryType
 {
@@ -10,7 +10,7 @@ public enum ContentEntryType
     File,
 }
 
-public abstract record ContentChildDto(
+public abstract record ContentEntryDto(
     Guid PublicId,
     Guid? ParentFolderPublicId,
     string Name,
@@ -20,18 +20,18 @@ public abstract record ContentChildDto(
     public abstract ContentEntryType EntryType { get; }
 }
 
-public sealed record FolderChildDto(
+public sealed record FolderEntryDto(
     Guid PublicId,
     Guid? ParentFolderPublicId,
     string Name,
     ContentLifecycleStatus LifecycleStatus,
     DateTimeOffset UpdatedAt)
-    : ContentChildDto(PublicId, ParentFolderPublicId, Name, LifecycleStatus, UpdatedAt)
+    : ContentEntryDto(PublicId, ParentFolderPublicId, Name, LifecycleStatus, UpdatedAt)
 {
     public override ContentEntryType EntryType => ContentEntryType.Folder;
 }
 
-public sealed record FileChildDto(
+public sealed record FileEntryDto(
     Guid PublicId,
     Guid? ParentFolderPublicId,
     string Name,
@@ -43,7 +43,7 @@ public sealed record FileChildDto(
     FileAccessStatus AccessStatus,
     FilePreviewStatus PreviewStatus,
     IReadOnlyList<FileTagDto> Tags)
-    : ContentChildDto(PublicId, ParentFolderPublicId, Name, LifecycleStatus, UpdatedAt)
+    : ContentEntryDto(PublicId, ParentFolderPublicId, Name, LifecycleStatus, UpdatedAt)
 {
     public override ContentEntryType EntryType => ContentEntryType.File;
 }

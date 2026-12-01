@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하는 유즈케이스를 다룬다. 한 위치의 항목 목록과, Mount 하나 또는 Space 전체를 범위로 하는 파일·폴더 검색이 대상이다. 항목 하나의 상세·생성·변경은 [Folder 유즈케이스](folder-use-cases.md)와 [File 유즈케이스](file-use-cases.md)가 맡는다. [콘텐츠 목록 API](../../.llm/api/content-transfer.md#3-콘텐츠-목록) · [검색 API](../../.llm/api/content-transfer.md#5-검색) · [콘텐츠 테이블](../../.llm/database/content.md) · [콘텐츠 권한 계약](../../contracts/permissions/README.md#콘텐츠전송-endpoint) · [Mount 유즈케이스](mount-use-cases.md)
 
-목록 규칙은 Folder 유즈케이스의 FD-01·FD-03을 옮긴 것이다. 현재 Core에는 목록 유즈케이스와 그 Query·DTO·포트·테스트가 `UseCases/Folders/Listings`에 있지만, 파일 항목의 접근 상태·미리보기·태그 계산은 아직 없다. 검색은 유즈케이스·저장소·endpoint가 모두 없다. 검색 규칙 중 API 설계에 없는 부분은 [확인할 기본값](#확인할-기본값)에 대안과 함께 모았다. 이 값을 정한 뒤 구현하고 `.llm/api/content-transfer.md`에 반영한다.
+목록 규칙은 Folder 유즈케이스의 FD-01·FD-03을 옮긴 것이다. CT-01·02는 `UseCases/Contents/Listings`의 유즈케이스와 Query를 공유하며 API DI에 등록되어 있다. 목록 저장소 구현, 파일 항목의 접근 상태·미리보기·태그 계산, endpoint 연결이 남아 있다. 검색은 유즈케이스·저장소·endpoint가 모두 없다. 검색 규칙 중 API 설계에 없는 부분은 [확인할 기본값](#확인할-기본값)에 대안과 함께 모았다. 이 값을 정한 뒤 구현하고 `.llm/api/content-transfer.md`에 반영한다.
 
 ## 공통 규칙
 
@@ -127,7 +127,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 - `Mount`는 `AuthorizedMountContext`, `Space`는 `AuthorizedSpaceContext`다. `Criteria`는 `ContentSearchCriteria(Text?, TagPublicIds, Type, LifecycleStatus, Sort?, Descending?)`다. 생략한 정렬과 방향은 유즈케이스가 기본값으로 채운다. 검색어의 정규화와 분리는 Core가 맡고, 저장소에는 정규화한 `q` 전체와 검색어 목록을 넘긴다.
 - 목록의 `Items`는 폴더·파일 항목의 합 타입 `ContentEntryDto` 목록이다. 검색의 `Items`는 `ContentSearchHitDto(MountPublicId, Ancestors, Entry)` 목록이며, API는 CT-03 응답에서 `mountPublicId`를 뺀다. `Ancestors`는 Folder·File 상세와 같은 `ContentAncestorDto(FolderPublicId, Name)` 목록이다.
-- 세 유즈케이스는 `UseCases/Contents` 아래에 두고 API DI에 `AddLoggedUseCase`로 등록한다.
+- 세 유즈케이스는 `UseCases/Contents` 아래에 두고 `AddContentServices`에서 `AddLoggedUseCase`로 등록한다. CT-01·02의 목록 항목은 `FolderEntryDto`와 `FileEntryDto`이며, 유형 필터에는 `ContentEntryTypeFilter`를 쓴다.
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다.
 
@@ -142,8 +142,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 ## 선행 변경
 
-- **구조.** 목록 유즈케이스와 Query·DTO·테스트, DI 등록을 Folder에서 Content(`UseCases/Contents`)로 옮긴다. 목록과 검색이 함께 쓰는 항목 DTO와 유형 필터는 `Child` 대신 `Entry` 이름을 쓴다(예: `ContentEntryDto`·`FileEntryDto`·`ContentEntryPageDto`). 유형 필터는 항목 종류 enum `ContentEntryType`과 겹치지 않게 `ContentEntryTypeFilter`로 한다.
-- **목록 계약.** File 유즈케이스에서 정한 대로 `IContentChildrenReader`는 미리보기와 태그를 계산하지 않고, 파일 항목의 기본 필드와 내부 ID만 반환한다. 지금은 완성된 `ContentChildrenPageDto`를 반환하므로 snapshot 페이지로 바꾸고, [항목](#항목)의 계산은 목록 유즈케이스가 맡는다.
+- **목록 계약.** `IContentChildrenReader`는 인가된 Space·Mount의 내부 ID를 받고 `ContentEntryReadPage`를 반환한다. 파일 snapshot의 기본 필드와 내부 ID를 사용한 [항목](#항목) 계산은 목록 유즈케이스가 맡는다.
 - **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티와 migration을 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`으로 맞춘다. `UPDATED_AT`·`SIZE` 정렬과 검색에 쓸 인덱스는 Repository 설계에서 정해 `.llm/database/content.md`에 반영한다.
 - **검색 계약.** 검색 Query·DTO·포트와 입력 검증 오류 코드를 추가한다. `CONTENT_LIST_LIMIT_INVALID`·`CONTENT_LIST_TYPE_INVALID`·`CONTENT_LIST_SORT_INVALID`는 재사용한다. 검색어·태그·수명 주기·조건 누락용 코드는 확인할 기본값을 정한 뒤 확정한다. 검증 오류는 `PropertyName`을 담아 400 필드 오류로 나가므로 HTTP 카탈로그에 등록하지 않는다.
 - **설계 문서.** Folder·File 유즈케이스의 목록 내용을 이 문서로 옮겼다. 확인할 기본값을 정하면 `.llm/api/content-transfer.md`의 검색 절에 허용 값·기본 정렬·검색어 규칙을 반영한다.
@@ -178,4 +177,4 @@ API 설계가 정하지 않은 검색 동작이다. 제안대로 정하거나 �
 - **필터.** `type`, 여러 태그의 AND, 태그 조건에서의 폴더 제외를 확인한다. MANUAL·AUTO 태그는 일치하고, `DELETED` Tag와 삭제된 연결은 일치하지 않으며, 모르는 Tag는 빈 결과다. 기본 검색은 `ACTIVE`만 보여 주고 `TRASHING`·`TRASHED`는 지정할 때만 보인다. `PURGING`·`PURGED`는 지정하면 400이고 어떤 조건에서도 나오지 않는다.
 - **정렬·cursor.** `RELEVANCE`의 단계 순서와 단계 안의 순서를 확인한다. `q` 없는 `RELEVANCE`와 `RELEVANCE`에 보낸 `direction`은 400이다. `q`·태그·`lifecycleStatus`·`sort`를 바꿔 재사용한 cursor도 400이다. 데이터가 그대로이면 페이지 사이에 중복이나 누락이 없다.
 - **범위와 인가.** CT-03은 `FILES_READ`가 없으면 404다. CT-04는 보이지 않는 `PRIVATE` Mount, `MOUNT_VIEW`만 있는 Mount, `FILES_READ` 거부 덮어쓰기가 있는 Mount의 항목을 빼고, 보관된 Mount의 항목은 넣는다. 읽을 수 있는 Mount가 없으면 검색 저장소를 호출하지 않고 빈 페이지를 반환한다. 다른 Space의 같은 이름 항목은 나오지 않고, 각 항목의 `mountPublicId`는 실제 소속과 같다. 페이지 사이에 Mount 권한을 바꾸면 다음 페이지부터 반영된다.
-- **성능과 로그.** Space당 100만 건에서 목록과 검색(1~2자·한글 검색어 포함)이 p95 1초 이하인지 P2-08 벤치마크로 확인한다. 검색어와 태그 조건이 로그에 남지 않는지도 확인한다. [기존 목록 테스트](../../tests/CloudSharp.Core.Tests/UseCases/Folders/Listings/ListContentChildrenUseCaseTests.cs)
+- **성능과 로그.** Space당 100만 건에서 목록과 검색(1~2자·한글 검색어 포함)이 p95 1초 이하인지 P2-08 벤치마크로 확인한다. 검색어와 태그 조건이 로그에 남지 않는지도 확인한다. [목록 테스트](../../tests/CloudSharp.Core.Tests/UseCases/Contents/Listings/ListContentChildrenUseCaseTests.cs)

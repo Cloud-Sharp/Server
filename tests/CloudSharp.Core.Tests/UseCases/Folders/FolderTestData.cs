@@ -48,11 +48,12 @@ internal static class FolderTestData
         FolderReadSnapshot? parent = null,
         ContentLifecycleStatus status = ContentLifecycleStatus.Active,
         long version = 7,
-        long mountId = MountId)
+        long mountId = MountId,
+        long spaceId = SpaceId)
     {
         var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         var folder = Folder.Reconstitute(
-            id, PublicId(400_000 + id), SpaceId, mountId, parent?.Folder.Id, Actor().UserId,
+            id, PublicId(400_000 + id), spaceId, mountId, parent?.Folder.Id, Actor().UserId,
             name, name.ToUpperInvariant(), status, status == ContentLifecycleStatus.Active ? null : 900,
             version, Now.AddDays(-3), Now.AddDays(-1),
             wasTrashed ? Now.AddDays(-2) : null, status == ContentLifecycleStatus.Purged ? Now.AddDays(-1) : null);

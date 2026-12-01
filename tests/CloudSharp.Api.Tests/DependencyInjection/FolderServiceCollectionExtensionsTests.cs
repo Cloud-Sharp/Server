@@ -1,13 +1,14 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Observability;
 using CloudSharp.Core.UseCases;
+using CloudSharp.Core.UseCases.Contents.Dtos;
+using CloudSharp.Core.UseCases.Contents.Listings;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using CloudSharp.Core.UseCases.Files.MetadataUpdates;
 using CloudSharp.Core.UseCases.Folders.Creations;
 using CloudSharp.Core.UseCases.Folders.Details;
 using CloudSharp.Core.UseCases.Folders.Dtos;
-using CloudSharp.Core.UseCases.Folders.Listings;
 using CloudSharp.Core.UseCases.Folders.MetadataUpdates;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,7 +39,7 @@ public class FolderServiceCollectionExtensionsTests
         using var firstScope = provider.CreateScope();
         using var secondScope = provider.CreateScope();
 
-        AssertRegistration<ListContentChildrenQuery, ContentChildrenPageDto, ListContentChildrenUseCase>(firstScope, secondScope);
+        AssertRegistration<ListContentChildrenQuery, ContentEntryPageDto, ListContentChildrenUseCase>(firstScope, secondScope);
         AssertRegistration<GetFolderQuery, FolderResultDto, GetFolderUseCase>(firstScope, secondScope);
         AssertRegistration<CreateFolderCommand, FolderResultDto, CreateFolderUseCase>(firstScope, secondScope);
         AssertRegistration<UpdateFolderCommand, FolderResultDto, UpdateFolderUseCase>(firstScope, secondScope);
