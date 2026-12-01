@@ -66,7 +66,7 @@ public sealed class FileTagTests
 
     private static ContentFile StoredFile() => ContentFile.Reconstitute(
         5, Guid.CreateVersion7(Now), 1, 2, null, 3, "notes.txt", "NOTES.TXT", "local", "objects/4", 0,
-        null, null, ContentLifecycleStatus.Active, FileScanStatus.Pending, FileAccessStatus.Available, null, 1, Now, Now, null, null);
+        null, null, ContentLifecycleStatus.Active, FileScanStatus.Pending, null, null, 1, Now, Now, null, null);
 
     private static Tag StoredTag(long spaceId) => Tag.Reconstitute(
         6, Guid.CreateVersion7(Now), spaceId, 3, "Important", "IMPORTANT", "#FFAA00", TagStatus.Active, 1, Now, Now, null);

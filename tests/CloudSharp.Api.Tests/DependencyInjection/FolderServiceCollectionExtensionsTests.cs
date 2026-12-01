@@ -1,6 +1,9 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Observability;
 using CloudSharp.Core.UseCases;
+using CloudSharp.Core.UseCases.Files.Details;
+using CloudSharp.Core.UseCases.Files.Dtos;
+using CloudSharp.Core.UseCases.Files.MetadataUpdates;
 using CloudSharp.Core.UseCases.Folders.Creations;
 using CloudSharp.Core.UseCases.Folders.Details;
 using CloudSharp.Core.UseCases.Folders.Dtos;
@@ -16,7 +19,7 @@ namespace CloudSharp.Api.Tests.DependencyInjection;
 public class FolderServiceCollectionExtensionsTests
 {
     [Test]
-    public void AddCloudSharpApplication_ShouldRegisterScopedLoggedFolderUseCases()
+    public void AddCloudSharpApplication_ShouldRegisterScopedLoggedContentUseCases()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -39,6 +42,8 @@ public class FolderServiceCollectionExtensionsTests
         AssertRegistration<GetFolderQuery, FolderResultDto, GetFolderUseCase>(firstScope, secondScope);
         AssertRegistration<CreateFolderCommand, FolderResultDto, CreateFolderUseCase>(firstScope, secondScope);
         AssertRegistration<UpdateFolderCommand, FolderResultDto, UpdateFolderUseCase>(firstScope, secondScope);
+        AssertRegistration<GetFileQuery, FileResultDto, GetFileUseCase>(firstScope, secondScope);
+        AssertRegistration<UpdateFileCommand, FileResultDto, UpdateFileUseCase>(firstScope, secondScope);
     }
 
     private static void AssertRegistration<TInput, TOutput, TUseCase>(IServiceScope firstScope, IServiceScope secondScope)

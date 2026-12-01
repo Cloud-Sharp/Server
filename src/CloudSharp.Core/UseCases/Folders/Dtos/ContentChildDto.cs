@@ -41,7 +41,7 @@ public sealed record FileChildDto(
     string? MimeType,
     FileScanStatus ScanStatus,
     FileAccessStatus AccessStatus,
-    string PreviewStatus,
+    FilePreviewStatus PreviewStatus,
     IReadOnlyList<FileTagDto> Tags)
     : ContentChildDto(PublicId, ParentFolderPublicId, Name, LifecycleStatus, UpdatedAt)
 {

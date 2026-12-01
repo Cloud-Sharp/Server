@@ -6,23 +6,23 @@ Space 권한은 소유권과 활성 멤버십의 Role을 기준으로 계산한�
 
 Space 소유자와 활성 `ADMIN`은 현재 정의된 Space 권한 15개를 모두 가진다. 아래 표의 `MEMBER`와 `VIEWER` 열은 기본 Role을 만들 때 부여되는 권한이다. 실제 인가는 활성 멤버십에 연결된 같은 Space의 삭제되지 않은 Role들이 가진 권한을 합산해 판단한다. **Mount 범위** 열의 권한은 모든 Mount의 기본값이 되며 Mount마다 덮어쓸 수 있다. [Space Role 기본값](../../src/CloudSharp.Core/Domain/Memberships/SpaceRole.cs) · [Space 권한 정책](../../src/CloudSharp.Core/Policies/Authorization/SpacePermissionPolicy.cs)
 
-| 코드 | 허용 작업 | 기본 `MEMBER` | 기본 `VIEWER` | Mount 범위 |
-| --- | --- | :-: | :-: | :-: |
-| `SPACE_VIEW` | Space 정보·quota·태그 조회 | 예 | 예 | — |
-| `SPACE_UPDATE` | Space 정보 수정, Space 보관·재활성화 | — | — | — |
-| `FILES_READ` | 파일·폴더·검색·휴지통 조회, 미리보기·썸네일 조회 | 예 | 예 | 예 |
-| `FILES_WRITE` | 파일·폴더 생성·수정, 업로드와 휴지통 작업 생성 | 예 | — | 예 |
-| `FILES_DOWNLOAD` | 파일 원문 다운로드용 권한 발급 | 예 | 예 | 예 |
-| `SHARES_VIEW` | 공유 링크 목록·상세 조회 | 예 | — | — |
-| `SHARES_MANAGE` | 공유 링크 생성·변경·폐기 | 예 | — | — |
-| `TAGS_MANAGE` | 태그 생성·변경·삭제, 파일의 수동 태그 전체 교체 | 예 | — | — |
-| `INVITES_MANAGE` | Space 초대 목록·관리 상세 조회, 초대 생성·폐기 | — | — | — |
-| `MEMBERS_VIEW` | Space Role 목록과 멤버 목록·상세 조회 | 예 | — | — |
-| `MEMBERS_MANAGE` | 멤버 Role 변경, 멤버 정지·활성화·제거 | — | — | — |
-| `UPLOADS_MANAGE` | 같은 Space에서 다른 사용자의 업로드 조회·취소 | — | — | — |
-| `OPERATIONS_MANAGE` | 같은 Space에서 다른 사용자가 요청한 비동기 작업 조회·취소 | — | — | — |
-| `MOUNT_MANAGE` | Space에서는 Mount 개설, Mount에서는 설정·보관·재활성화와 덮어쓰기 관리 | — | — | 예 |
-| `MOUNT_VIEW` | Mount 보기와 그 안의 모든 활동의 전제 | 예 | 예 | 예 |
+| 코드                  | 허용 작업                                           | 기본 `MEMBER` | 기본 `VIEWER` | Mount 범위 |
+| ------------------- | ----------------------------------------------- | :---------: | :---------: | :------: |
+| `SPACE_VIEW`        | Space 정보·quota·태그 조회                            |      예      |      예      |    —     |
+| `SPACE_UPDATE`      | Space 정보 수정, Space 보관·재활성화                      |      —      |      —      |    —     |
+| `FILES_READ`        | 파일·폴더·검색·휴지통 조회, 미리보기·썸네일 조회                    |      예      |      예      |    예     |
+| `FILES_WRITE`       | 파일·폴더 생성·수정, 업로드와 휴지통 작업 생성                     |      예      |      —      |    예     |
+| `FILES_DOWNLOAD`    | 파일 원문 다운로드용 권한 발급                               |      예      |      예      |    예     |
+| `SHARES_VIEW`       | 공유 링크 목록·상세 조회                                  |      예      |      —      |    —     |
+| `SHARES_MANAGE`     | 공유 링크 생성·변경·폐기                                  |      예      |      —      |    —     |
+| `TAGS_MANAGE`       | 태그 생성·변경·삭제, 파일의 수동 태그 전체 교체                    |      예      |      —      |    —     |
+| `INVITES_MANAGE`    | Space 초대 목록·관리 상세 조회, 초대 생성·폐기                  |      —      |      —      |    —     |
+| `MEMBERS_VIEW`      | Space Role 목록과 멤버 목록·상세 조회                      |      예      |      —      |    —     |
+| `MEMBERS_MANAGE`    | 멤버 Role 변경, 멤버 정지·활성화·제거                        |      —      |      —      |    —     |
+| `UPLOADS_MANAGE`    | 같은 Space에서 다른 사용자의 업로드 조회·취소                    |      —      |      —      |    —     |
+| `OPERATIONS_MANAGE` | 같은 Space에서 다른 사용자가 요청한 비동기 작업 조회·취소             |      —      |      —      |    —     |
+| `MOUNT_MANAGE`      | Space에서는 Mount 개설, Mount에서는 설정·보관·재활성화와 덮어쓰기 관리 |      —      |      —      |    예     |
+| `MOUNT_VIEW`        | Mount 보기와 그 안의 모든 활동의 전제                        |      예      |      예      |    예     |
 
 quota 변경, Space 삭제, 소유권 이전에는 해당 Space의 소유권이 필요하다. 본인이 요청한 업로드·비동기 작업의 조회·취소는 Space 접근 자격, 요청자 관계, 작업 상태로 판단한다. [공개 권한 코드](../../src/CloudSharp.Core/Domain/Memberships/SpacePermissionCodes.cs) · [작업별 권한 계약](../../contracts/permissions/README.md)
 

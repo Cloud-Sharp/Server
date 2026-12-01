@@ -36,7 +36,7 @@ Space 권한 매트릭스와 endpoint별 인가 계약. Session 사용자 정책
 |---|---|---|
 | `SPACE_VIEW` | `SpaceView` | Space 정보·quota·태그 조회 |
 | `SPACE_UPDATE` | `SpaceUpdate` | Space 정보 수정·보관·재활성화 |
-| `FILES_READ` | `FilesRead` | 파일·폴더·검색·휴지통 조회, preview·thumbnail |
+| `FILES_READ` | `FilesRead` | 파일·폴더·검색·휴지통 조회, thumbnail |
 | `FILES_WRITE` | `FilesWrite` | 파일·폴더 생성·변경, Upload·TrashOperation 생성 |
 | `FILES_DOWNLOAD` | `FilesDownload` | 파일 원문 DownloadGrant 발급 |
 | `SHARES_VIEW` | `SharesView` | 공유 링크 목록·상세 조회 |
@@ -49,6 +49,7 @@ Space 권한 매트릭스와 endpoint별 인가 계약. Session 사용자 정책
 | `OPERATIONS_MANAGE` | `OperationsManage` | 같은 Space의 타인 사용자 비동기 작업 조회/취소 |
 | `MOUNT_MANAGE` | `MountManage` | Mount 개설, Mount의 설정 변경·보관·재활성화와 권한 덮어쓰기 관리 |
 | `MOUNT_VIEW` | `MountView` | Mount 보기와 그 안의 활동. 최종 값이 없으면 해당 Mount의 다른 권한도 무효 |
+| `FILES_PREVIEW` | `FilesPreview` | 파일 원문 inline preview. `FILES_READ`가 없으면 무효 |
 
 `UPLOADS_MANAGE`, `OPERATIONS_MANAGE`는 별개 권한이다. 기본 ADMIN과 OWNER가 보유하고 MEMBER·VIEWER에는 기본 부여하지 않는다. `FILES_WRITE`로 대체하거나 자동 포함시키지 않는다. Upload 생성이나 비동기 작업 생성 권한도 부여하지 않는다. 내부 WorkerJob·DLQ 운영 권한은 `OPERATIONS_MANAGE`의 범위가 아니다.
 
@@ -102,10 +103,10 @@ Permission enum과 안정된 code 매핑, Session 인가 계약·Core 정책·In
 
 ## Mount 권한
 
-Mount 권한은 Discord 채널 권한처럼 Space 권한을 덮어쓴다. Space Role의 Mount 범위 권한(`MOUNT_VIEW`, `MOUNT_MANAGE`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_WRITE`)이 기본값이고, 각 Mount의 Role·사용자 덮어쓰기가 그 Mount 안에서만 허용·거부한다. 별도의 Mount 전용 권한 코드는 없다.
+Mount 권한은 Discord 채널 권한처럼 Space 권한을 덮어쓴다. Space Role의 Mount 범위 권한(`MOUNT_VIEW`, `MOUNT_MANAGE`, `FILES_READ`, `FILES_PREVIEW`, `FILES_DOWNLOAD`, `FILES_WRITE`)이 기본값이고, 각 Mount의 Role·사용자 덮어쓰기가 그 Mount 안에서만 허용·거부한다. 별도의 Mount 전용 권한 코드는 없다.
 
 - `PRIVATE`은 기본 `MOUNT_VIEW`를 거부한다. Role 덮어쓰기는 거부 후 허용, 사용자 덮어쓰기는 그 뒤에 거부 후 허용으로 적용한다. Space 소유자와 활성 `ADMIN`은 덮어쓰기를 우회한다.
-- 최종 `MOUNT_VIEW`가 없으면 그 Mount의 권한은 모두 무효이며 목록에서 제외되고 단건 요청은 `404 RESOURCE_NOT_FOUND`다. `FILES_READ`가 없으면 `FILES_DOWNLOAD`·`FILES_WRITE`도 무효다. Space·Mount 상태는 권한에서 빼지 않고 아래 표의 허용 상태로 검사한다. 응답의 `myAccess`는 Space나 Mount가 `ARCHIVED`이면 `FILES_WRITE`를 표시하지 않는다.
+- 최종 `MOUNT_VIEW`가 없으면 그 Mount의 권한은 모두 무효이며 목록에서 제외되고 단건 요청은 `404 RESOURCE_NOT_FOUND`다. `FILES_READ`가 없으면 `FILES_PREVIEW`·`FILES_DOWNLOAD`·`FILES_WRITE`도 무효다. Space·Mount 상태는 권한에서 빼지 않고 아래 표의 허용 상태로 검사한다. 응답의 `myAccess`는 Space나 Mount가 `ARCHIVED`이면 `FILES_WRITE`를 표시하지 않는다.
 - Mount 경로는 endpoint에 `MountAuthorizationFilter`로 요구 권한·허용 Space 상태·허용 Mount 상태를 선언한다. Mount 개설은 Space filter로 Space의 `MOUNT_MANAGE`를 요구한다. 덮어쓰기 변경은 `MOUNT_MANAGE`와 함께 바뀌는 권한을 요청자가 가져야 한다.
 
 | Method / Path | Mount 유효 권한 | 허용 Space 상태 | 권한 거부 |
@@ -121,29 +122,33 @@ Mount 권한은 Discord 채널 권한처럼 Space 권한을 덮어쓴다. Space 
 
 ## 콘텐츠·전송 endpoint
 
-이 표의 허용 대상은 모두 USER다. `S`는 위와 같다.
+이 표의 허용 대상은 모두 USER다. `S`와 `M`은 위와 같다. `M` 경로의 Permission은 Mount 유효 권한이며, Mount 상태도 Space 상태와 같은 허용 상태로 검사한다. [콘텐츠 API](../../.llm/api/content-transfer.md)
 
 | Method / Path | Permission 또는 관계 조건 | 허용 Space 상태 | 권한 거부 |
 |---|---|---|---|
-| GET `S/folders/{folderPublicId}` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
-| GET `S/folders/{folderPublicId}/children` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
-| POST `S/folders` | `FILES_WRITE` | ACTIVE | 리소스 404 |
-| PATCH `S/folders/{folderPublicId}` | `FILES_WRITE` | ACTIVE | 리소스 404 |
-| GET `S/files/{filePublicId}` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
-| PATCH `S/files/{filePublicId}` | `FILES_WRITE` | ACTIVE | 리소스 404 |
-| GET `S/search` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
-| POST `S/uploads` | `FILES_WRITE` | ACTIVE | 리소스 404 |
+| GET `M/children` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| GET `M/folders/{folderPublicId}` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| GET `M/folders/{folderPublicId}/children` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| POST `M/folders` | `FILES_WRITE` | ACTIVE | 리소스 404 |
+| PATCH `M/folders/{folderPublicId}` | `FILES_WRITE` | ACTIVE | 리소스 404 |
+| GET `M/files/{filePublicId}` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| PATCH `M/files/{filePublicId}` | `FILES_WRITE` | ACTIVE | 리소스 404 |
+| GET `M/search` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| GET `S/search` | 읽을 수 있는 Mount의 결과만 포함 | ACTIVE, ARCHIVED | 목록 필터링 |
+| POST `M/uploads` | `FILES_WRITE` | ACTIVE | 리소스 404 |
 | GET `S/uploads/{uploadPublicId}` | 본인 요청 **또는** `UPLOADS_MANAGE` | ACTIVE, ARCHIVED | 리소스 404 |
 | DELETE `S/uploads/{uploadPublicId}` | 본인 요청 **또는** `UPLOADS_MANAGE` | ACTIVE | 리소스 404 |
-| POST `S/files/{filePublicId}/download-grants` | `FILES_DOWNLOAD` | ACTIVE, ARCHIVED | 리소스 404 |
-| GET `S/files/{filePublicId}/preview` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
-| GET `S/files/{filePublicId}/thumbnail` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| POST `M/files/{filePublicId}/download-grants` | `FILES_DOWNLOAD` | ACTIVE, ARCHIVED | 리소스 404 |
+| GET `M/files/{filePublicId}/preview` | `FILES_PREVIEW` | ACTIVE, ARCHIVED | 리소스 404 |
+| GET `M/files/{filePublicId}/thumbnail` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+
+바이러스 스캔이 켜져 있으면 preview·share·download는 Permission과 별개로 File의 스캔 대응 단계를 다시 검사한다. [바이러스 스캔 정책](../../docs/decisions/virus-scan-policy.md)
 
 Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다. FINALIZING·COMPLETED를 취소하거나 이미 완료된 File을 삭제하는 권한으로 해석하지 않는다.
 
 ## 휴지통·태그·공유 endpoint
 
-이 표의 허용 대상은 모두 USER다. `O = S/trash-operations/{operationPublicId}`, `L = S/share-links/{shareLinkPublicId}`, `T = S/tags/{tagPublicId}`.
+이 표의 허용 대상은 모두 USER다. `O = S/trash-operations/{operationPublicId}`, `L = M/share-links/{shareLinkPublicId}`, `T = S/tags/{tagPublicId}`. `M` 아래의 태그·공유 경로는 Mount 인가 필터가 Mount 유효 `FILES_READ`를 함께 확인하며, 표의 `TAGS_MANAGE`·`SHARES_*`는 Space 권한이다.
 
 | Method / Path | Permission 또는 관계 조건 | 허용 Space 상태 | 권한 거부 |
 |---|---|---|---|
@@ -156,10 +161,10 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 | POST `S/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | PATCH `T` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | DELETE `T` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
-| PUT `S/files/{filePublicId}/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
-| GET `S/share-links` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
+| PUT `M/files/{filePublicId}/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
+| GET `M/share-links` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
 | GET `L` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
-| POST `S/share-links` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
+| POST `M/share-links` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
 | PATCH `L` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
 | POST `L/disable` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
 | POST `L/activate` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
