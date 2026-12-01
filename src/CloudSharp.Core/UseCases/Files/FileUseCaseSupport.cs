@@ -53,9 +53,7 @@ internal static class FileUseCaseSupport
             return Result.Fail<FileResultDto>(scanPolicyResult.Errors);
         }
 
-        var annotations = annotationsResult.Value.TryGetValue(file.Id, out var value)
-            ? value
-            : EmptyAnnotations;
+        var annotations = GetAnnotationsOrEmpty(annotationsResult.Value, file.Id);
         var accessStatus = file.GetAccessStatus(scanPolicyResult.Value);
         var preview = FilePreviewPolicy.Evaluate(file.LifecycleStatus, accessStatus, annotations);
         var aiMetadata = accessStatus is FileAccessStatus.Restricted or FileAccessStatus.Quarantined
@@ -108,7 +106,12 @@ internal static class FileUseCaseSupport
             : Result.Fail<T>(materialized);
     }
 
-    private static IReadOnlyList<FileTagDto> ProjectTags(IEnumerable<FileTagReadSnapshot> tags) =>
+    internal static FileAnnotationSnapshot GetAnnotationsOrEmpty(
+        IReadOnlyDictionary<long, FileAnnotationSnapshot> annotations,
+        long fileId) =>
+        annotations.TryGetValue(fileId, out var value) ? value : EmptyAnnotations;
+
+    internal static IReadOnlyList<FileTagDto> ProjectTags(IEnumerable<FileTagReadSnapshot> tags) =>
         tags.GroupBy(tag => tag.TagPublicId)
             .Select(group => group.FirstOrDefault(tag => tag.Source == FileTagSource.Manual)
                 ?? group.OrderByDescending(tag => tag.Confidence).First())

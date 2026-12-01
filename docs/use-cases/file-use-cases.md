@@ -68,7 +68,7 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 
 - **AI 요약.** `aiMetadata`는 최신 `AI_METADATA` 분석의 `status`와 `schemaVersion`, 그리고 반영된 결과의 `summary`만 담는다. 분석 계획이 없거나, 스캔이 켜져 있고 미해제 탐지 파일이며 단계가 `RESTRICT`·`QUARANTINE`이면 null이다. provider, model, prompt, 실행 이력, 내부 오류는 반환하지 않는다. 목록 항목에는 넣지 않는다.
 - **태그.** 삭제되지 않은 FileTag 중 `ACTIVE` Tag에 연결된 것만 담는다. 같은 Tag가 MANUAL과 AUTO로 함께 연결되면 MANUAL 하나로 표시한다. 같은 Tag의 AUTO 연결이 여럿이면 가장 높은 `confidence` 하나로 표시한다. MANUAL, AUTO 순서로 놓고, 각 그룹은 Tag 비교 이름과 PublicId로 정렬한다. 항목 필드는 `tagPublicId`, `name`, `color`, `source`, `confidence`(MANUAL은 null)다.
-- 한 페이지의 분석 정보와 태그는 파일 ID 집합으로 한 번에 읽는다(`IFileAnnotationReader`). 스캔 설정도 페이지마다 한 번 읽는다.
+- 파일이 하나라도 있는 페이지의 분석 정보와 태그는 그 페이지의 파일 ID 집합으로 한 번에 읽는다(`IFileAnnotationReader`). 스캔 설정도 그 페이지에서 한 번 읽는다. 빈 페이지와 폴더만 있는 페이지에서는 두 reader를 호출하지 않는다. 조회 결과에서 빠진 파일 ID에는 빈 분석 정보와 태그를 적용한다.
 
 ## 변경 흐름과 트랜잭션
 
