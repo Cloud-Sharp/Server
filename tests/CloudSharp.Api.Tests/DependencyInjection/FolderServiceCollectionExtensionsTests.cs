@@ -13,6 +13,7 @@ using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.Contents;
 using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Contents.Listings;
+using CloudSharp.Core.UseCases.Contents.Searches;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using CloudSharp.Core.UseCases.Files.MetadataUpdates;
@@ -51,6 +52,8 @@ public class FolderServiceCollectionExtensionsTests
         using var secondScope = provider.CreateScope();
 
         AssertRegistration<ListContentChildrenQuery, ContentEntryPageDto, ListContentChildrenUseCase>(firstScope, secondScope);
+        AssertRegistration<SearchMountContentQuery, ContentSearchPageDto, SearchMountContentUseCase>(firstScope, secondScope);
+        AssertRegistration<SearchSpaceContentQuery, ContentSearchPageDto, SearchSpaceContentUseCase>(firstScope, secondScope);
         AssertRegistration<GetFolderQuery, FolderResultDto, GetFolderUseCase>(firstScope, secondScope);
         AssertRegistration<CreateFolderCommand, FolderResultDto, CreateFolderUseCase>(firstScope, secondScope);
         AssertRegistration<UpdateFolderCommand, FolderResultDto, UpdateFolderUseCase>(firstScope, secondScope);

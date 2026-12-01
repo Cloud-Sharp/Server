@@ -34,15 +34,8 @@ internal sealed class ListContentChildrenQueryValidator : AbstractValidator<List
         RuleFor(query => query.FolderPublicId).ValidateOptionalFolderPublicId();
         RuleFor(query => query.Cursor).ValidateCursor();
 
-        RuleFor(query => query.Limit)
-            .InclusiveBetween(1, 100)
-            .WithErrorCode(ErrorCodes.Content.ListLimitInvalid)
-            .WithMessage("Limit must be between 1 and 100.");
-
-        RuleFor(query => query.Type)
-            .IsInEnum()
-            .WithErrorCode(ErrorCodes.Content.ListTypeInvalid)
-            .WithMessage("Type must be ALL, FILE or FOLDER.");
+        RuleFor(query => query.Limit).RequireContentPageLimit();
+        RuleFor(query => query.Type).RequireContentEntryType();
 
         RuleFor(query => query.Sort)
             .IsInEnum()

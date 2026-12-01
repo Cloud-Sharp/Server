@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하는 유즈케이스를 다룬다. 한 위치의 항목 목록과, Mount 하나 또는 Space 전체를 범위로 하는 파일·폴더 검색이 대상이다. 항목 하나의 상세·생성·변경은 [Folder 유즈케이스](folder-use-cases.md)와 [File 유즈케이스](file-use-cases.md)가 맡는다. [콘텐츠 목록 API](../../.llm/api/content-transfer.md#3-콘텐츠-목록) · [검색 API](../../.llm/api/content-transfer.md#5-검색) · [콘텐츠 테이블](../../.llm/database/content.md) · [콘텐츠 권한 계약](../../contracts/permissions/README.md#콘텐츠전송-endpoint) · [Mount 유즈케이스](mount-use-cases.md)
 
-목록 규칙은 Folder 유즈케이스의 FD-01·FD-03을 옮긴 것이다. CT-01·02는 `UseCases/Contents/Listings`의 유즈케이스와 Query를 공유하며 API DI에 등록되어 있다. 목록 저장소 구현과 endpoint 연결이 남아 있다. 검색은 유즈케이스·저장소·endpoint가 모두 없다. 검색 규칙 중 API 설계에 없는 부분은 [확인할 기본값](#확인할-기본값)에 대안과 함께 모았다. 이 값을 정한 뒤 구현하고 `.llm/api/content-transfer.md`에 반영한다.
+목록 규칙은 Folder 유즈케이스의 FD-01·FD-03을 옮긴 것이다. CT-01·02는 `UseCases/Contents/Listings`의 유즈케이스와 Query를 공유하며 API DI에 등록되어 있다. 목록 저장소 구현과 endpoint 연결이 남아 있다. 검색은 유즈케이스·저장소·endpoint가 모두 없다. 검색 규칙 중 API 설계에 없던 부분은 [검색 기본값](#검색-기본값)에서 정했고 `.llm/api/content-transfer.md`의 검색 절에도 반영했다. 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있다.
 
 ## 공통 규칙
 
@@ -15,10 +15,10 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 |---|---|---|
 | `ACTIVE` | 표시 | `lifecycleStatus=ACTIVE`(기본)일 때 표시 |
 | `TRASHING` | `lifecycleStatus`와 함께 표시 | `lifecycleStatus=TRASHING`일 때 표시 |
-| `TRASHED` | 표시하지 않음(휴지통 목록에서 조회) | `lifecycleStatus=TRASHED`일 때 표시 |
+| `TRASHED` | 표시하지 않음(휴지통 목록에서 조회) | 표시하지 않음(휴지통 목록에서 조회). 조건으로 지정하면 400 |
 | `PURGING`·`PURGED` | 표시하지 않음 | 표시하지 않음. 조건으로 지정하면 400 |
 
-목록에는 그 위치의 이름을 점유한 항목, 즉 DB 이름 유일성 인덱스가 다루는 `ACTIVE`·`TRASHING` 항목이 나온다. 검색 열에서 기본값 `ACTIVE`는 API 설계이고, 나머지 값의 허용은 [기본값 3](#확인할-기본값)의 제안이다.
+목록에는 그 위치의 이름을 점유한 항목, 즉 DB 이름 유일성 인덱스가 다루는 `ACTIVE`·`TRASHING` 항목이 나온다. 검색 열에서 기본값 `ACTIVE`는 API 설계를 따르고, `TRASHING`만 더 허용하며 `TRASHED`를 휴지통 목록에 맡기는 것은 [기본값 3](#검색-기본값)에서 정했다.
 
 - **읽기 전용.** 트랜잭션과 잠금을 쓰지 않으며 응답에 ETag나 항목 버전을 담지 않는다. 항목을 바꾸려면 상세(FD-02·FL-01)로 ETag를 받는다.
 - **페이지.** [공통 cursor 계약](../../.llm/api/common-contract.md#7-cursor-pagination)을 따른다. `limit`은 기본 50, 1~100이고 페이지마다 바꿀 수 있다. 다음 항목이 없으면 `nextCursor`는 null이며 전체 개수는 주지 않는다. 저장 계층은 정렬 그룹(또는 일치 단계)·정렬 값·PublicId를 담은 위치 토큰을 만든다. API의 `PageCursor`가 이 토큰을 요청자·route와, `cursor`·`limit`을 뺀 조회 조건에 묶어 서명한다. 다른 조건에 재사용하면 400 `CURSOR_INVALID`다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하며 keyset 기준으로 이어서 읽는다.
@@ -53,7 +53,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 ## 파일·폴더 검색 (CT-03·04)
 
-두 유즈케이스 모두 Mount나 Space가 아니라 그 안의 파일과 폴더를 찾는다. CT-03은 경로의 Mount 안에서, CT-04는 Space에서 요청자가 읽을 수 있는 모든 Mount 안에서 함께 찾는다. 두 경로는 검색 범위만 다르고 조건·정렬·항목은 같다. 아래에서 근거가 "기본값"인 규칙은 [확인할 기본값](#확인할-기본값)의 제안이다.
+두 유즈케이스 모두 Mount나 Space가 아니라 그 안의 파일과 폴더를 찾는다. CT-03은 경로의 Mount 안에서, CT-04는 Space에서 요청자가 읽을 수 있는 모든 Mount 안에서 함께 찾는다. 두 경로는 검색 범위만 다르고 조건·정렬·항목은 같다. 아래에서 근거가 "기본값"인 규칙은 API 설계에 없던 동작을 [검색 기본값](#검색-기본값)에서 정한 것이다.
 
 ### 조건
 
@@ -62,7 +62,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 | `q` | trim 후 1~200자. 공백으로 나눈 검색어는 10개까지 | 길이는 API 설계, 검색어 분리는 기본값 1 |
 | `tagPublicId` | 반복 가능. 지정한 Tag가 모두 붙은 파일만 남긴다. 10개까지이며 중복은 하나로 본다 | 모두 포함은 API 설계, 개수는 기본값 4 |
 | `type` | `ALL`·`FILE`·`FOLDER`, 기본 `ALL` | 값은 API 설계, 기본값은 목록과 같다 |
-| `lifecycleStatus` | `ACTIVE`·`TRASHING`·`TRASHED` 중 하나, 기본 `ACTIVE` | 기본 `ACTIVE`는 API 설계, 허용 값은 기본값 3 |
+| `lifecycleStatus` | `ACTIVE`·`TRASHING` 중 하나, 기본 `ACTIVE` | 기본 `ACTIVE`는 API 설계, 허용 값은 기본값 3 |
 | `sort` | `RELEVANCE`·`NAME`·`SIZE`·`UPDATED_AT`. 생략하면 `q`가 있을 때 `RELEVANCE`, 없을 때 `UPDATED_AT` | 값은 API 설계, 생략 시 정렬은 기본값 2 |
 | `direction` | `ASC`·`DESC`, 기본 `DESC`. 적용되는 정렬이 `RELEVANCE`이면 보낼 수 없다 | 값은 API 설계, `RELEVANCE`와의 조합은 기본값 2 |
 | `cursor`, `limit` | 공통 cursor 계약 | 공통 계약 |
@@ -74,7 +74,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 - **이름.** v1의 `q`는 항목 이름만 비교한다. 검색어를 비교 이름과 같은 방식(trim 후 `ToUpperInvariant`)으로 정규화하므로 대소문자를 구분하지 않는다. 확장자는 이름의 일부이므로 `.pdf`로도 찾는다. MIME 형식, 태그 이름, AI 요약은 `q`로 찾지 않는다. [추가로 정할 항목](#추가로-정할-항목)
 - **부분 문자열(기본값 1).** `q`를 공백으로 나눈 검색어가 모두 이름 어딘가에 들어 있으면 일치한다. 순서는 상관없으므로 `q3 보고서`는 `2026 Q3_보고서.pdf`와 일치한다. `%`·`_`도 글자 그대로 비교하며 와일드카드 문법은 없다. 저장소는 LIKE 특수 문자를 escape한다.
 - **태그(기본값 4).** 붙어 있다는 것은 상세의 `tags`에 표시되는 연결, 즉 삭제되지 않은 FileTag 중 `ACTIVE` Tag에 연결된 것을 말한다. MANUAL과 AUTO를 구분하지 않는다. 폴더에는 태그가 없으므로 태그 조건이 있으면 폴더는 나오지 않는다. 없는 Tag, `DELETED` Tag, 다른 Space의 Tag를 지정하면 일치하는 파일이 없으므로 빈 페이지가 된다.
-- **수명 주기(기본값 3).** `lifecycleStatus`와 상태가 같은 항목만 나온다. `TRASHED`로 검색하면 휴지통 트리의 하위 항목도 각각 나온다. 하위 항목을 따로 복원할 수 있는지는 Trash 유즈케이스에서 정한다.
+- **수명 주기(기본값 3).** `lifecycleStatus`와 상태가 같은 항목만 나온다. 휴지통에 들어간 `TRASHED` 항목은 검색하지 않으며 휴지통 목록에서 찾는다. [경계](#다른-유즈케이스와의-경계)
 
 ### 정렬
 
@@ -93,7 +93,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 ### 성능과 관측
 
 - 목록과 검색은 Space당 항목 100만 건에서 p95 1초 이하여야 한다(기획서 12.1). P2-08의 100만 건 벤치마크로 확인하며 1~2자 검색어와 한글 검색어를 포함한다.
-- 검색은 PostgreSQL의 콘텐츠 테이블을 직접 조회한다(기본값 6). 이름 인덱스는 항목 행과 같은 트랜잭션에서 갱신되므로, 업로드 finalize나 이름 변경이 커밋되면 바로 검색된다. 별도 검색 색인과 비동기 색인 작업은 두지 않는다. 부분 문자열과 정렬에 쓸 인덱스와 쿼리 계획은 Repository 설계에서 정한다.
+- 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있으며, 제안은 PostgreSQL의 콘텐츠 테이블을 직접 조회하는 것이다. 부분 문자열과 정렬에 쓸 인덱스와 쿼리 계획은 Repository 설계에서 정한다.
 - 검색어와 태그 조건은 로그에 남기지 않는다. 유즈케이스 로깅 데코레이터는 입력을 기록하지 않고, HTTP 로그는 query string 원문을 남기지 않는다. 2초 이상 걸린 검색은 느린 요청 Warning으로 남긴다. [로깅 지침](../../.llm/log/logging.md) · [유즈케이스 로깅](../adr/use-case-logging-decorator.md)
 
 ## 오류 계약
@@ -111,7 +111,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 ## 다른 유즈케이스와의 경계
 
-- **휴지통 목록.** `GET S/trash`는 Trash 유즈케이스가 맡는다. 휴지통 목록은 작업의 루트만 보여 주고 `trashedAt`·`purgeEligibleAt`을 담는다. `lifecycleStatus=TRASHED` 검색은 하위 항목까지 각각 보여 주며 Mount 유효 권한으로 거른다. 휴지통 목록에 Mount 권한을 반영하는 문제는 [Folder 유즈케이스](folder-use-cases.md#추가로-정할-항목)에 미결로 남아 있다. [휴지통 목록 API](../../.llm/api/trash-tags.md#2-휴지통-목록)
+- **휴지통 목록.** `GET S/trash`는 Trash 유즈케이스가 맡는다. 검색은 `TRASHED` 항목을 다루지 않으므로 휴지통에 들어간 항목은 휴지통 목록에서만 찾는다. 휴지통 목록은 작업의 루트만 보여 주고 `trashedAt`·`purgeEligibleAt`을 담으며, 이름 조건은 없다. 휴지통 목록에 Mount 권한을 반영하는 문제는 [Folder 유즈케이스](folder-use-cases.md#추가로-정할-항목)에 미결로 남아 있다. [휴지통 목록 API](../../.llm/api/trash-tags.md#2-휴지통-목록)
 - **관리자 파일 목록.** 탐지 파일을 Space 구분 없이 조회하는 FL-06은 File 유즈케이스가 맡는다.
 - **공개 공유 탐색.** `POST /public/v2/shares/{shareToken}/browse`는 Share 유즈케이스가 맡는다. 지정 폴더가 공유 root의 하위인지 확인하고 공개 필드만 담는다. 한 위치의 항목을 읽는 저장소 포트는 CT-02와 함께 쓸 수 있다. 이 문서의 `ancestors`는 공유 root보다 위의 폴더까지 담으므로 공개 응답에 그대로 쓰지 않는다. 위치가 필요하면 공유 root 아래 부분만 담는다. [공개 탐색 API](../../.llm/api/sharing-public.md#5-공개-탐색)
 - **업로드.** 진행 중인 업로드와 이름 예약은 목록과 검색에 나오지 않는다. 파일은 finalize가 커밋된 뒤부터 나온다.
@@ -144,27 +144,28 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 - **목록 계약.** `IContentChildrenReader`는 인가된 Space·Mount의 내부 ID를 받고 `ContentEntryReadPage`를 반환한다. 파일 snapshot의 기본 필드와 내부 ID를 사용한 [항목](#항목) 계산은 목록 유즈케이스가 맡는다.
 - **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티와 migration을 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`으로 맞춘다. `UPDATED_AT`·`SIZE` 정렬과 검색에 쓸 인덱스는 Repository 설계에서 정해 `.llm/database/content.md`에 반영한다.
-- **검색 계약.** 검색 Query·DTO·포트와 입력 검증 오류 코드를 추가한다. `CONTENT_LIST_LIMIT_INVALID`·`CONTENT_LIST_TYPE_INVALID`·`CONTENT_LIST_SORT_INVALID`는 재사용한다. 검색어·태그·수명 주기·조건 누락용 코드는 확인할 기본값을 정한 뒤 확정한다. 검증 오류는 `PropertyName`을 담아 400 필드 오류로 나가므로 HTTP 카탈로그에 등록하지 않는다.
-- **설계 문서.** Folder·File 유즈케이스의 목록 내용을 이 문서로 옮겼다. 확인할 기본값을 정하면 `.llm/api/content-transfer.md`의 검색 절에 허용 값·기본 정렬·검색어 규칙을 반영한다.
+- **검색 계약.** 검색 Query·DTO·포트와 입력 검증 오류 코드를 추가한다. `CONTENT_LIST_LIMIT_INVALID`·`CONTENT_LIST_TYPE_INVALID`·`CONTENT_LIST_SORT_INVALID`는 재사용한다. 검색어 길이·개수, 태그 수, 허용하지 않는 `lifecycleStatus`, 조건 누락, `RELEVANCE`와 맞지 않는 `q`·`direction`에 쓸 코드는 구현할 때 추가한다. 검증 오류는 `PropertyName`을 담아 400 필드 오류로 나가므로 HTTP 카탈로그에 등록하지 않는다.
+- **설계 문서.** Folder·File 유즈케이스의 목록 내용을 이 문서로 옮겼다. [검색 기본값](#검색-기본값)은 `.llm/api/content-transfer.md`의 검색 절에 허용 값·기본 정렬·검색어 규칙으로 반영했다.
 
-## 확인할 기본값
+## 검색 기본값
 
-API 설계가 정하지 않은 검색 동작이다. 제안대로 정하거나 대안을 고른 뒤 구현한다.
+API 설계가 정하지 않은 검색 동작을 다음과 같이 정했다. 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있다.
 
-| # | 항목 | 제안 | 대안 |
+| # | 항목 | 결정 | 고르지 않은 대안 |
 |---|---|---|---|
 | 1 | 검색어 일치 | `q`를 공백으로 나눈 검색어(10개까지)가 모두 이름에 들어 있으면 일치 | `q` 전체를 하나의 부분 문자열로 비교한다. 단순하지만 `q3 보고서`로 `Q3_보고서`를 찾지 못한다. |
 | 2 | 기본 정렬과 `RELEVANCE` | `q`가 있으면 `RELEVANCE`(같음 → 접두 → 포함, 단계 안은 최근 변경 순), 없으면 `UPDATED_AT`. `RELEVANCE`에 `direction`을 보내면 400 | 기본을 항상 `UPDATED_AT`으로 둔다. 또는 trigram 유사도 점수로 정렬한다. 점수는 사용자가 예측하기 어렵고, 실수 값이라 cursor가 불안정하다. |
-| 3 | `lifecycleStatus` 허용 값 | `ACTIVE`·`TRASHING`·`TRASHED` 중 하나. 항목 자신의 상태로 비교 | 기본을 목록처럼 `ACTIVE`·`TRASHING`으로 묶는다. 또는 `TRASHED` 검색 없이 휴지통 목록에 맡긴다. |
+| 3 | `lifecycleStatus` 허용 값 | `ACTIVE`·`TRASHING` 중 하나이며 항목 자신의 상태로 비교. `TRASHED` 항목은 검색하지 않고 휴지통 목록에 맡긴다 | `TRASHED`도 허용해 휴지통 트리의 하위 항목까지 각각 검색한다. 또는 기본을 목록처럼 `ACTIVE`·`TRASHING`으로 묶는다. |
 | 4 | 검색 조건과 태그 | `q`·`tagPublicId` 중 하나 이상(태그만으로 검색 허용). 태그는 10개까지이며 모르는 Tag는 빈 결과 | `q`를 필수로 한다. 또는 모르는 Tag를 404로 알린다. |
 | 5 | 검색의 `NAME`·`SIZE`·`UPDATED_AT` | 목록처럼 폴더 그룹을 먼저 둔다 | 그룹 없이 정렬 값만 쓰고 `SIZE`에서 폴더를 맨 뒤에 둔다. 최근에 바뀐 파일이 오래된 폴더에 밀리지 않는다. |
-| 6 | 검색 색인 | 콘텐츠 테이블을 직접 조회하고 별도 색인을 두지 않는다. 변경이 커밋되면 바로 검색된다 | 업로드 파이프라인의 "검색 인덱싱"처럼 비동기 색인을 둔다. 분석 결과까지 검색할 수 있지만 반영이 늦다. |
 
 ## 추가로 정할 항목
 
 - **짧은 검색어와 한글.** 부분 문자열 인덱스로 예상하는 trigram은 3자 미만 검색어에 쓰이지 않는다. 일치 항목이 많으면 정렬 인덱스를 따라 읽다가 일찍 끝나지만, 드문 1~2자 검색어는 범위 전체를 읽을 수 있다. 또 PostgreSQL `pg_trgm`은 DB의 `LC_CTYPE`에 따라 한글을 단어 문자로 보지 않을 수 있다. 벤치마크 결과를 보고 최소 길이, 짧은 검색어의 접두 일치 제한, 쿼리 시간 제한과 초과 시 응답을 정한다.
+- **검색 색인.** 제안은 콘텐츠 테이블을 직접 조회하고 별도 색인을 두지 않는 것이다. 이름 인덱스가 항목 행과 같은 트랜잭션에서 갱신되므로 업로드 finalize나 이름 변경이 커밋되면 바로 검색된다. 대안은 업로드 파이프라인의 "검색 인덱싱"처럼 비동기 색인을 두는 것이다. 분석 결과까지 검색할 수 있지만 반영이 늦다. 짧은 검색어 벤치마크와 함께 Repository 설계에서 정하며, 어느 쪽이든 검색 포트의 입출력은 같다.
 - **메타데이터 검색 범위.** 기획서는 "이름·기본 메타데이터 검색"을 요구하지만, 이 문서는 이름과 유형·태그·수명 주기 조건만 다룬다. 태그 이름, MIME 형식, AI 요약을 `q`로 찾을지, `mimeType`·크기·변경 시각 범위 조건을 둘지 정한다.
 - **폴더 범위 검색.** 현재 폴더 아래만 검색하는 조건이 없다. 경로를 저장하지 않으므로 하위 트리를 재귀로 읽어야 한다. 폴더 깊이가 100단계까지라 재귀 단계 수에는 상한이 있지만, 읽는 폴더 수는 하위 트리 크기에 비례한다.
+- **휴지통 항목 찾기.** `TRASHED` 항목은 휴지통 목록에서만 찾는다. 휴지통 목록에는 이름 조건이 없고 작업의 루트만 나오므로, 이름으로 찾는 조건과 휴지통에 들어간 폴더의 하위 항목을 보는 방법이 필요한지 Trash 유즈케이스에서 정한다.
 - **이름 정규화.** 비교 이름에 Unicode 정규화를 적용하지 않으므로 macOS에서 온 NFD 이름은 NFC 검색어로 찾을 수 없다. Folder 유즈케이스의 NFC 정규화 결정에 검색어 정규화도 맞춘다.
 - **MCP 감사.** 기획서는 MCP의 파일 검색을 감사할 수 있어야 한다고 정한다. 검색 호출을 AuditEvent로 남길지, 남긴다면 검색어를 저장할지 MCP 설계에서 정한다.
 
@@ -174,7 +175,7 @@ API 설계가 정하지 않은 검색 동작이다. 제안대로 정하거나 �
 - **항목 계산.** 목록·검색의 파일 항목이 상세(FL-01)와 같은 `accessStatus`·`previewStatus`·`tags`를 계산하는지 확인한다. 파일이 있는 페이지마다 스캔 설정과 분석·태그를 한 번씩만 읽고, 빈 페이지와 폴더만 있는 페이지에서는 읽지 않는지도 확인한다.
 - **위치.** 검색 항목의 `ancestors`가 최상위부터 부모까지의 순서인지, Mount 최상위 항목은 빈 배열인지 확인한다. CT-04에서는 Mount가 다른 항목도 각자의 사슬을 받고, 한 페이지의 조상 사슬은 한 번에 읽는다. 목록 항목에는 `ancestors`가 없다.
 - **일치.** 대소문자만 다른 검색어, 순서를 바꾼 여러 검색어, 글자로 비교하는 `%`·`_`, 확장자 검색을 확인한다. 이름 밖의 메타데이터와만 맞는 항목은 나오지 않는다.
-- **필터.** `type`, 여러 태그의 AND, 태그 조건에서의 폴더 제외를 확인한다. MANUAL·AUTO 태그는 일치하고, `DELETED` Tag와 삭제된 연결은 일치하지 않으며, 모르는 Tag는 빈 결과다. 기본 검색은 `ACTIVE`만 보여 주고 `TRASHING`·`TRASHED`는 지정할 때만 보인다. `PURGING`·`PURGED`는 지정하면 400이고 어떤 조건에서도 나오지 않는다.
+- **필터.** `type`, 여러 태그의 AND, 태그 조건에서의 폴더 제외를 확인한다. MANUAL·AUTO 태그는 일치하고, `DELETED` Tag와 삭제된 연결은 일치하지 않으며, 모르는 Tag는 빈 결과다. 기본 검색은 `ACTIVE`만 보여 주고 `TRASHING`은 지정할 때만 보인다. `TRASHED`·`PURGING`·`PURGED`는 지정하면 400이고 어떤 조건에서도 나오지 않는다.
 - **정렬·cursor.** `RELEVANCE`의 단계 순서와 단계 안의 순서를 확인한다. `q` 없는 `RELEVANCE`와 `RELEVANCE`에 보낸 `direction`은 400이다. `q`·태그·`lifecycleStatus`·`sort`를 바꿔 재사용한 cursor도 400이다. 데이터가 그대로이면 페이지 사이에 중복이나 누락이 없다.
 - **범위와 인가.** CT-03은 `FILES_READ`가 없으면 404다. CT-04는 보이지 않는 `PRIVATE` Mount, `MOUNT_VIEW`만 있는 Mount, `FILES_READ` 거부 덮어쓰기가 있는 Mount의 항목을 빼고, 보관된 Mount의 항목은 넣는다. 읽을 수 있는 Mount가 없으면 검색 저장소를 호출하지 않고 빈 페이지를 반환한다. 다른 Space의 같은 이름 항목은 나오지 않고, 각 항목의 `mountPublicId`는 실제 소속과 같다. 페이지 사이에 Mount 권한을 바꾸면 다음 페이지부터 반영된다.
 - **성능과 로그.** Space당 100만 건에서 목록과 검색(1~2자·한글 검색어 포함)이 p95 1초 이하인지 P2-08 벤치마크로 확인한다. 검색어와 태그 조건이 로그에 남지 않는지도 확인한다. [목록 테스트](../../tests/CloudSharp.Core.Tests/UseCases/Contents/Listings/ListContentChildrenUseCaseTests.cs)

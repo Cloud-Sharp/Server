@@ -10,7 +10,11 @@ public abstract record ContentEntryReadSnapshot(
     Guid? ParentFolderPublicId,
     string Name,
     ContentLifecycleStatus LifecycleStatus,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    /// <summary>검색 결과에 부모가 있으면 조상 일괄 조회에 쓰는 폴더 내부 ID다.</summary>
+    public long? ParentFolderId { get; init; }
+}
 
 public sealed record FolderEntryReadSnapshot(
     long Id,
