@@ -1,3 +1,4 @@
+using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.UseCases.Mounts;
@@ -16,6 +17,22 @@ public sealed record ContentSearchCriteria(
 {
     internal ContentSearchSort EffectiveSort =>
         Sort ?? (Text is null ? ContentSearchSort.UpdatedAt : ContentSearchSort.Relevance);
+
+    internal ContentSearchReadCriteria ToReadCriteria()
+    {
+        var normalizedText = Text?.Trim().ToUpperInvariant();
+        return new ContentSearchReadCriteria(
+            normalizedText,
+            normalizedText is null ? [] : SplitTerms(normalizedText),
+            TagPublicIds.Distinct().ToArray(),
+            Type,
+            LifecycleStatus,
+            EffectiveSort,
+            Descending ?? true);
+    }
+
+    internal static string[] SplitTerms(string text) =>
+        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 }
 
 public enum ContentSearchSort
@@ -38,8 +55,7 @@ internal sealed class ContentSearchCriteriaValidator : AbstractValidator<Content
             .Must(text => text is null || text.Trim().Length is >= 1 and <= 200)
             .WithErrorCode(ErrorCodes.Content.SearchTextLengthInvalid)
             .WithMessage("Search text must be between 1 and 200 characters after trimming.")
-            .Must(text => text is null ||
-                text.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length <= MaxTermCount)
+            .Must(text => text is null || ContentSearchCriteria.SplitTerms(text.Trim()).Length <= MaxTermCount)
             .WithErrorCode(ErrorCodes.Content.SearchTermCountInvalid)
             .WithMessage($"Search text must contain at most {MaxTermCount} terms.")
             .Must((criteria, text) => text is not null || criteria.Sort != ContentSearchSort.Relevance)

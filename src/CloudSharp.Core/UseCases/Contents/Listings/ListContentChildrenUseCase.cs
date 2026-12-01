@@ -2,9 +2,7 @@ using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Domain.DirectoryEntries;
-using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.Contents.Dtos;
-using CloudSharp.Core.UseCases.Files;
 using CloudSharp.Core.UseCases.Folders;
 using FluentResults;
 
@@ -95,80 +93,10 @@ public sealed class ListContentChildrenUseCase : IUseCase<ListContentChildrenQue
         }
 
         var page = pageResult.Value;
-        if (page.Items.Count == 0)
-        {
-            return Result.Ok(new ContentEntryPageDto([], page.NextCursor));
-        }
-
-        var files = page.Items.OfType<FileEntryReadSnapshot>().ToArray();
-        MalwareScanPolicy? scanPolicy = null;
-        IReadOnlyDictionary<long, FileAnnotationSnapshot>? annotations = null;
-        if (files.Length > 0)
-        {
-            if (AnnotationReader is null || ScanPolicyReader is null)
-            {
-                return Result.Fail<ContentEntryPageDto>(CommonError.DependencyUnavailable());
-            }
-
-            var scanPolicyResult = await ScanPolicyReader.ReadAsync(cancellationToken);
-            if (scanPolicyResult.IsFailed)
-            {
-                return Result.Fail<ContentEntryPageDto>(scanPolicyResult.Errors);
-            }
-
-            var annotationsResult = await AnnotationReader.ReadAsync(
-                files.Select(file => file.Id).ToArray(),
-                cancellationToken);
-            if (annotationsResult.IsFailed)
-            {
-                return Result.Fail<ContentEntryPageDto>(annotationsResult.Errors);
-            }
-
-            scanPolicy = scanPolicyResult.Value;
-            annotations = annotationsResult.Value;
-        }
-
-        var items = new List<ContentEntryDto>(page.Items.Count);
-        foreach (var snapshot in page.Items)
-        {
-            switch (snapshot)
-            {
-                case FolderEntryReadSnapshot folder:
-                    items.Add(new FolderEntryDto(
-                        folder.PublicId,
-                        folder.ParentFolderPublicId,
-                        folder.Name,
-                        folder.LifecycleStatus,
-                        folder.UpdatedAt));
-                    break;
-
-                case FileEntryReadSnapshot file:
-                    var fileAnnotations = FileUseCaseSupport.GetAnnotationsOrEmpty(annotations!, file.Id);
-                    var accessStatus = FileAccessPolicy.Evaluate(
-                        file.ScanStatus,
-                        file.MalwareReleasedAt,
-                        scanPolicy!);
-                    var preview = FilePreviewPolicy.Evaluate(file.LifecycleStatus, accessStatus, fileAnnotations);
-                    items.Add(new FileEntryDto(
-                        file.PublicId,
-                        file.ParentFolderPublicId,
-                        file.Name,
-                        file.LifecycleStatus,
-                        file.UpdatedAt,
-                        file.SizeBytes,
-                        file.MimeType,
-                        file.ScanStatus,
-                        accessStatus,
-                        preview.Status,
-                        FileUseCaseSupport.ProjectTags(fileAnnotations.Tags)));
-                    break;
-
-                default:
-                    throw new InvalidOperationException(
-                        $"Unsupported content entry snapshot type: {snapshot.GetType().FullName}.");
-            }
-        }
-
-        return Result.Ok(new ContentEntryPageDto(items, page.NextCursor));
+        var itemsResult = await ContentEntryProjector.ProjectAsync(
+            page.Items, AnnotationReader, ScanPolicyReader, cancellationToken);
+        return itemsResult.IsFailed
+            ? Result.Fail<ContentEntryPageDto>(itemsResult.Errors)
+            : Result.Ok(new ContentEntryPageDto(itemsResult.Value, page.NextCursor));
     }
 }

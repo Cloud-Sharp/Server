@@ -177,6 +177,27 @@ public sealed class SearchSpaceContentUseCaseTests
         readers.AssertNoReads();
     }
 
+    [Test]
+    public async Task ExecuteAsync_ShouldRejectRevokedSpaceAccessBeforeReadingMounts()
+    {
+        // Arrange
+        var actor = Actor();
+        var space = Authorize(actor, Member(actor));
+        var authorization = new FakeSpaceAuthorizationReader(
+            Member(actor, membershipStatus: SpaceMembershipStatus.Suspended));
+        var candidates = new RecordingMountCandidates();
+        var readers = new ContentSearchTestReaders();
+        var useCase = readers.SpaceUseCase(authorization, candidates);
+
+        // Act
+        var result = await useCase.ExecuteAsync(new SearchSpaceContentQuery(space, new("report", [])));
+
+        // Assert
+        AssertError(result, ErrorCodes.Auth.SpaceAccessDenied);
+        Assert.That(candidates.Reads, Is.Empty);
+        readers.AssertNoReads();
+    }
+
     [TestCase(FailingReader.Authorization)]
     [TestCase(FailingReader.MountCandidates)]
     [TestCase(FailingReader.Search)]

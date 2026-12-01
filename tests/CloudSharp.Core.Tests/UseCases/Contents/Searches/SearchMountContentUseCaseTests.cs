@@ -3,9 +3,11 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Tags;
+using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Core.Tests.UseCases.Files;
 using CloudSharp.Core.UseCases.Contents;
 using CloudSharp.Core.UseCases.Contents.Dtos;
@@ -242,6 +244,27 @@ public sealed class SearchMountContentUseCaseTests
 
         // Assert
         AssertValidationError(result, ErrorCodes.Mount.AuthorizationContextRequired, nameof(SearchMountContentQuery.Mount));
+        readers.AssertNoReads();
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldHideMountWithoutFilesRead()
+    {
+        // Arrange
+        var actor = Actor();
+        var snapshot = Member(actor, [Role(501, permissions: [SpacePermission.MountView])]);
+        var mount = Mount(11);
+        var authorizationQuery = new MountAuthorizationQuery(
+            actor, snapshot.Space.PublicId, mount.PublicId, [], [SpaceStatus.Active], [MountStatus.Active]);
+        var context = MountAuthorizationPolicy.Evaluate(authorizationQuery, snapshot, mount).Value;
+        var readers = new ContentSearchTestReaders();
+        var useCase = readers.MountUseCase();
+
+        // Act
+        var result = await useCase.ExecuteAsync(new SearchMountContentQuery(context, new("report", [])));
+
+        // Assert
+        AssertError(result, ErrorCodes.Common.ResourceNotFound);
         readers.AssertNoReads();
     }
 

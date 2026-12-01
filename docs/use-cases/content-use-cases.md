@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하는 유즈케이스를 다룬다. 한 위치의 항목 목록과, Mount 하나 또는 Space 전체를 범위로 하는 파일·폴더 검색이 대상이다. 항목 하나의 상세·생성·변경은 [Folder 유즈케이스](folder-use-cases.md)와 [File 유즈케이스](file-use-cases.md)가 맡는다. [콘텐츠 목록 API](../../.llm/api/content-transfer.md#3-콘텐츠-목록) · [검색 API](../../.llm/api/content-transfer.md#5-검색) · [콘텐츠 테이블](../../.llm/database/content.md) · [콘텐츠 권한 계약](../../contracts/permissions/README.md#콘텐츠전송-endpoint) · [Mount 유즈케이스](mount-use-cases.md)
 
-목록 규칙은 Folder 유즈케이스의 FD-01·FD-03을 옮긴 것이다. CT-01·02는 `UseCases/Contents/Listings`의 유즈케이스와 Query를 공유하며 API DI에 등록되어 있다. 목록 저장소 구현과 endpoint 연결이 남아 있다. 검색은 유즈케이스·저장소·endpoint가 모두 없다. 검색 규칙 중 API 설계에 없던 부분은 [검색 기본값](#검색-기본값)에서 정했고 `.llm/api/content-transfer.md`의 검색 절에도 반영했다. 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있다.
+목록 규칙은 Folder 유즈케이스의 FD-01·FD-03을 옮긴 것이다. CT-01·02는 `UseCases/Contents/Listings`의 유즈케이스와 Query를 공유하며 API DI에 등록되어 있다. 목록 저장소 구현과 endpoint 연결이 남아 있다. CT-03·04는 `UseCases/Contents/Searches`에 Core 유즈케이스를 구현하고 API DI에 등록했다. 검색 저장소와 조상 일괄 조회 구현, endpoint 연결이 남아 있다. 검색 규칙 중 API 설계에 없던 부분은 [검색 기본값](#검색-기본값)에서 정했고 `.llm/api/content-transfer.md`의 검색 절에도 반영했다. 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있다.
 
 ## 공통 규칙
 
@@ -41,7 +41,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 - **CT-04 항목.** 항목마다 소속 Mount의 `mountPublicId`를 더한다. CT-03의 항목은 모두 경로의 Mount에 속하므로 더하지 않는다.
 - **위치(CT-03·04).** 검색 항목마다 최상위 폴더부터 부모 폴더까지의 `ancestors`(`folderPublicId`·`name`)를 더한다. 규칙은 [Folder 상세](folder-use-cases.md#조회)와 같고, Mount 최상위 항목은 빈 배열이다. 목록(CT-01·02)의 항목은 부모가 모두 같으므로 담지 않으며, 화면은 현재 폴더의 FD-02 `ancestors`로 위치를 그린다.
 - **계산 위치.** 저장 계층은 파일 항목의 기본 필드(크기, MIME, 검사 상태, 격리 해제 시각)와 내부 ID만 반환한다. 유즈케이스는 파일이 하나라도 있는 페이지에서 스캔 설정을 한 번 읽고(`IMalwareScanPolicyReader`), 그 페이지에 있는 파일의 분석 결과와 태그도 한 번에 읽는다(`IFileAnnotationReader`). 이를 바탕으로 `accessStatus`·`previewStatus`·`tags`를 채운다. 빈 페이지와 폴더만 있는 페이지는 두 reader를 호출하지 않고 snapshot만으로 반환한다. 조회 결과에서 빠진 파일의 분석 결과와 태그는 비어 있는 것으로 계산하며, reader 오류는 그대로 전파한다. 미리보기 규칙을 Infrastructure 쿼리에 두지 않기 위해서다. FileAnalysis와 Tag를 구현하기 전에는 분석 결과와 태그가 비어 있다.
-  - 검색은 페이지에 나온 부모 폴더들의 조상 사슬도 한 번에 읽는다(`IFolderAncestryReader` 일괄 조회). 겹치는 조상은 한 번만 읽으며, 깊이 상한 때문에 읽는 폴더는 많아야 페이지 항목 수 × 100개다.
+  - 검색은 페이지에 나온 부모 폴더들의 조상 사슬도 한 번에 읽는다(`IFolderAncestryBatchReader`). 겹치는 조상은 한 번만 읽으며, 깊이 상한 때문에 읽는 폴더는 많아야 페이지 항목 수 × 100개다.
 - **시각.** 폴더의 `updatedAt`은 폴더 자신의 이름·위치·상태가 바뀐 시각이며 하위 항목이 바뀌어도 그대로다. 파일의 `updatedAt`은 검사 판정으로도 바뀐다. 그래서 검사가 끝나면 `UPDATED_AT` 정렬에서 위치가 바뀐다.
 
 ## 목록 (CT-01·02)
@@ -136,7 +136,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 | `IContentChildrenReader` | 한 위치의 `ACTIVE`·`TRASHING` 항목을 유형 필터·정렬·cursor 기준으로 한 페이지 읽는다. 항목은 내부 ID·Mount ID·기본 필드만 담은 snapshot이다. |
 | `IContentSearchReader` | Space 내부 ID, Mount 내부 ID 집합, 정규화한 검색 조건, cursor, limit으로 한 페이지를 읽는다. Space ID와 Mount ID 집합 모두로 범위를 묶고, 결과는 목록과 같은 snapshot이다. |
 | Space Mount 조회 | CT-04를 위해 Space의 Mount를 권한 덮어쓰기와 함께 모두 읽는다. 기존 `IMountListCandidateReader`를 끝까지 순회하거나, 한 번에 읽는 포트를 둔다. |
-| `IFolderAncestryReader` 일괄 조회 | Space 내부 ID와 폴더 ID 집합으로 각 폴더부터 최상위까지의 사슬(PublicId·이름)을 한 번에 읽는다. 검색 항목의 `ancestors`에 쓴다. [Folder 포트](folder-use-cases.md#core-구현-계약) |
+| `IFolderAncestryBatchReader` | Space 내부 ID와 폴더 ID 집합으로 각 폴더부터 최상위까지의 사슬(PublicId·이름)을 한 번에 읽는다. 검색 항목의 `ancestors`에 쓴다. [Folder 포트](folder-use-cases.md#core-구현-계약) |
 
 다음 포트와 정책은 재사용한다. CT-02의 부모 확인에는 `IFolderReader`, 항목 계산에는 `IFileAnnotationReader`·`IMalwareScanPolicyReader`·`FilePreviewPolicy`, CT-04의 인가 snapshot에는 `ISpaceAuthorizationReader`를 쓴다. 파일 snapshot에는 `File` 도메인 객체가 없으므로, `File.GetAccessStatus`의 계산을 공용 정책으로 분리한다. 이 정책은 검사 상태·격리 해제 시각·스캔 설정만 받으며, 상세와 목록·검색이 함께 쓴다. 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`)과 분석 결과가 없을 때의 빈 snapshot 규칙도 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
