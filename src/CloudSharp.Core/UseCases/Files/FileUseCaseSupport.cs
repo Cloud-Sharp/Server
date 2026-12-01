@@ -4,6 +4,7 @@ using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using FluentResults;
 
@@ -34,6 +35,7 @@ internal static class FileUseCaseSupport
         AuthorizedMountContext mount,
         FileReadSnapshot snapshot,
         Guid? parentFolderPublicId,
+        IReadOnlyList<ContentAncestorDto> ancestors,
         IFileAnnotationReader annotationReader,
         IMalwareScanPolicyReader scanPolicyReader,
         CancellationToken cancellationToken)
@@ -68,6 +70,7 @@ internal static class FileUseCaseSupport
                 mount.Space.SpacePublicId,
                 mount.MountPublicId,
                 parentFolderPublicId,
+                ancestors,
                 file.Name,
                 file.SizeBytes,
                 file.MimeType,

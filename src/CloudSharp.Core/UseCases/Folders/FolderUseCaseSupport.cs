@@ -2,6 +2,7 @@ using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Folders.Dtos;
 using FluentResults;
 
@@ -92,7 +93,8 @@ internal static class FolderUseCaseSupport
     internal static FolderResultDto ToResult(
         AuthorizedMountContext mount,
         FolderReadSnapshot snapshot,
-        Guid? parentFolderPublicId)
+        Guid? parentFolderPublicId,
+        IReadOnlyList<ContentAncestorDto> ancestors)
     {
         var folder = snapshot.Folder;
         return new FolderResultDto(
@@ -101,6 +103,7 @@ internal static class FolderUseCaseSupport
                 mount.Space.SpacePublicId,
                 mount.MountPublicId,
                 parentFolderPublicId,
+                ancestors,
                 folder.Name,
                 folder.Status,
                 folder.CreatedAt,

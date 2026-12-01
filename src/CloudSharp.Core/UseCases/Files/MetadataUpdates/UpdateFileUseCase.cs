@@ -137,6 +137,7 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
             return Result.Fail<FileResultDto>(FileUseCaseSupport.InvalidStatus());
         }
 
+        IReadOnlyList<FolderAncestor> finalParentChain = [];
         if (target.ParentFolderId is { } currentParentId)
         {
             var sourceAncestryResult = await ContentUseCaseSupport.ReadAncestryAsync(
@@ -154,6 +155,8 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
             {
                 return Result.Fail<FileResultDto>(FileUseCaseSupport.InvalidStatus());
             }
+
+            finalParentChain = sourceAncestryResult.Value;
         }
 
         var finalParentId = target.ParentFolderId;
@@ -199,11 +202,13 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
 
                 finalParentId = destination.Id;
                 finalParentPublicId = destination.PublicId;
+                finalParentChain = destinationAncestryResult.Value;
             }
             else
             {
                 finalParentId = null;
                 finalParentPublicId = null;
+                finalParentChain = [];
             }
         }
 
@@ -250,6 +255,7 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
             command.Mount,
             targetSnapshot,
             finalParentPublicId,
+            ContentUseCaseSupport.ToAncestors(finalParentChain),
             AnnotationReader!,
             ScanPolicyReader!,
             cancellationToken);

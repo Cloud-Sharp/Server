@@ -57,10 +57,7 @@ internal sealed class FolderWriteTestHarness
     public void SeedFolder(FolderReadSnapshot snapshot, params FolderReadSnapshot[] ancestors)
     {
         FolderReader.Seed(snapshot);
-        _chains[(snapshot.Folder.MountId, snapshot.Folder.Id)] = ancestors
-            .Prepend(snapshot)
-            .Select(node => new FolderAncestor(node.Folder.Id, node.Folder.PublicId, node.Folder.Status))
-            .ToArray();
+        _chains[(snapshot.Folder.MountId, snapshot.Folder.Id)] = FolderTestData.AncestorChain(snapshot, ancestors);
     }
 
     /// <summary>Mount 최상위부터 <paramref name="depth"/>단계까지의 사슬을 등록하고 위에서부터 차례로 반환한다.</summary>

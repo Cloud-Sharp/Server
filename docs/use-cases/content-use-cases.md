@@ -39,7 +39,9 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 - **합 타입.** 목록과 검색은 같은 항목 합 타입을 쓴다. 폴더 항목은 `entryType: FOLDER`, `publicId`, `parentFolderPublicId`, `name`, `lifecycleStatus`, `updatedAt`을 담는다. 파일 항목의 필드와 `accessStatus`·`previewStatus`·`tags` 계산은 [File 유즈케이스의 목록 항목](file-use-cases.md#목록-항목)을 따른다. 파일 전용 필드를 폴더 항목에 null로 넣지 않고 OpenAPI `oneOf`로 나눈다. 내부 ID, 생성자, storage 정보, 버전은 담지 않는다. 파일은 Upload finalize 이후에만 생기므로 CT-01·02의 첫 구현에서는 폴더 항목 계약을 먼저 고정한다.
 - **CT-04 항목.** 항목마다 소속 Mount의 `mountPublicId`를 더한다. CT-03의 항목은 모두 경로의 Mount에 속하므로 더하지 않는다.
+- **위치(CT-03·04).** 검색 항목마다 최상위 폴더부터 부모 폴더까지의 `ancestors`(`folderPublicId`·`name`)를 더한다. 규칙은 [Folder 상세](folder-use-cases.md#조회)와 같고, Mount 최상위 항목은 빈 배열이다. 목록(CT-01·02)의 항목은 부모가 모두 같으므로 담지 않으며, 화면은 현재 폴더의 FD-02 `ancestors`로 위치를 그린다.
 - **계산 위치.** 저장 계층은 파일 항목의 기본 필드(크기, MIME, 검사 상태, 격리 해제 시각)와 내부 ID만 반환한다. 유즈케이스는 페이지마다 스캔 설정을 한 번 읽는다(`IMalwareScanPolicyReader`). 페이지에 있는 파일의 분석 결과와 태그도 한 번에 읽고(`IFileAnnotationReader`), 이를 바탕으로 `accessStatus`·`previewStatus`·`tags`를 채운다. 미리보기 규칙을 Infrastructure 쿼리에 두지 않기 위해서다. FileAnalysis와 Tag를 구현하기 전에는 분석 결과와 태그가 비어 있다.
+  - 검색은 페이지에 나온 부모 폴더들의 조상 사슬도 한 번에 읽는다(`IFolderAncestryReader` 일괄 조회). 겹치는 조상은 한 번만 읽으며, 깊이 상한 때문에 읽는 폴더는 많아야 페이지 항목 수 × 100개다.
 - **시각.** 폴더의 `updatedAt`은 폴더 자신의 이름·위치·상태가 바뀐 시각이며 하위 항목이 바뀌어도 그대로다. 파일의 `updatedAt`은 검사 판정으로도 바뀐다. 그래서 검사가 끝나면 `UPDATED_AT` 정렬에서 위치가 바뀐다.
 
 ## 목록 (CT-01·02)
@@ -111,7 +113,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 - **휴지통 목록.** `GET S/trash`는 Trash 유즈케이스가 맡는다. 휴지통 목록은 작업의 루트만 보여 주고 `trashedAt`·`purgeEligibleAt`을 담는다. `lifecycleStatus=TRASHED` 검색은 하위 항목까지 각각 보여 주며 Mount 유효 권한으로 거른다. 휴지통 목록에 Mount 권한을 반영하는 문제는 [Folder 유즈케이스](folder-use-cases.md#추가로-정할-항목)에 미결로 남아 있다. [휴지통 목록 API](../../.llm/api/trash-tags.md#2-휴지통-목록)
 - **관리자 파일 목록.** 탐지 파일을 Space 구분 없이 조회하는 FL-06은 File 유즈케이스가 맡는다.
-- **공개 공유 탐색.** `POST /public/v2/shares/{shareToken}/browse`는 Share 유즈케이스가 맡는다. 지정 폴더가 공유 root의 하위인지 확인하고 공개 필드만 담는다. 한 위치의 항목을 읽는 저장소 포트는 CT-02와 함께 쓸 수 있다. [공개 탐색 API](../../.llm/api/sharing-public.md#5-공개-탐색)
+- **공개 공유 탐색.** `POST /public/v2/shares/{shareToken}/browse`는 Share 유즈케이스가 맡는다. 지정 폴더가 공유 root의 하위인지 확인하고 공개 필드만 담는다. 한 위치의 항목을 읽는 저장소 포트는 CT-02와 함께 쓸 수 있다. 이 문서의 `ancestors`는 공유 root보다 위의 폴더까지 담으므로 공개 응답에 그대로 쓰지 않는다. 위치가 필요하면 공유 root 아래 부분만 담는다. [공개 탐색 API](../../.llm/api/sharing-public.md#5-공개-탐색)
 - **업로드.** 진행 중인 업로드와 이름 예약은 목록과 검색에 나오지 않는다. 파일은 finalize가 커밋된 뒤부터 나온다.
 - **태그.** 태그 정의 목록은 Tag 유즈케이스(`S/tags`)가 맡는다. 이 문서는 태그로 거르고 표시만 한다.
 
@@ -124,7 +126,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 | `SearchSpaceContentUseCase` (CT-04) | `SearchSpaceContentQuery(Space, Criteria, Cursor, Limit)` | `ContentSearchPageDto(Items, NextCursor)` |
 
 - `Mount`는 `AuthorizedMountContext`, `Space`는 `AuthorizedSpaceContext`다. `Criteria`는 `ContentSearchCriteria(Text?, TagPublicIds, Type, LifecycleStatus, Sort?, Descending?)`다. 생략한 정렬과 방향은 유즈케이스가 기본값으로 채운다. 검색어의 정규화와 분리는 Core가 맡고, 저장소에는 정규화한 `q` 전체와 검색어 목록을 넘긴다.
-- 목록의 `Items`는 폴더·파일 항목의 합 타입 `ContentEntryDto` 목록이다. 검색의 `Items`는 `ContentSearchHitDto(MountPublicId, Entry)` 목록이며, API는 CT-03 응답에서 `mountPublicId`를 뺀다.
+- 목록의 `Items`는 폴더·파일 항목의 합 타입 `ContentEntryDto` 목록이다. 검색의 `Items`는 `ContentSearchHitDto(MountPublicId, Ancestors, Entry)` 목록이며, API는 CT-03 응답에서 `mountPublicId`를 뺀다. `Ancestors`는 Folder·File 상세와 같은 `ContentAncestorDto(FolderPublicId, Name)` 목록이다.
 - 세 유즈케이스는 `UseCases/Contents` 아래에 두고 API DI에 `AddLoggedUseCase`로 등록한다.
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다.
@@ -134,6 +136,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 | `IContentChildrenReader` | 한 위치의 `ACTIVE`·`TRASHING` 항목을 유형 필터·정렬·cursor 기준으로 한 페이지 읽는다. 항목은 내부 ID·Mount ID·기본 필드만 담은 snapshot이다. |
 | `IContentSearchReader` | Space 내부 ID, Mount 내부 ID 집합, 정규화한 검색 조건, cursor, limit으로 한 페이지를 읽는다. Space ID와 Mount ID 집합 모두로 범위를 묶고, 결과는 목록과 같은 snapshot이다. |
 | Space Mount 조회 | CT-04를 위해 Space의 Mount를 권한 덮어쓰기와 함께 모두 읽는다. 기존 `IMountListCandidateReader`를 끝까지 순회하거나, 한 번에 읽는 포트를 둔다. |
+| `IFolderAncestryReader` 일괄 조회 | Space 내부 ID와 폴더 ID 집합으로 각 폴더부터 최상위까지의 사슬(PublicId·이름)을 한 번에 읽는다. 검색 항목의 `ancestors`에 쓴다. [Folder 포트](folder-use-cases.md#core-구현-계약) |
 
 다음 포트와 정책은 재사용한다. CT-02의 부모 확인에는 `IFolderReader`, 항목 계산에는 `IFileAnnotationReader`·`IMalwareScanPolicyReader`·`FilePreviewPolicy`, CT-04의 인가 snapshot에는 `ISpaceAuthorizationReader`를 쓴다. 파일 snapshot에는 `File` 도메인 객체가 없으므로, `File.GetAccessStatus`의 계산을 공용 정책으로 분리한다. 이 정책은 검사 상태·격리 해제 시각·스캔 설정만 받으며, 상세와 목록·검색이 함께 쓴다. 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`)도 같은 이유로 공용으로 옮긴다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
@@ -160,7 +163,6 @@ API 설계가 정하지 않은 검색 동작이다. 제안대로 정하거나 �
 
 ## 추가로 정할 항목
 
-- **검색 결과의 위치.** 항목에는 `parentFolderPublicId`만 있다. 그래서 결과마다 어느 폴더에 있는지 보여 주려면 폴더를 따로 조회해야 한다. 페이지에 나온 부모 폴더들의 조상 사슬을 한 번에 읽어, 항목에 최상위부터 부모까지의 `ancestors`(PublicId·이름)를 담는 확장을 제안한다. [Folder 유즈케이스](folder-use-cases.md#추가로-정할-항목)의 breadcrumb와 함께 정한다. 폴더는 100단계까지라 사슬 길이도 100을 넘지 않는다.
 - **짧은 검색어와 한글.** 부분 문자열 인덱스로 예상하는 trigram은 3자 미만 검색어에 쓰이지 않는다. 일치 항목이 많으면 정렬 인덱스를 따라 읽다가 일찍 끝나지만, 드문 1~2자 검색어는 범위 전체를 읽을 수 있다. 또 PostgreSQL `pg_trgm`은 DB의 `LC_CTYPE`에 따라 한글을 단어 문자로 보지 않을 수 있다. 벤치마크 결과를 보고 최소 길이, 짧은 검색어의 접두 일치 제한, 쿼리 시간 제한과 초과 시 응답을 정한다.
 - **메타데이터 검색 범위.** 기획서는 "이름·기본 메타데이터 검색"을 요구하지만, 이 문서는 이름과 유형·태그·수명 주기 조건만 다룬다. 태그 이름, MIME 형식, AI 요약을 `q`로 찾을지, `mimeType`·크기·변경 시각 범위 조건을 둘지 정한다.
 - **폴더 범위 검색.** 현재 폴더 아래만 검색하는 조건이 없다. 경로를 저장하지 않으므로 하위 트리를 재귀로 읽어야 한다. 폴더 깊이가 100단계까지라 재귀 단계 수에는 상한이 있지만, 읽는 폴더 수는 하위 트리 크기에 비례한다.
@@ -171,6 +173,7 @@ API 설계가 정하지 않은 검색 동작이다. 제안대로 정하거나 �
 
 - **목록.** 폴더 그룹 우선, 정렬·방향·PublicId tie-breaker, `SIZE` 정렬의 폴더 이름순, 다른 폴더·`type`·`sort`에 재사용한 cursor의 400을 확인한다. `TRASHING` 항목은 보이고 `TRASHED` 항목은 보이지 않는다. 부모가 `TRASHING`·`TRASHED`이면 409, `PURGING`·`PURGED`이거나 다른 Mount의 폴더면 404다. `FILES_READ`를 거부한 덮어쓰기에서는 404이며, 페이지 사이의 권한 변경이 다음 페이지에 반영된다.
 - **항목 계산.** 목록·검색의 파일 항목이 상세(FL-01)와 같은 `accessStatus`·`previewStatus`·`tags`를 계산하는지 확인한다. 페이지마다 스캔 설정과 분석·태그를 한 번씩만 읽는지도 확인한다.
+- **위치.** 검색 항목의 `ancestors`가 최상위부터 부모까지의 순서인지, Mount 최상위 항목은 빈 배열인지 확인한다. CT-04에서는 Mount가 다른 항목도 각자의 사슬을 받고, 한 페이지의 조상 사슬은 한 번에 읽는다. 목록 항목에는 `ancestors`가 없다.
 - **일치.** 대소문자만 다른 검색어, 순서를 바꾼 여러 검색어, 글자로 비교하는 `%`·`_`, 확장자 검색을 확인한다. 이름 밖의 메타데이터와만 맞는 항목은 나오지 않는다.
 - **필터.** `type`, 여러 태그의 AND, 태그 조건에서의 폴더 제외를 확인한다. MANUAL·AUTO 태그는 일치하고, `DELETED` Tag와 삭제된 연결은 일치하지 않으며, 모르는 Tag는 빈 결과다. 기본 검색은 `ACTIVE`만 보여 주고 `TRASHING`·`TRASHED`는 지정할 때만 보인다. `PURGING`·`PURGED`는 지정하면 400이고 어떤 조건에서도 나오지 않는다.
 - **정렬·cursor.** `RELEVANCE`의 단계 순서와 단계 안의 순서를 확인한다. `q` 없는 `RELEVANCE`와 `RELEVANCE`에 보낸 `direction`은 400이다. `q`·태그·`lifecycleStatus`·`sort`를 바꿔 재사용한 cursor도 400이다. 데이터가 그대로이면 페이지 사이에 중복이나 누락이 없다.

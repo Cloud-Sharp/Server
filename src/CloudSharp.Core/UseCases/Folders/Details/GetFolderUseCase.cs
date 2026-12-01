@@ -9,12 +9,14 @@ namespace CloudSharp.Core.UseCases.Folders.Details;
 public sealed class GetFolderUseCase : IUseCase<GetFolderQuery, FolderResultDto>
 {
     private IFolderReader? FolderReader { get; }
+    private IFolderAncestryReader? AncestryReader { get; }
 
     public GetFolderUseCase() { }
 
-    public GetFolderUseCase(IFolderReader folderReader)
+    public GetFolderUseCase(IFolderReader folderReader, IFolderAncestryReader ancestryReader)
     {
         FolderReader = folderReader;
+        AncestryReader = ancestryReader;
     }
 
     public async Task<Result<FolderResultDto>> ExecuteAsync(
@@ -29,7 +31,7 @@ public sealed class GetFolderUseCase : IUseCase<GetFolderQuery, FolderResultDto>
             return validation.ToFailureResult<FolderResultDto>();
         }
 
-        if (FolderReader is null)
+        if (FolderReader is null || AncestryReader is null)
         {
             return Result.Fail<FolderResultDto>(CommonError.DependencyUnavailable());
         }
@@ -50,6 +52,20 @@ public sealed class GetFolderUseCase : IUseCase<GetFolderQuery, FolderResultDto>
         }
 
         var snapshot = visibleResult.Value;
-        return Result.Ok(FolderUseCaseSupport.ToResult(query.Mount, snapshot, snapshot.ParentFolderPublicId));
+        var ancestorsResult = await ContentUseCaseSupport.ReadAncestorsAsync(
+            AncestryReader,
+            query.Mount,
+            snapshot.Folder.ParentFolderId,
+            cancellationToken);
+        if (ancestorsResult.IsFailed)
+        {
+            return Result.Fail<FolderResultDto>(ancestorsResult.Errors);
+        }
+
+        return Result.Ok(FolderUseCaseSupport.ToResult(
+            query.Mount,
+            snapshot,
+            snapshot.ParentFolderPublicId,
+            ancestorsResult.Value));
     }
 }

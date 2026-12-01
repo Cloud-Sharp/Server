@@ -20,19 +20,47 @@ public sealed class GetFolderUseCaseTests
     {
         // Arrange
         var mount = ReadContext(SpaceStatus.Archived, MountStatus.Archived);
-        var stored = Snapshot(11, parent: hasParent ? Snapshot(10) : null, status: status, version: 19);
+        var parent = hasParent ? Snapshot(10) : null;
+        var stored = Snapshot(11, parent: parent, status: status, version: 19);
         var folder = stored.Folder;
         var reader = new RecordingFolderReader(stored);
+        var ancestry = new RecordingFolderAncestryReader();
+        if (parent is not null)
+        {
+            ancestry.SeedChain([parent]);
+        }
 
         // Act
-        var result = await new GetFolderUseCase(reader).ExecuteAsync(new GetFolderQuery(mount, folder.PublicId));
+        var result = await UseCase(reader, ancestry).ExecuteAsync(new GetFolderQuery(mount, folder.PublicId));
 
         // Assert
         Assert.That(result.IsSuccess, Is.True);
+        var ancestors = result.Value.Folder.Ancestors;
+        Assert.That(ancestors, Is.EqualTo(Ancestors(parent is null ? [] : [parent])));
         Assert.That(result.Value, Is.EqualTo(new FolderResultDto(new FolderDto(
             folder.PublicId, mount.Space.SpacePublicId, mount.MountPublicId, stored.ParentFolderPublicId,
-            folder.Name, status, folder.CreatedAt, folder.UpdatedAt), 19)));
+            ancestors, folder.Name, status, folder.CreatedAt, folder.UpdatedAt), 19)));
         Assert.That(reader.Reads.Single(), Is.EqualTo((mount.MountId, folder.PublicId)));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldReturnAncestorsFromTopLevelToParent()
+    {
+        // Arrange
+        var mount = ReadContext();
+        var chain = Chain(3);
+        var stored = Snapshot(11, parent: chain[^1]);
+        var reader = new RecordingFolderReader(stored);
+        var ancestry = new RecordingFolderAncestryReader();
+        ancestry.SeedChain(chain);
+
+        // Act
+        var result = await UseCase(reader, ancestry).ExecuteAsync(new GetFolderQuery(mount, stored.Folder.PublicId));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.Folder.Ancestors, Is.EqualTo(Ancestors(chain)));
+        Assert.That(ancestry.Reads.Single(), Is.EqualTo((mount.MountId, chain[^1].Folder.Id)));
     }
 
     [TestCase(ContentLifecycleStatus.Purging)]
@@ -44,7 +72,7 @@ public sealed class GetFolderUseCaseTests
         var reader = new RecordingFolderReader(folder);
 
         // Act
-        var result = await new GetFolderUseCase(reader).ExecuteAsync(
+        var result = await UseCase(reader).ExecuteAsync(
             new GetFolderQuery(ReadContext(), folder.Folder.PublicId));
 
         // Assert
@@ -61,7 +89,7 @@ public sealed class GetFolderUseCaseTests
         var reader = existsInAnotherMount ? new RecordingFolderReader(otherFolder) : new RecordingFolderReader();
 
         // Act
-        var result = await new GetFolderUseCase(reader).ExecuteAsync(new GetFolderQuery(mount, otherFolder.Folder.PublicId));
+        var result = await UseCase(reader).ExecuteAsync(new GetFolderQuery(mount, otherFolder.Folder.PublicId));
 
         // Assert
         AssertError(result, ErrorCodes.Common.ResourceNotFound);
@@ -76,7 +104,24 @@ public sealed class GetFolderUseCaseTests
         var reader = new RecordingFolderReader { Failure = failure };
 
         // Act
-        var result = await new GetFolderUseCase(reader).ExecuteAsync(new GetFolderQuery(ReadContext(), PublicId(11)));
+        var result = await UseCase(reader).ExecuteAsync(new GetFolderQuery(ReadContext(), PublicId(11)));
+
+        // Assert
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors.Single(), Is.SameAs(failure));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldPropagateAncestryReaderFailure()
+    {
+        // Arrange
+        var failure = CommonError.DependencyUnavailable();
+        var stored = Snapshot(11, parent: Snapshot(10));
+        var reader = new RecordingFolderReader(stored);
+        var ancestry = new RecordingFolderAncestryReader { Failure = failure };
+
+        // Act
+        var result = await UseCase(reader, ancestry).ExecuteAsync(new GetFolderQuery(ReadContext(), stored.Folder.PublicId));
 
         // Assert
         Assert.That(result.IsFailed, Is.True);
@@ -105,12 +150,19 @@ public sealed class GetFolderUseCaseTests
         // Arrange
         var query = missingMount ? new GetFolderQuery(null!, PublicId(11)) : new GetFolderQuery(ReadContext(), Guid.Empty);
         var reader = new RecordingFolderReader();
+        var ancestry = new RecordingFolderAncestryReader();
 
         // Act
-        var result = await new GetFolderUseCase(reader).ExecuteAsync(query);
+        var result = await UseCase(reader, ancestry).ExecuteAsync(query);
 
         // Assert
         AssertValidationError(result, expectedCode, property);
         Assert.That(reader.Reads, Is.Empty);
+        Assert.That(ancestry.Reads, Is.Empty);
     }
+
+    private static GetFolderUseCase UseCase(
+        RecordingFolderReader reader,
+        RecordingFolderAncestryReader? ancestry = null) =>
+        new(reader, ancestry ?? new RecordingFolderAncestryReader());
 }

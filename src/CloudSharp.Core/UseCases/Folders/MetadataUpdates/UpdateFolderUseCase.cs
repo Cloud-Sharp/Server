@@ -126,6 +126,7 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
 
         var finalParentId = target.ParentFolderId;
         var finalParentPublicId = targetSnapshot.ParentFolderPublicId;
+        IEnumerable<FolderAncestor> finalParentChain = targetAncestryResult.Value.Skip(1);
         if (command.ParentFolderPublicId is { } parentChange)
         {
             if (parentChange.Value is { } destinationPublicId)
@@ -179,18 +180,24 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
 
                 finalParentId = destination.Id;
                 finalParentPublicId = destination.PublicId;
+                finalParentChain = destinationAncestryResult.Value;
             }
             else
             {
                 finalParentId = null;
                 finalParentPublicId = null;
+                finalParentChain = [];
             }
         }
 
         var finalName = command.Name?.Value?.Trim() ?? target.Name;
         if (finalName == target.Name && finalParentId == target.ParentFolderId)
         {
-            return Result.Ok(FolderUseCaseSupport.ToResult(command.Mount, targetSnapshot, finalParentPublicId));
+            return Result.Ok(FolderUseCaseSupport.ToResult(
+                command.Mount,
+                targetSnapshot,
+                finalParentPublicId,
+                ContentUseCaseSupport.ToAncestors(finalParentChain)));
         }
 
         var conflictResult = await NameConflictReader!.ExistsAsync(
@@ -228,7 +235,11 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
             return FolderUseCaseSupport.TranslatePersistenceFailure<FolderResultDto>(saveResult.Errors);
         }
 
-        return Result.Ok(FolderUseCaseSupport.ToResult(command.Mount, targetSnapshot, finalParentPublicId));
+        return Result.Ok(FolderUseCaseSupport.ToResult(
+            command.Mount,
+            targetSnapshot,
+            finalParentPublicId,
+            ContentUseCaseSupport.ToAncestors(finalParentChain)));
     }
 
     /// <summary>

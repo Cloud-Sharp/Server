@@ -6,6 +6,7 @@ using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Tags;
+using CloudSharp.Core.Tests.UseCases.Folders;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using NUnit.Framework;
@@ -35,11 +36,17 @@ public sealed class GetFileUseCaseTests
         var stored = StoredFile(parent: parent, status: status, checksum: hasTrashingParent ? Checksum : null);
         var file = stored.File;
         var reader = new RecordingFileReader(stored);
+        var ancestry = new RecordingFolderAncestryReader();
+        if (parent is not null)
+        {
+            ancestry.SeedChain([parent]);
+        }
+
         var annotations = new RecordingFileAnnotationReader();
         var scanPolicy = new RecordingMalwareScanPolicyReader();
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(new GetFileQuery(mount, file.PublicId));
+        var result = await UseCase(reader, annotations, scanPolicy, ancestry).ExecuteAsync(new GetFileQuery(mount, file.PublicId));
 
         // Assert
         Assert.That(result.IsSuccess, Is.True);
@@ -49,6 +56,7 @@ public sealed class GetFileUseCaseTests
         Assert.That(detail.SpacePublicId, Is.EqualTo(mount.Space.SpacePublicId));
         Assert.That(detail.MountPublicId, Is.EqualTo(mount.MountPublicId));
         Assert.That(detail.ParentFolderPublicId, Is.EqualTo(stored.ParentFolderPublicId));
+        Assert.That(detail.Ancestors, Is.EqualTo(Ancestors(parent is null ? [] : [parent])));
         Assert.That(detail.Name, Is.EqualTo(file.Name));
         Assert.That(detail.SizeBytes, Is.EqualTo(file.SizeBytes));
         Assert.That(detail.MimeType, Is.EqualTo(file.MimeType));
@@ -64,6 +72,47 @@ public sealed class GetFileUseCaseTests
         Assert.That(reader.Reads.Single(), Is.EqualTo((mount.MountId, file.PublicId)));
     }
 
+    [Test]
+    public async Task ExecuteAsync_ShouldReturnAncestorsFromTopLevelToParent()
+    {
+        // Arrange
+        var mount = ReadContext();
+        var chain = Chain(2);
+        var stored = StoredFile(parent: chain[^1]);
+        var reader = new RecordingFileReader(stored);
+        var ancestry = new RecordingFolderAncestryReader();
+        ancestry.SeedChain(chain);
+
+        // Act
+        var result = await UseCase(
+                reader, new RecordingFileAnnotationReader(), new RecordingMalwareScanPolicyReader(), ancestry)
+            .ExecuteAsync(new GetFileQuery(mount, stored.File.PublicId));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.File.Ancestors, Is.EqualTo(Ancestors(chain)));
+        Assert.That(ancestry.Reads.Single(), Is.EqualTo((mount.MountId, chain[^1].Folder.Id)));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldPropagateAncestryReadFailure()
+    {
+        // Arrange
+        var failure = CommonError.DependencyUnavailable();
+        var stored = StoredFile(parent: Snapshot(21));
+        var reader = new RecordingFileReader(stored);
+        var ancestry = new RecordingFolderAncestryReader { Failure = failure };
+
+        // Act
+        var result = await UseCase(
+                reader, new RecordingFileAnnotationReader(), new RecordingMalwareScanPolicyReader(), ancestry)
+            .ExecuteAsync(new GetFileQuery(ReadContext(), stored.File.PublicId));
+
+        // Assert
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors.Single(), Is.SameAs(failure));
+    }
+
     [TestCase(ContentLifecycleStatus.Purging)]
     [TestCase(ContentLifecycleStatus.Purged)]
     public async Task ExecuteAsync_ShouldMaskFileInPurgeLifecycle(ContentLifecycleStatus status)
@@ -75,7 +124,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader();
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -96,7 +145,7 @@ public sealed class GetFileUseCaseTests
         var publicId = pointsToFileInAnotherMount ? otherFile.File.PublicId : Snapshot(21).Folder.PublicId;
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(new GetFileQuery(mount, publicId));
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(new GetFileQuery(mount, publicId));
 
         // Assert
         AssertError(result, ErrorCodes.Common.ResourceNotFound);
@@ -115,7 +164,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader();
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -138,7 +187,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader(new MalwareScanPolicy(true, level));
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -160,7 +209,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader(new MalwareScanPolicy(true, MalwareResponseLevel.Quarantine));
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -184,7 +233,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader(policy);
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -216,7 +265,7 @@ public sealed class GetFileUseCaseTests
             ]));
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -244,7 +293,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader();
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -264,7 +313,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader { Failure = failure };
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
             new GetFileQuery(ReadContext(), stored.File.PublicId));
 
         // Assert
@@ -285,7 +334,7 @@ public sealed class GetFileUseCaseTests
         var scanPolicy = new RecordingMalwareScanPolicyReader();
 
         // Act
-        var result = await new GetFileUseCase(reader, annotations, scanPolicy).ExecuteAsync(query);
+        var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(query);
 
         // Assert
         AssertValidationError(result, code, property);
@@ -293,6 +342,13 @@ public sealed class GetFileUseCaseTests
         Assert.That(annotations.Reads, Is.Empty);
         Assert.That(scanPolicy.ReadCount, Is.Zero);
     }
+
+    private static GetFileUseCase UseCase(
+        RecordingFileReader reader,
+        RecordingFileAnnotationReader annotations,
+        RecordingMalwareScanPolicyReader scanPolicy,
+        RecordingFolderAncestryReader? ancestry = null) =>
+        new(reader, ancestry ?? new RecordingFolderAncestryReader(), annotations, scanPolicy);
 
     private static FileAnnotationSnapshot AnalyzedPdf() => new(
         FileAnalysisStatus.Completed, new FileMetadataReadSnapshot("PDF"), true,

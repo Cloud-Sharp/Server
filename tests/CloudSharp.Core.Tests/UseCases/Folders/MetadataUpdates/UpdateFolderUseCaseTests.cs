@@ -52,9 +52,11 @@ public sealed class UpdateFolderUseCaseTests
         Assert.That(updated.ParentFolderId, Is.EqualTo(expectedParent?.Folder.Id));
         Assert.That(updated.Name, Is.EqualTo(expectedName));
         Assert.That(updated.Version, Is.EqualTo(8L));
+        var ancestors = result.Value.Folder.Ancestors;
+        Assert.That(ancestors, Is.EqualTo(Ancestors(expectedParent is null ? [] : [expectedParent])));
         Assert.That(result.Value, Is.EqualTo(new FolderResultDto(new FolderDto(
             target.Folder.PublicId, mount.Space.SpacePublicId, mount.MountPublicId,
-            expectedParent?.Folder.PublicId, expectedName, ContentLifecycleStatus.Active,
+            expectedParent?.Folder.PublicId, ancestors, expectedName, ContentLifecycleStatus.Active,
             target.Folder.CreatedAt, Now), 8)));
         Assert.That(harness.Locks.Single(), Is.EqualTo((mount.MountId, expectedLock, 0, 0)));
         Assert.That(harness.ConflictChecks.Single(), Is.EqualTo((
@@ -174,6 +176,7 @@ public sealed class UpdateFolderUseCaseTests
         Assert.That(result.Value.Folder.UpdatedAt, Is.EqualTo(target.Folder.UpdatedAt));
         Assert.That(result.Value.Folder.Name, Is.EqualTo(target.Folder.Name));
         Assert.That(result.Value.Folder.ParentFolderPublicId, Is.EqualTo(parent.Folder.PublicId));
+        Assert.That(result.Value.Folder.Ancestors, Is.EqualTo(Ancestors([parent])));
         var lockMode = includesSameParent ? ContentTreeLockMode.Exclusive : ContentTreeLockMode.Shared;
         Assert.That(harness.Locks.Single().Mode, Is.EqualTo(lockMode));
         harness.AssertNoWrites();
@@ -268,7 +271,8 @@ public sealed class UpdateFolderUseCaseTests
         // Arrange
         var harness = new FolderWriteTestHarness { SubtreeHeight = subtreeHeight };
         var target = Snapshot(11);
-        var destination = harness.SeedChain(destinationDepth)[^1];
+        var chain = harness.SeedChain(destinationDepth);
+        var destination = chain[^1];
         harness.SeedFolder(target);
 
         // Act
@@ -277,6 +281,7 @@ public sealed class UpdateFolderUseCaseTests
         // Assert
         Assert.That(result.IsSuccess, Is.True);
         Assert.That(harness.UpdatedFolders.Single().Folder.ParentFolderId, Is.EqualTo(destination.Folder.Id));
+        Assert.That(result.Value.Folder.Ancestors, Is.EqualTo(Ancestors(chain)));
         Assert.That(harness.HeightChecks.Single(), Is.EqualTo((
             harness.Context.MountId, target.Folder.Id, 100 - destinationDepth)));
         Assert.That(harness.TransactionExecutor.CommitCount, Is.EqualTo(1));

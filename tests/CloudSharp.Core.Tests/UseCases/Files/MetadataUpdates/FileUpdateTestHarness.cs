@@ -53,10 +53,7 @@ internal sealed class FileUpdateTestHarness : IContentTreeLock, IFolderAncestryR
     public void SeedFolder(FolderReadSnapshot snapshot, params FolderReadSnapshot[] ancestors)
     {
         FolderReader.Seed(snapshot);
-        _chains[(snapshot.Folder.MountId, snapshot.Folder.Id)] = ancestors
-            .Prepend(snapshot)
-            .Select(node => new FolderAncestor(node.Folder.Id, node.Folder.PublicId, node.Folder.Status))
-            .ToArray();
+        _chains[(snapshot.Folder.MountId, snapshot.Folder.Id)] = AncestorChain(snapshot, ancestors);
     }
 
     public void AssertNoWrites()

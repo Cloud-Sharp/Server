@@ -6,6 +6,7 @@ using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Policies.Authorization;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using FluentResults;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.TestSupport.Builders.TestMountReadSnapshots;
@@ -72,6 +73,18 @@ internal static class FolderTestData
         return chain;
     }
 
+    /// <summary>폴더와, 가까운 것부터 차례로 준 조상으로 저장소가 반환할 조상 사슬을 만든다.</summary>
+    public static IReadOnlyList<FolderAncestor> AncestorChain(
+        FolderReadSnapshot folder,
+        IEnumerable<FolderReadSnapshot> ancestors) =>
+        ancestors.Prepend(folder)
+            .Select(node => new FolderAncestor(node.Folder.Id, node.Folder.PublicId, node.Folder.Name, node.Folder.Status))
+            .ToArray();
+
+    /// <summary>최상위 폴더부터 부모 폴더까지 차례로 준 폴더로 기대하는 위치를 만든다.</summary>
+    public static IReadOnlyList<ContentAncestorDto> Ancestors(IEnumerable<FolderReadSnapshot> topToParent) =>
+        topToParent.Select(node => new ContentAncestorDto(node.Folder.PublicId, node.Folder.Name)).ToArray();
+
     public static Folder Copy(Folder folder) =>
         Folder.Reconstitute(
             folder.Id, folder.PublicId, folder.SpaceId, folder.MountId, folder.ParentFolderId, folder.CreatedByUserId,
@@ -91,6 +104,36 @@ internal static class FolderTestData
             Code: error.Metadata[CloudSharpError.ErrorCodeMetadataKey] as string,
             Property: error.Metadata["PropertyName"] as string)),
             Does.Contain((errorCode, propertyName)));
+    }
+}
+
+internal sealed class RecordingFolderAncestryReader : IFolderAncestryReader
+{
+    private readonly Dictionary<(long MountId, long FolderId), IReadOnlyList<FolderAncestor>> _chains = [];
+
+    public List<(long MountId, long FolderId)> Reads { get; } = [];
+    public IError? Failure { get; set; }
+
+    /// <summary>최상위부터 차례로 준 폴더마다 자신부터 최상위까지의 사슬을 등록한다.</summary>
+    public void SeedChain(IReadOnlyList<FolderReadSnapshot> topToDeepest)
+    {
+        for (var index = 0; index < topToDeepest.Count; index++)
+        {
+            var folder = topToDeepest[index];
+            _chains[(folder.Folder.MountId, folder.Folder.Id)] =
+                FolderTestData.AncestorChain(folder, topToDeepest.Take(index).Reverse());
+        }
+    }
+
+    public Task<Result<IReadOnlyList<FolderAncestor>>> ReadAsync(
+        long mountId,
+        long folderId,
+        CancellationToken cancellationToken = default)
+    {
+        Reads.Add((mountId, folderId));
+        return Task.FromResult(Failure is { } failure
+            ? Result.Fail<IReadOnlyList<FolderAncestor>>(failure)
+            : Result.Ok(_chains.GetValueOrDefault((mountId, folderId)) ?? []));
     }
 }
 
