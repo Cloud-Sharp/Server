@@ -1,8 +1,8 @@
 # Folder 유즈케이스
 
-CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 휴지통 이동·복원·영구 삭제는 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [Folder 도메인 설계](../../.llm/domains/folder.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#2-folder) · [콘텐츠 테이블](../../.llm/database/content.md) · [Folder 도메인 코드](../../src/CloudSharp.Core/Domain/Folders/Folder.cs) · [Mount 유즈케이스](mount-use-cases.md)
+CloudSharp Production v1에서 Mount 안의 논리 폴더를 조회·생성하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 폴더 안의 항목 목록과 검색은 [Content 유즈케이스](content-use-cases.md)가 맡는다. 휴지통 이동·복원·영구 삭제는 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [Folder 도메인 설계](../../.llm/domains/folder.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#2-folder) · [콘텐츠 테이블](../../.llm/database/content.md) · [Folder 도메인 코드](../../src/CloudSharp.Core/Domain/Folders/Folder.cs) · [Mount 유즈케이스](mount-use-cases.md)
 
-현재 Core에는 `Folder`와 공통 모델 `DirectoryEntry`만 있다. 유즈케이스·저장소·endpoint는 아직 없으며, 아래 계약을 구현 기준으로 삼는다.
+현재 Core에는 `Folder`·`DirectoryEntry`와 FD-02·FD-04·FD-05의 유즈케이스·포트·테스트가 있다. 저장소·endpoint는 아직 없으며, 아래 계약을 구현 기준으로 삼는다.
 
 ## 공통 규칙
 
@@ -13,35 +13,31 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하�
 - **이름.** trim 후 1~255자이며 `.`, `..`, `/ \ < > : " | ? *`, 제어 문자는 쓸 수 없다. 비교 이름은 trim한 이름의 `ToUpperInvariant` 결과다. Mount 최상위와 각 폴더 아래는 각각 하나의 이름 공간이며 파일과 폴더가 함께 쓴다. [이름 규칙 코드](../../src/CloudSharp.Core/Domain/DirectoryEntries/DirectoryEntry.cs)
 - **수명 주기.** 폴더 자신의 상태에 따라 아래 표처럼 처리한다. 쓰기에는 대상 폴더와 목적지 폴더뿐 아니라 그 조상도 모두 `ACTIVE`여야 한다. 그래서 휴지통 처리 중인 조상 아래에서는 생성·변경이 막힌다.
 
-| 폴더 상태 | 상세(FD-02) | 부모 위치의 목록 | 하위 목록(FD-03) | 변경(FD-05)·부모로 지정 |
+| 폴더 상태 | 상세(FD-02) | 부모 위치의 목록 | 하위 목록(CT-02) | 변경(FD-05)·부모로 지정 |
 |---|---|---|---|---|
 | `ACTIVE` | 200 | 표시 | 200 | 조상이 모두 `ACTIVE`이면 허용, 아니면 409 |
 | `TRASHING` | 200 | `lifecycleStatus`와 함께 표시 | 409 | 409 |
 | `TRASHED` | 200 | 표시하지 않음(휴지통 목록에서 조회) | 409 | 409 |
 | `PURGING`·`PURGED` | 404 | 표시하지 않음 | 404 | 404 |
 
-표의 409는 모두 `FOLDER_INVALID_STATUS`다. 목록에는 그 위치의 이름을 점유한 항목, 즉 DB 이름 유일성 인덱스가 다루는 `ACTIVE`·`TRASHING` 항목이 나온다.
+표의 409는 모두 `FOLDER_INVALID_STATUS`다. 목록과 검색의 표시 규칙은 [Content 유즈케이스](content-use-cases.md#공통-규칙)를 따른다.
 
 ## 유즈케이스 목록
 
 | ID | 유즈케이스 | API | 행위자·조건 | 성공 결과 |
 |---|---|---|---|---|
-| FD-01 | Mount 최상위 항목 목록 조회 | `GET M/children` | `FILES_READ` | 200, `items`, `nextCursor` |
 | FD-02 | 폴더 상세 조회 | `GET F` | `FILES_READ` | 200, 폴더 상세와 ETag |
-| FD-03 | 폴더 하위 항목 목록 조회 | `GET F/children` | `FILES_READ`, `ACTIVE` 폴더 | 200, `items`, `nextCursor` |
 | FD-04 | 폴더 생성 | `POST M/folders` | `FILES_WRITE`, 활성 Space·Mount, `Idempotency-Key` | 201, 폴더 상세, `Location: F`, `ETag: "v1"` |
 | FD-05 | 폴더 이름 변경·이동 | `PATCH F` | `FILES_WRITE`, 활성 Space·Mount, 폴더 `If-Match` | 200, 변경된 상세와 ETag |
+
+Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content 유즈케이스](content-use-cases.md)의 CT-01·CT-02로 옮겼다.
 
 폴더 `DELETE`는 두지 않는다. 휴지통 이동·복원·영구 삭제는 `S/trash-operations`가 비동기로 처리한다. [휴지통 API 설계](../../.llm/api/trash-tags.md#3-trashoperation-생성)
 
 ## 조회
 
-- **FD-01·FD-03 목록.** 두 경로는 같은 유즈케이스와 응답 형식을 쓰고 부모가 null인지만 다르다. FD-03은 같은 Mount의 `ACTIVE` 폴더에만 허용한다. query는 `type`(`ALL`·`FILE`·`FOLDER`, 기본 `ALL`), `sort`(`NAME`·`SIZE`·`UPDATED_AT`, 기본 `UPDATED_AT`), `direction`(`ASC`·`DESC`, 기본 `DESC`), `limit`(기본 50, 1~100), `cursor`다.
-- **정렬.** `type=ALL`이면 방향과 관계없이 폴더 그룹을 먼저 반환한다. `NAME`은 비교 이름으로 정렬한다. 폴더에는 크기가 없으므로 `SIZE` 정렬에서도 폴더 그룹은 `NAME`으로 정렬한다. 정렬 값이 같으면 PublicId에 같은 방향을 적용한다. 폴더의 `updatedAt`은 폴더 자신의 이름·위치·상태가 바뀐 시각이며 하위 항목이 바뀌어도 그대로다.
-- **cursor.** 저장 계층은 그룹·정렬 값·PublicId만 담은 위치 토큰을 만든다. API의 `PageCursor`가 이 토큰을 요청자·Space·Mount·폴더·`type`·`sort`·`direction`에 묶어 서명한다. 다른 조건에 재사용하면 400 `CURSOR_INVALID`다. 페이지마다 필터가 최신 권한을 다시 평가하며, 그 사이 폴더가 휴지통으로 가면 409다. [공통 cursor 계약](../../.llm/api/common-contract.md#7-cursor-pagination)
-- **항목.** 폴더 항목은 `entryType`, `publicId`, `parentFolderPublicId`, `name`, `lifecycleStatus`, `updatedAt`을 담는다. 파일 항목은 API 설계의 파일 필드를 쓰며, 파일 전용 필드를 폴더 항목에 null로 넣지 않고 OpenAPI `oneOf`로 나눈다. 파일은 Upload finalize 이후에만 생기므로 첫 구현에서는 폴더 항목 계약을 먼저 고정한다. 파일 항목의 `previewStatus`·`tags` 산정은 [File 유즈케이스](file-use-cases.md#목록-항목)에서 정하고, 이 목록은 같은 projection을 쓴다. [콘텐츠 목록 API](../../.llm/api/content-transfer.md#3-콘텐츠-목록)
 - **FD-02 상세.** `folderPublicId`, `spacePublicId`, `mountPublicId`, `parentFolderPublicId`(최상위는 null), `name`, `lifecycleStatus`, `createdAt`, `updatedAt`을 반환한다. ETag는 함께 읽은 폴더 버전으로 만든다. 하위 항목이 추가·삭제되어도 폴더 버전은 바뀌지 않는다. 따라서 다른 사용자의 업로드 때문에 이름 변경이 412로 실패하지 않는다. FD-04·FD-05의 응답도 같은 형식이다.
-- 조회에는 트랜잭션과 잠금을 쓰지 않는다. 폴더 확인과 목록 조회 사이에 휴지통 요청이 끼어들어도 이미 확인한 한 페이지를 보여 줄 뿐이다.
+- 조회에는 트랜잭션과 잠금을 쓰지 않는다.
 
 ## 변경 흐름과 트랜잭션
 
@@ -64,8 +60,7 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하�
 
 | 상황 | API 결과 |
 |---|---|
-| 잘못된 UUID·필드·query 값, 빈 PATCH, `name: null`, 이름 규칙 위반, 잘못된 `If-Match` 형식 | 400 `REQUEST_VALIDATION_FAILED`(이름 오류는 `name`/`CONTENT_NAME_INVALID`) |
-| 위조됐거나 조회 조건과 맞지 않는 cursor | 400 `CURSOR_INVALID` |
+| 잘못된 UUID·필드, 빈 PATCH, `name: null`, 이름 규칙 위반, 잘못된 `If-Match` 형식 | 400 `REQUEST_VALIDATION_FAILED`(이름 오류는 `name`/`CONTENT_NAME_INVALID`) |
 | Session 인증 실패 | 401 공통 인증 오류 |
 | Space·Mount·폴더 미존재, 다른 Mount·Space의 폴더, 폴더 자리의 파일 PublicId, `MOUNT_VIEW`·`FILES_READ`·`FILES_WRITE` 부족, `PURGING`·`PURGED` 폴더 | 404 `RESOURCE_NOT_FOUND` |
 | 대상·목적지 폴더나 그 조상이 `ACTIVE`가 아님 | 409 `FOLDER_INVALID_STATUS` |
@@ -89,12 +84,11 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하�
 
 | 유즈케이스 | 입력 | 결과 |
 |---|---|---|
-| `ListContentChildrenUseCase` (FD-01·03) | `ListContentChildrenQuery(Mount, FolderPublicId?, Cursor, Limit, Type, Sort, Descending)` | `ContentChildrenPageDto(Items, NextCursor)` |
 | `GetFolderUseCase` (FD-02) | `GetFolderQuery(Mount, FolderPublicId)` | `FolderResultDto(Folder, Version)` |
 | `CreateFolderUseCase` (FD-04) | `CreateFolderCommand(Mount, ParentFolderPublicId?, Name)` | `FolderResultDto` |
 | `UpdateFolderUseCase` (FD-05) | `UpdateFolderCommand(Mount, FolderPublicId, ExpectedVersion, FolderNameChange?, FolderParentChange?)` | `FolderResultDto` |
 
-`Mount`는 `AuthorizedMountContext`다. `Items`는 폴더·파일 항목 DTO의 합 타입이다. 변경 값 객체를 생략하면 해당 값을 유지하고, `FolderParentChange.Value`가 null이면 최상위로 옮긴다. 포트 이름은 구현 시 조정할 수 있지만 책임은 다음과 같이 나눈다. 잠금과 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
+`Mount`는 `AuthorizedMountContext`다. 목록 유즈케이스의 계약은 [Content 유즈케이스](content-use-cases.md#core-구현-계약)에 있다. 변경 값 객체를 생략하면 해당 값을 유지하고, `FolderParentChange.Value`가 null이면 최상위로 옮긴다. 포트 이름은 구현 시 조정할 수 있지만 책임은 다음과 같이 나눈다. 잠금과 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
 
 | 포트 | 책임 |
 |---|---|
@@ -103,7 +97,6 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하�
 | `IFolderAncestryReader` | 폴더부터 최상위까지 조상 사슬의 내부 ID·PublicId·상태를 반환한다. 조상 상태 확인과 순환 검사에 쓴다. |
 | `IContentNameConflictReader` | 위치·비교 이름·제외할 항목을 받아 3번 규칙의 충돌 여부를 반환한다. |
 | `IFolderWriter` | 새 폴더의 두 행을 등록하거나, 관찰한 버전을 원본 값으로 변경을 등록한다. 저장과 커밋은 UseCase가 맡는다. |
-| `IContentChildrenReader` | 한 위치의 항목을 그룹·정렬·cursor 기준으로 한 페이지 조회한다. |
 
 기존 `ISpaceAuthorizationReader`, `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
@@ -112,7 +105,7 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하�
 - **오류 코드.** `FOLDER_NAME_CONFLICT`, `MOUNT_ARCHIVED`와 저장소 변환용 내부 코드 `CONTENT_NAME_CONFLICT`를 추가한다. UnitOfWork는 `ux_entries_parent_name_live` 위반을 `CONTENT_NAME_CONFLICT`로 바꾸고, Folder 유즈케이스는 이를 `FOLDER_NAME_CONFLICT`로, File 유즈케이스는 `FILE_NAME_CONFLICT`로 바꾼다. HTTP 카탈로그에는 `FOLDER_NAME_CONFLICT`·`FOLDER_CYCLE`·`FOLDER_INVALID_STATUS`·`MOUNT_ARCHIVED`를 409로 등록한다. 등록하지 않은 코드는 500이 된다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs) · [저장 오류 변환](../../src/CloudSharp.Infrastructure/Persistence/Transactions/README.md#저장-오류-변환)
 - **보관된 Mount.** 현재 Mount 필터는 허용하지 않는 Mount 상태를 모두 409 `REQUEST_CONFLICT`로 반환한다. 상태 거부 오류에 실제 Mount 상태를 보존하고, 콘텐츠 endpoint에서만 `ARCHIVED`를 409 `MOUNT_ARCHIVED`로 변환한다. Mount 관리 endpoint의 기존 응답은 유지한다. [Mount API 설계](../../.llm/api/mounts.md#space와-콘텐츠-api-연결)
 - **도메인 행위.** FD-05에서 `Rename`과 `MoveTo`를 차례로 호출하면 버전이 2 오르고, 두 번째 행위가 실패하면 첫 변경이 객체에 남는다. 커밋되지는 않지만 `Mount.UpdateSettings`처럼 이름과 부모를 함께 검증하고 버전을 한 번만 올리는 행위를 `Folder`에 추가한다.
-- **스키마.** `directory_entries`·`folders`의 EF 엔티티와 migration을 먼저 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건을 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`으로 맞춘다. `UPDATED_AT`·`SIZE` 정렬용 인덱스는 Repository 설계에서 정한다.
+- **스키마.** `directory_entries`·`folders`의 EF 엔티티와 migration을 먼저 만든다. 목록 인덱스의 조건과 정렬·검색용 인덱스는 [Content 유즈케이스](content-use-cases.md#선행-변경)에서 다룬다.
 
 ## 추가로 정할 항목
 
@@ -126,6 +119,7 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 탐색·생성하�
 
 - **이름.** 대소문자만 다른 이름과 파일·폴더 교차 충돌, 최상위와 하위의 별도 이름 공간, `TRASHING`의 이름 점유와 `TRASHED`의 이름 해제, 만료 전 예약과의 충돌, 대소문자만 바꾸는 자기 이름 변경을 검증한다.
 - **트리.** 자신이나 하위로의 이동은 `FOLDER_CYCLE`, 다른 Mount의 폴더나 파일 PublicId를 부모로 지정하면 404, `TRASHING` 조상 아래의 생성·변경은 409다. 서로를 향한 동시 이동(A→B, B→A)은 하나만 성공해야 한다. 휴지통 요청과 경합한 생성·이동 뒤에도 휴지통 트리 아래에 `ACTIVE` 항목이 남지 않아야 한다.
-- **인가.** `VIEWER`의 생성·변경과 `FILES_READ`를 거부한 덮어쓰기에서의 목록 조회는 404다. 보관된 Mount·Space에서는 조회가 성공하고 쓰기는 409다. Mount 보관과 경합한 생성은 보관 전이나 후 중 한쪽으로 직렬화된다.
-- **동시성·멱등성.** 같은 이름을 동시에 만들면 하나만 201이고 나머지는 409다. 오래된 `If-Match`는 412다. 같은 키·입력의 재시도는 최초 201 본문·`Location`·ETag를 재생하고, 롤백된 요청은 멱등 기록을 남기지 않는다.
-- **목록.** 폴더 그룹 우선, 정렬·방향·PublicId tie-breaker, `SIZE` 정렬의 폴더 이름순, 다른 폴더·`type`·`sort`에 재사용한 cursor의 400, 페이지 사이 권한 변경 반영, `TRASHING` 항목 표시와 `TRASHED` 항목 비표시를 확인한다. [기존 Folder 도메인 테스트](../../tests/CloudSharp.Core.Tests/Domain/Folders/FolderTests.cs)
+- **인가.** `VIEWER`의 생성·변경과 `FILES_READ`를 거부한 덮어쓰기에서의 상세 조회는 404다. 보관된 Mount·Space에서는 조회가 성공하고 쓰기는 409다. Mount 보관과 경합한 생성은 보관 전이나 후 중 한쪽으로 직렬화된다.
+- **동시성·멱등성.** 같은 이름을 동시에 만들면 하나만 201이고 나머지는 409다. 오래된 `If-Match`는 412다. 같은 키·입력의 재시도는 최초 201 본문·`Location`·ETag를 재생하고, 롤백된 요청은 멱등 기록을 남기지 않는다. [기존 Folder 도메인 테스트](../../tests/CloudSharp.Core.Tests/Domain/Folders/FolderTests.cs)
+
+목록의 검증 기준은 [Content 유즈케이스](content-use-cases.md#검증-기준)에 있다.

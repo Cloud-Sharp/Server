@@ -50,7 +50,7 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 
 ### 목록 항목
 
-FD-01·FD-03의 파일 항목과 검색 결과 항목은 FL-01과 같은 규칙으로 `accessStatus`, `previewStatus`, `tags`를 계산한다. [Folder 목록](folder-use-cases.md#조회) · [항목 DTO](../../src/CloudSharp.Core/UseCases/Folders/Dtos/ContentChildDto.cs)
+목록(CT-01·CT-02)과 검색(CT-03·CT-04)의 파일 항목은 FL-01과 같은 규칙으로 `accessStatus`, `previewStatus`, `tags`를 계산한다. [Content 유즈케이스](content-use-cases.md#항목) · [항목 DTO](../../src/CloudSharp.Core/UseCases/Folders/Dtos/ContentChildDto.cs)
 
 - **파일 항목.** `entryType: FILE`, `publicId`, `parentFolderPublicId`, `name`, `sizeBytes`, `mimeType`, `lifecycleStatus`, `scanStatus`, `accessStatus`, `previewStatus`, `tags`, `updatedAt`을 담는다. 파일의 `updatedAt`은 이름·위치·수명 주기·검사 상태·격리 해제가 바뀐 시각이다. 그래서 검사가 끝나면 `UPDATED_AT` 정렬에서 위치가 바뀐다. `SIZE` 정렬은 `sizeBytes`를 쓴다.
 - **미리보기 상태.** `FilePreviewPolicy` 하나가 상세의 `preview`와 항목의 `previewStatus`를 계산한다. 표의 위에서부터 처음 맞는 조건을 쓴다. "반영된 결과"는 `files.latest_*_analysis_id`가 가리키는 마지막 완료 결과다. 재분석 중에는 반영된 결과를 유지한다.
@@ -223,7 +223,7 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
 - **DTO.** 커밋된 `FileScanDto`에서 `UpdatedAt`을 빼고, `FileAccessStatus`에 `WARNING`·`RESTRICTED`를 더한다. 이를 기대하는 기존 테스트도 함께 고친다.
 - **오류 코드.** `FILE_NAME_CONFLICT`, 입력 검증용 `FILE_CHANGES_REQUIRED`·`FILE_EXPECTED_VERSION_INVALID`, 다운로드용 내부 코드 `FILE_STORAGE_MISSING`, 악성 대응용 `FILE_MALWARE_RESTRICTED`를 추가한다. File 유즈케이스는 `CONTENT_NAME_CONFLICT`를 `FILE_NAME_CONFLICT`로 바꾼다. HTTP 카탈로그에는 `FILE_NAME_CONFLICT`·`FILE_INVALID_STATUS`·`FILE_QUARANTINED`·`FILE_MALWARE_RESTRICTED`를 409로 등록하고, 아직 없는 Folder 오류 코드와 `MOUNT_ARCHIVED`도 함께 등록한다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
 - **공용 지원.** `FolderUseCaseSupport`의 범위 재확인과 조상 확인을 Files와 함께 쓰도록 콘텐츠 공용 지원으로 옮긴다. 조상 확인은 오류 코드를 직접 고르지 않고 결과만 반환한다. 그래야 대상 쪽은 `FILE_INVALID_STATUS`, 목적지 쪽은 `FOLDER_INVALID_STATUS`를 쓸 수 있다.
-- **목록 계약.** `FileChildDto.PreviewStatus`를 문자열에서 `FilePreviewStatus` enum으로 바꾼다. `IContentChildrenReader`는 미리보기와 태그를 계산하지 않고 파일 항목의 기본 필드와 내부 ID만 반환한다. 목록 유즈케이스가 `IMalwareScanPolicyReader`로 스캔 설정을 읽고, `IFileAnnotationReader`와 `FilePreviewPolicy`로 `accessStatus`·`previewStatus`·`tags`를 채운다. 미리보기 규칙을 Infrastructure 쿼리에 두지 않기 위해서다.
+- **목록 계약.** `FileChildDto.PreviewStatus`를 문자열에서 `FilePreviewStatus` enum으로 바꾼다. 파일 항목의 `accessStatus`·`previewStatus`·`tags`를 저장소 쿼리가 아니라 목록·검색 유즈케이스가 채우도록 바꾸는 변경은 [Content 유즈케이스](content-use-cases.md#선행-변경)에서 다룬다.
 - **스키마.** `files`의 EF 엔티티와 migration을 `directory_entries`·`folders`와 함께 만든다. `file_scan_status_t`에 `SKIPPED`를 추가한다. `access_status`와 관련 CHECK·인덱스 대신 `malware_released_at`(`scan_status='MALICIOUS'`일 때만 값이 있음)을 둔다. `latest_*_analysis_id` 외래 키는 `file_analyses`를 만들 때 연결한다.
 - **설계 문서.** 이 문서와 [바이러스 스캔 정책](../decisions/virus-scan-policy.md)에 맞춰 `.llm`의 다음 문서를 고쳤다. File·FileAnalysis·AuditEvent·DownloadGrant·ShareLink·Mount 도메인, 콘텐츠 테이블과 ENUM·권한 비트, 콘텐츠·전송 API(`scan.updatedAt` 제거, `accessStatus` 값, 미리보기 권한), 휴지통·태그 API와 공유 API의 경로, 관리자 API, 공통 계약과 인가 문서, [권한 계약](../../contracts/permissions/README.md)이다. 권한 계약의 콘텐츠 표는 `M` 경로와 Mount 유효 권한으로 바꿨다. `docs/security/permissions.md`는 `FILES_PREVIEW`를 구현할 때 갱신한다.
 
