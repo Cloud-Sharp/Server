@@ -180,7 +180,6 @@ public static class ErrorCodes
         public const string InvalidStatus = "TAG_INVALID_STATUS";
         public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
         public const string FileTagInvalid = "FILE_TAG_INVALID";
-        public const string AutoAnalysisRequired = "AUTO_TAG_ANALYSIS_REQUIRED";
     }
 
     public static class Session

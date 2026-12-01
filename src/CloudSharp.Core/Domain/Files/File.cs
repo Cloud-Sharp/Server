@@ -162,6 +162,21 @@ public sealed class File
         return _entry.ApplyChange(now, () => MalwareReleasedAt = now, hasChange: MalwareReleasedAt is null);
     }
 
+    /// <summary>
+    /// 태그 집합이 바뀐 것(사용자 교체·AI 적용)을 기록하고 버전을 올린다. 영구 삭제 중이거나 삭제된 파일에는 허용하지 않는다.
+    /// 사용자 교체에 필요한 활성 상태와 조상 확인은 유즈케이스가 맡는다.
+    /// </summary>
+    public Result MarkTagsChanged(DateTimeOffset now)
+    {
+        if (LifecycleStatus is ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged)
+        {
+            return Result.Fail(new ContentError(
+                ErrorCodes.File.InvalidStatus, "Tags cannot change on a file that is being purged."));
+        }
+
+        return _entry.ApplyChange(now, static () => { });
+    }
+
     /// <summary>스캔이 켜져 있고 해제되지 않은 악성 판정 파일만 대응 단계에 따른 상태가 된다.</summary>
     public FileAccessStatus GetAccessStatus(MalwareScanPolicy policy) =>
         FileAccessPolicy.Evaluate(ScanStatus, MalwareReleasedAt, policy);

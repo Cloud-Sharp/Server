@@ -5,7 +5,6 @@ using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
-using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Tests.UseCases.Folders;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
@@ -245,7 +244,7 @@ public sealed class GetFileUseCaseTests
     }
 
     [Test]
-    public async Task ExecuteAsync_ShouldReturnAppliedSummaryAndPreferredTags()
+    public async Task ExecuteAsync_ShouldReturnAppliedSummaryAndSortedTags()
     {
         // Arrange
         const string color = "#0066AA";
@@ -253,16 +252,13 @@ public sealed class GetFileUseCaseTests
         var reader = new RecordingFileReader(stored);
         var annotations = new RecordingFileAnnotationReader();
         var scanPolicy = new RecordingMalwareScanPolicyReader();
-        var alpha = new FileTagReadSnapshot(PublicId(101), "alpha", "ALPHA", color, FileTagSource.Manual, null);
-        var zeta = new FileTagReadSnapshot(PublicId(102), "Zeta", "ZETA", color, FileTagSource.Manual, null);
-        var beta = new FileTagReadSnapshot(PublicId(103), "beta", "BETA", color, FileTagSource.Auto, 0.85m);
-        var gamma = new FileTagReadSnapshot(PublicId(104), "Gamma", "GAMMA", color, FileTagSource.Auto, 0.75m);
+        var alpha = new FileTagReadSnapshot(PublicId(101), "alpha", "ALPHA", color);
+        var zeta = new FileTagReadSnapshot(PublicId(102), "Zeta", "ZETA", color);
+        var beta = new FileTagReadSnapshot(PublicId(103), "beta", "BETA", color);
+        var gamma = new FileTagReadSnapshot(PublicId(104), "Gamma", "GAMMA", color);
         annotations.Seed(stored.File.Id, new FileAnnotationSnapshot(
             null, null, false, new FileAiMetadataReadSnapshot(FileAnalysisStatus.Processing, 2, Summary),
-            [
-                gamma, beta with { Confidence = 0.50m }, zeta,
-                alpha with { Source = FileTagSource.Auto, Confidence = 0.95m }, beta, alpha,
-            ]));
+            [gamma, beta, zeta, alpha, beta, alpha]));
 
         // Act
         var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
@@ -274,10 +270,10 @@ public sealed class GetFileUseCaseTests
             new FileAiMetadataDto(FileAnalysisStatus.Processing, 2, Summary)));
         Assert.That(result.Value.File.Tags, Is.EqualTo(new[]
         {
-            new FileTagDto(alpha.TagPublicId, "alpha", color, FileTagSource.Manual, null),
-            new FileTagDto(zeta.TagPublicId, "Zeta", color, FileTagSource.Manual, null),
-            new FileTagDto(beta.TagPublicId, "beta", color, FileTagSource.Auto, 0.85m),
-            new FileTagDto(gamma.TagPublicId, "Gamma", color, FileTagSource.Auto, 0.75m),
+            new FileTagDto(alpha.TagPublicId, "alpha", color),
+            new FileTagDto(beta.TagPublicId, "beta", color),
+            new FileTagDto(gamma.TagPublicId, "Gamma", color),
+            new FileTagDto(zeta.TagPublicId, "Zeta", color),
         }));
     }
 

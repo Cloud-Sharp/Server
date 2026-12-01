@@ -5,7 +5,6 @@ using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
-using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Tests.UseCases.Files;
 using CloudSharp.Core.Tests.UseCases.Folders;
 using CloudSharp.Core.UseCases.Contents;
@@ -104,10 +103,10 @@ public sealed class ListContentChildrenUseCaseTests
         var folderReader = new RecordingFolderReader(parent);
         var childrenReader = new RecordingChildrenReader(folder, detected, released);
         var annotationReader = new RecordingFileAnnotationReader();
-        var tag = new FileTagReadSnapshot(PublicId(901), "Reports", "REPORTS", "#123456", FileTagSource.Auto, 0.9m);
+        var tag = new FileTagReadSnapshot(PublicId(901), "Reports", "REPORTS", "#123456");
         annotationReader.Seed(detected.Id, new FileAnnotationSnapshot(
             FileAnalysisStatus.Processing, new FileMetadataReadSnapshot("PDF"), false, null,
-            [tag, tag with { Source = FileTagSource.Manual, Confidence = null }]));
+            [tag, tag]));
         var scanPolicyReader = new RecordingMalwareScanPolicyReader(new MalwareScanPolicy(scanEnabled, responseLevel));
         var useCase = new ListContentChildrenUseCase(folderReader, childrenReader, annotationReader, scanPolicyReader);
 
@@ -133,7 +132,7 @@ public sealed class ListContentChildrenUseCaseTests
         Assert.That(files[0].AccessStatus, Is.EqualTo(expectedAccessStatus));
         Assert.That(files[0].PreviewStatus, Is.EqualTo(expectedPreviewStatus));
         Assert.That(files[0].Tags.Single(), Is.EqualTo(
-            new FileTagDto(tag.TagPublicId, tag.Name, tag.Color, FileTagSource.Manual, null)));
+            new FileTagDto(tag.TagPublicId, tag.Name, tag.Color)));
 
         Assert.That(files[1].ScanStatus, Is.EqualTo(FileScanStatus.Malicious));
         Assert.That(files[1].AccessStatus, Is.EqualTo(FileAccessStatus.Available));

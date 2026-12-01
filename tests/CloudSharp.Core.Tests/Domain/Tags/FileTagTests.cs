@@ -11,57 +11,76 @@ public sealed class FileTagTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 29, 0, 0, 0, TimeSpan.Zero);
 
-    [Test]
-    public void AttachManual_ShouldRejectTagFromAnotherSpace()
+    [TestCase(3L)]
+    [TestCase(null)]
+    public void Attach_ShouldCreateLinkInFileMount(long? createdByUserId)
     {
+        // Arrange
+        var file = StoredFile();
+        var tag = StoredTag(spaceId: file.SpaceId);
+
+        // Act
+        var result = FileTag.Attach(file, tag, createdByUserId, Now);
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Value.SpaceId, Is.EqualTo(file.SpaceId));
+            Assert.That(result.Value.MountId, Is.EqualTo(file.MountId));
+            Assert.That(result.Value.FileId, Is.EqualTo(file.Id));
+            Assert.That(result.Value.TagId, Is.EqualTo(tag.Id));
+            Assert.That(result.Value.CreatedByUserId, Is.EqualTo(createdByUserId));
+            Assert.That(result.Value.CreatedAt, Is.EqualTo(Now));
+            Assert.That(result.Value.DeletedAt, Is.Null);
+        });
+    }
+
+    [Test]
+    public void Attach_ShouldReturnSpaceMismatchError()
+    {
+        // Arrange
         var file = StoredFile();
         var tag = StoredTag(spaceId: 2);
 
-        var result = FileTag.AttachManual(file, tag, 3, Now);
+        // Act
+        var result = FileTag.Attach(file, tag, 3, Now);
 
+        // Assert
         Assert.That(result.IsFailed, Is.True);
         Assert.That(result.Errors[0].Metadata["ErrorCode"], Is.EqualTo(ErrorCodes.Tag.SpaceMismatch));
     }
 
     [Test]
-    public void AttachManual_ShouldRejectDeletedTag()
+    public void Attach_ShouldReturnInvalidStatusError()
     {
+        // Arrange
         var file = StoredFile();
         var tag = StoredTag(spaceId: file.SpaceId);
         Assert.That(tag.Delete(Now).IsSuccess, Is.True);
 
-        var result = FileTag.AttachManual(file, tag, 3, Now);
+        // Act
+        var result = FileTag.Attach(file, tag, 3, Now);
 
+        // Assert
         Assert.That(result.IsFailed, Is.True);
         Assert.That(result.Errors[0].Metadata["ErrorCode"], Is.EqualTo(ErrorCodes.Tag.InvalidStatus));
     }
 
-    [Test]
-    public void AttachAuto_ShouldRequireAnalysis()
+    [TestCase(0L)]
+    [TestCase(-1L)]
+    public void Attach_ShouldReturnInvalidReferenceError(long createdByUserId)
     {
+        // Arrange
         var file = StoredFile();
         var tag = StoredTag(spaceId: file.SpaceId);
 
-        var result = FileTag.AttachAuto(file, tag, 0, 0.94m, null, Now);
+        // Act
+        var result = FileTag.Attach(file, tag, createdByUserId, Now);
 
+        // Assert
         Assert.That(result.IsFailed, Is.True);
-        Assert.That(result.Errors[0].Metadata["ErrorCode"], Is.EqualTo(ErrorCodes.Tag.AutoAnalysisRequired));
-    }
-
-    [Test]
-    public void AttachAuto_ShouldPreserveAnalysisAndMount()
-    {
-        var file = StoredFile();
-        var tag = StoredTag(spaceId: file.SpaceId);
-
-        var result = FileTag.AttachAuto(file, tag, 8, 0.94m, null, Now);
-
-        Assert.That(result.IsSuccess, Is.True);
-        Assert.That(result.Value.Source, Is.EqualTo(FileTagSource.Auto));
-        Assert.That(result.Value.AnalysisId, Is.EqualTo(8));
-        Assert.That(result.Value.Confidence, Is.EqualTo(0.94m));
-        Assert.That(result.Value.CreatedByUserId, Is.Null);
-        Assert.That(result.Value.MountId, Is.EqualTo(file.MountId));
+        Assert.That(result.Errors[0].Metadata["ErrorCode"], Is.EqualTo(ErrorCodes.Content.InvalidReference));
     }
 
     private static ContentFile StoredFile() => ContentFile.Reconstitute(

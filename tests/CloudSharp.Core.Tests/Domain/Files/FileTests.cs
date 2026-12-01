@@ -349,6 +349,41 @@ public sealed class FileTests
         });
     }
 
+    [TestCase(ContentLifecycleStatus.Active)]
+    [TestCase(ContentLifecycleStatus.Trashed)]
+    public void MarkTagsChanged_ShouldAdvanceVersion(ContentLifecycleStatus lifecycleStatus)
+    {
+        // Arrange
+        var file = StoredFile(FileScanStatus.Passed, lifecycleStatus: lifecycleStatus);
+        var changedAt = Now.AddDays(2);
+
+        // Act
+        var result = file.MarkTagsChanged(changedAt);
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(file.Version, Is.EqualTo(2));
+            Assert.That(file.UpdatedAt, Is.EqualTo(changedAt));
+            Assert.That(file.LifecycleStatus, Is.EqualTo(lifecycleStatus));
+        });
+    }
+
+    [Test]
+    public void MarkTagsChanged_ShouldReturnInvalidStatusError()
+    {
+        // Arrange
+        var file = StoredFile(FileScanStatus.Passed, lifecycleStatus: ContentLifecycleStatus.Purging);
+
+        // Act
+        var result = file.MarkTagsChanged(Now.AddDays(2));
+
+        // Assert
+        Assert.That(CodesOf(result), Does.Contain(ErrorCodes.File.InvalidStatus));
+        Assert.That(file.Version, Is.EqualTo(1));
+    }
+
     [Test]
     public void MarkPurged_ShouldPreventAccessAndFurtherChanges()
     {
@@ -368,6 +403,7 @@ public sealed class FileTests
         Assert.That(file.MarkScanPassed(purgedAt).IsFailed, Is.True);
         Assert.That(file.SkipScan(purgedAt).IsFailed, Is.True);
         Assert.That(file.Restore(null, "notes.txt", purgedAt).IsFailed, Is.True);
+        Assert.That(file.MarkTagsChanged(purgedAt).IsFailed, Is.True);
         Assert.That(file.Version, Is.EqualTo(5));
     }
 

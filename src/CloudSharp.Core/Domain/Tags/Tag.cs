@@ -124,11 +124,68 @@ public sealed class Tag
         return ApplyChange(now, () => Color = newColor, hasChange: Color != newColor);
     }
 
+    /// <summary>이름과 색상을 함께 검증하고, 실제로 바뀌면 버전을 한 번만 올린다. null로 넘긴 값은 유지한다.</summary>
+    public Result UpdateNameAndColor(string? name, string? color, DateTimeOffset now)
+    {
+        var newName = Name;
+        if (name is not null)
+        {
+            newName = name.Trim();
+            var nameValidation = NameValidator.Validate(newName);
+            if (!nameValidation.IsValid)
+            {
+                return nameValidation.ToFailureResult();
+            }
+        }
+
+        var newColor = Color;
+        if (color is not null)
+        {
+            newColor = color;
+            var colorValidation = ColorValidator.Validate(newColor);
+            if (!colorValidation.IsValid)
+            {
+                return colorValidation.ToFailureResult();
+            }
+        }
+
+        return ApplyChange(now, () =>
+        {
+            Name = newName;
+            NormalizedName = newName.ToUpperInvariant();
+            Color = newColor;
+        }, hasChange: newName != Name || newColor != Color);
+    }
+
     public Result Delete(DateTimeOffset now) => ApplyChange(now, () =>
     {
         Status = TagStatus.Deleted;
         DeletedAt = now;
     });
+
+    /// <summary>
+    /// 같은 Space의 다른 활성 Tag로 병합하며 이 Tag를 삭제한다. 파일 연결의 이동은 유즈케이스가 저장소로 처리한다.
+    /// </summary>
+    public Result MergeInto(Tag target, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.PublicId == PublicId)
+        {
+            return Result.Fail(new ContentError(ErrorCodes.Content.InvalidReference, "A tag cannot be merged into itself."));
+        }
+
+        if (target.SpaceId != SpaceId)
+        {
+            return Result.Fail(new ContentError(ErrorCodes.Tag.SpaceMismatch, "Tags can only be merged within the same space."));
+        }
+
+        if (target.Status != TagStatus.Active)
+        {
+            return Result.Fail(new ContentError(ErrorCodes.Tag.InvalidStatus, "The merge target must be an active tag."));
+        }
+
+        return Delete(now);
+    }
 
     private Result ApplyChange(DateTimeOffset now, Action change, bool hasChange = true)
     {

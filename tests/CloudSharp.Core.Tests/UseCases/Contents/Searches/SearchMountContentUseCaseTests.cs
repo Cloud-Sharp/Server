@@ -6,7 +6,6 @@ using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
-using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Core.Tests.UseCases.Files;
 using CloudSharp.Core.UseCases.Contents;
@@ -126,10 +125,10 @@ public sealed class SearchMountContentUseCaseTests
             new ContentEntryReadPage([detected, childFolder, fileWithoutAnnotations], null));
         readers.AncestorChains[parent.Folder.Id] = AncestorChain(parent, [top]);
         readers.ScanPolicy.Policy = new MalwareScanPolicy(true, MalwareResponseLevel.Warn);
-        var tag = new FileTagReadSnapshot(PublicId(901), "Reports", "REPORTS", "#123456", FileTagSource.Auto, 0.9m);
+        var tag = new FileTagReadSnapshot(PublicId(901), "Reports", "REPORTS", "#123456");
         readers.Annotations.Seed(detected.Id, new FileAnnotationSnapshot(
             FileAnalysisStatus.Processing, new FileMetadataReadSnapshot("PDF"), false, null,
-            [tag, tag with { Source = FileTagSource.Manual, Confidence = null }]));
+            [tag, tag]));
         var useCase = readers.MountUseCase();
 
         // Act
@@ -157,7 +156,7 @@ public sealed class SearchMountContentUseCaseTests
         Assert.That(detectedEntry.AccessStatus, Is.EqualTo(FileAccessStatus.Warning));
         Assert.That(detectedEntry.PreviewStatus, Is.EqualTo(FilePreviewStatus.Available));
         Assert.That(detectedEntry.Tags,
-            Is.EqualTo(new[] { new FileTagDto(tag.TagPublicId, tag.Name, tag.Color, FileTagSource.Manual, null) }));
+            Is.EqualTo(new[] { new FileTagDto(tag.TagPublicId, tag.Name, tag.Color) }));
         Assert.That(hits[1].Entry, Is.EqualTo(new FolderEntryDto(
             childFolder.PublicId, parent.Folder.PublicId, childFolder.Name, childFolder.LifecycleStatus, childFolder.UpdatedAt)));
 
