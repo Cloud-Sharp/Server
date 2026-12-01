@@ -145,6 +145,7 @@ public static class ErrorCodes
     {
         public const string ChangesRequired = "FOLDER_CHANGES_REQUIRED";
         public const string Cycle = "FOLDER_CYCLE";
+        public const string DepthExceeded = "FOLDER_DEPTH_EXCEEDED";
         public const string ExpectedVersionInvalid = "FOLDER_EXPECTED_VERSION_INVALID";
         public const string InvalidStatus = "FOLDER_INVALID_STATUS";
         public const string NameConflict = "FOLDER_NAME_CONFLICT";

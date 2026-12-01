@@ -139,6 +139,42 @@ public sealed class CreateFolderUseCaseTests
         harness.AssertRolledBack();
     }
 
+    [TestCase(1)]
+    [TestCase(99)]
+    public async Task ExecuteAsync_ShouldCreateFolderWithinMaximumDepth(int parentDepth)
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness();
+        var parent = harness.SeedChain(parentDepth)[^1];
+
+        // Act
+        var result = await harness.CreateUseCase.ExecuteAsync(
+            new CreateFolderCommand(harness.Context, parent.Folder.PublicId, "Documents"));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(harness.AddedFolders.Single().ParentFolderId, Is.EqualTo(parent.Folder.Id));
+        Assert.That(harness.TransactionExecutor.CommitCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRejectFolderBeyondMaximumDepth()
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness();
+        var parent = harness.SeedChain(100)[^1];
+
+        // Act
+        var result = await harness.CreateUseCase.ExecuteAsync(
+            new CreateFolderCommand(harness.Context, parent.Folder.PublicId, "Documents"));
+
+        // Assert
+        AssertError(result, ErrorCodes.Folder.DepthExceeded);
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
     [Test]
     public async Task ExecuteAsync_ShouldRejectNameAlreadyOccupiedAtDestination()
     {

@@ -12,7 +12,8 @@ using static CloudSharp.Core.Tests.TestSupport.Builders.TestMountReadSnapshots;
 
 namespace CloudSharp.Core.Tests.UseCases.Folders;
 
-internal sealed class FolderWriteTestHarness : IContentTreeLock, IFolderAncestryReader, IContentNameConflictReader, IFolderWriter
+internal sealed class FolderWriteTestHarness
+    : IContentTreeLock, IFolderAncestryReader, IFolderHeightReader, IContentNameConflictReader, IFolderWriter
 {
     private readonly FakePersistenceSession _session = new();
     private readonly Dictionary<(long MountId, long FolderId), IReadOnlyList<FolderAncestor>> _chains = [];
@@ -36,7 +37,12 @@ internal sealed class FolderWriteTestHarness : IContentTreeLock, IFolderAncestry
     public ContentTreeMountSnapshot? LockedMount { get; set; }
     public bool HasNameConflict { get; set; }
     public IError? WriterFailure { get; set; }
+
+    /// <summary>옮기는 폴더 자신을 1로 센 하위 폴더 트리의 높이다.</summary>
+    public int SubtreeHeight { get; set; } = 1;
+    public IError? HeightReadFailure { get; set; }
     public List<(long MountId, ContentTreeLockMode Mode, int SpaceReads, int FolderReads)> Locks { get; } = [];
+    public List<(long MountId, long FolderId, int MaxHeight)> HeightChecks { get; } = [];
     public List<(long MountId, long? ParentFolderId, string NormalizedName, long? ExcludedEntryId)> ConflictChecks { get; } = [];
     public List<Folder> AddedFolders { get; } = [];
     public List<(Folder Folder, long ExpectedVersion)> UpdatedFolders { get; } = [];
@@ -46,7 +52,7 @@ internal sealed class FolderWriteTestHarness : IContentTreeLock, IFolderAncestry
         new(this, SpaceReader, FolderReader, this, this, this, UnitOfWork, TransactionExecutor, Clock);
 
     public UpdateFolderUseCase UpdateUseCase =>
-        new(this, SpaceReader, FolderReader, this, this, this, UnitOfWork, TransactionExecutor, Clock);
+        new(this, SpaceReader, FolderReader, this, this, this, this, UnitOfWork, TransactionExecutor, Clock);
 
     public void SeedFolder(FolderReadSnapshot snapshot, params FolderReadSnapshot[] ancestors)
     {
@@ -55,6 +61,14 @@ internal sealed class FolderWriteTestHarness : IContentTreeLock, IFolderAncestry
             .Prepend(snapshot)
             .Select(node => new FolderAncestor(node.Folder.Id, node.Folder.PublicId, node.Folder.Status))
             .ToArray();
+    }
+
+    /// <summary>Mount 최상위부터 <paramref name="depth"/>단계까지의 사슬을 등록하고 위에서부터 차례로 반환한다.</summary>
+    public IReadOnlyList<FolderReadSnapshot> SeedChain(int depth)
+    {
+        var chain = FolderTestData.Chain(depth);
+        SeedFolder(chain[^1], chain.Reverse().Skip(1).ToArray());
+        return chain;
     }
 
     public void AssertNoWrites()
@@ -69,6 +83,7 @@ internal sealed class FolderWriteTestHarness : IContentTreeLock, IFolderAncestry
         Assert.That(Locks, Is.Empty);
         Assert.That(SpaceReader.Reads, Is.Empty);
         Assert.That(FolderReader.Reads, Is.Empty);
+        Assert.That(HeightChecks, Is.Empty);
         Assert.That(ConflictChecks, Is.Empty);
         AssertNoWrites();
         Assert.That(TransactionExecutor.CommitCount, Is.Zero);
@@ -96,6 +111,19 @@ internal sealed class FolderWriteTestHarness : IContentTreeLock, IFolderAncestry
         long folderId,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Result.Ok(_chains[(mountId, folderId)]));
+
+    public Task<Result<bool>> ExceedsAsync(
+        long mountId,
+        long folderId,
+        int maxHeight,
+        CancellationToken cancellationToken = default)
+    {
+        RequireTransaction();
+        HeightChecks.Add((mountId, folderId, maxHeight));
+        return Task.FromResult(HeightReadFailure is { } failure
+            ? Result.Fail<bool>(failure)
+            : Result.Ok(SubtreeHeight > maxHeight));
+    }
 
     public Task<Result<bool>> ExistsAsync(
         long mountId,

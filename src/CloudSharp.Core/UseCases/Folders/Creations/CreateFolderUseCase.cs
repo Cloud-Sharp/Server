@@ -115,6 +115,11 @@ public sealed class CreateFolderUseCase : IUseCase<CreateFolderCommand, FolderRe
             {
                 return Result.Fail<FolderResultDto>(ancestryResult.Errors);
             }
+
+            if (!FolderDepthPolicy.CanCreateUnder(ancestryResult.Value.Count))
+            {
+                return Result.Fail<FolderResultDto>(FolderUseCaseSupport.DepthExceeded());
+            }
         }
 
         var normalizedName = command.Name.Trim().ToUpperInvariant();

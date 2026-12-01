@@ -58,6 +58,20 @@ internal static class FolderTestData
         return new FolderReadSnapshot(folder, parent?.Folder.PublicId);
     }
 
+    /// <summary>Mount 최상위부터 <paramref name="depth"/>단계까지 이어진 활성 폴더를 위에서부터 차례로 반환한다.</summary>
+    public static IReadOnlyList<FolderReadSnapshot> Chain(int depth)
+    {
+        var chain = new List<FolderReadSnapshot>(depth);
+        FolderReadSnapshot? parent = null;
+        for (var level = 1; level <= depth; level++)
+        {
+            parent = Snapshot(1_000 + level, name: $"Level {level}", parent: parent);
+            chain.Add(parent);
+        }
+
+        return chain;
+    }
+
     public static Folder Copy(Folder folder) =>
         Folder.Reconstitute(
             folder.Id, folder.PublicId, folder.SpaceId, folder.MountId, folder.ParentFolderId, folder.CreatedByUserId,

@@ -82,6 +82,10 @@ internal static class FolderUseCaseSupport
     internal static ContentError Cycle() =>
         new(ErrorCodes.Folder.Cycle, "A folder cannot be moved to itself or its descendant.");
 
+    internal static ContentError DepthExceeded() =>
+        new(ErrorCodes.Folder.DepthExceeded,
+            $"Folders cannot be nested deeper than {FolderDepthPolicy.MaxDepth} levels.");
+
     internal static ContentError NameConflict() =>
         new(ErrorCodes.Folder.NameConflict, "The destination already contains an entry with this name.");
 

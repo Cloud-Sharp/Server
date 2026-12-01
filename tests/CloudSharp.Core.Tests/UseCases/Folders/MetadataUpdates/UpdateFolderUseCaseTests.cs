@@ -261,6 +261,91 @@ public sealed class UpdateFolderUseCaseTests
         harness.AssertRolledBack();
     }
 
+    [TestCase(1, 99)]
+    [TestCase(97, 3)]
+    public async Task ExecuteAsync_ShouldMoveFolderTreeWithinMaximumDepth(int destinationDepth, int subtreeHeight)
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness { SubtreeHeight = subtreeHeight };
+        var target = Snapshot(11);
+        var destination = harness.SeedChain(destinationDepth)[^1];
+        harness.SeedFolder(target);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(harness.UpdatedFolders.Single().Folder.ParentFolderId, Is.EqualTo(destination.Folder.Id));
+        Assert.That(harness.HeightChecks.Single(), Is.EqualTo((
+            harness.Context.MountId, target.Folder.Id, 100 - destinationDepth)));
+        Assert.That(harness.TransactionExecutor.CommitCount, Is.EqualTo(1));
+    }
+
+    [TestCase(1, 100)]
+    [TestCase(97, 4)]
+    public async Task ExecuteAsync_ShouldRejectMoveBeyondMaximumDepth(int destinationDepth, int subtreeHeight)
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness { SubtreeHeight = subtreeHeight };
+        var target = Snapshot(11);
+        var destination = harness.SeedChain(destinationDepth)[^1];
+        harness.SeedFolder(target);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        AssertError(result, ErrorCodes.Folder.DepthExceeded);
+        Assert.That(harness.HeightChecks.Single(), Is.EqualTo((
+            harness.Context.MountId, target.Folder.Id, 100 - destinationDepth)));
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRejectMoveBelowFolderAtMaximumDepth()
+    {
+        // Arrange
+        var harness = new FolderWriteTestHarness();
+        var target = Snapshot(11);
+        var destination = harness.SeedChain(100)[^1];
+        harness.SeedFolder(target);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        AssertError(result, ErrorCodes.Folder.DepthExceeded);
+        Assert.That(harness.HeightChecks, Is.Empty);
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldPropagateSubtreeHeightReadFailureAndRollback()
+    {
+        // Arrange
+        var failure = CommonError.DependencyUnavailable();
+        var harness = new FolderWriteTestHarness { HeightReadFailure = failure };
+        var target = Snapshot(11);
+        var destination = Snapshot(15, name: "Destination");
+        harness.SeedFolder(target);
+        harness.SeedFolder(destination);
+
+        // Act
+        var result = await harness.UpdateUseCase.ExecuteAsync(MoveTo(harness, target, destination));
+
+        // Assert
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors.Single(), Is.SameAs(failure));
+        Assert.That(harness.ConflictChecks, Is.Empty);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
     [Test]
     public async Task ExecuteAsync_ShouldRejectOccupiedNameAtNewLocation()
     {
@@ -373,4 +458,11 @@ public sealed class UpdateFolderUseCaseTests
 
     private static UpdateFolderCommand Rename(FolderWriteTestHarness harness, FolderReadSnapshot target) =>
         new(harness.Context, target.Folder.PublicId, target.Folder.Version, new FolderNameChange("Renamed"));
+
+    private static UpdateFolderCommand MoveTo(
+        FolderWriteTestHarness harness,
+        FolderReadSnapshot target,
+        FolderReadSnapshot destination) =>
+        new(harness.Context, target.Folder.PublicId, target.Folder.Version,
+            ParentFolderPublicId: new FolderParentChange(destination.Folder.PublicId));
 }
