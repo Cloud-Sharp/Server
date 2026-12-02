@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
 
-현재 Core에는 `File` 도메인 모델과 FL-01·FL-02의 Query·Command·DTO·포트·테스트가 있다. 업무 로직·저장소·endpoint는 아직 없다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
+현재 Core에는 `File` 도메인 모델과 FL-01·FL-02 유즈케이스가 있다. 두 유즈케이스는 업무 로직·Query·Command·DTO·포트·테스트를 갖추고 API DI에 등록되어 있다. [선행 변경](#선행-변경)의 도메인·DTO·공용 지원 항목도 Core에 반영했다. 저장소와 endpoint, HTTP 오류 카탈로그 등록, `files` 스키마, `FILES_PREVIEW` 권한, FL-03~FL-08은 아직 없다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
 
 ## 공통 규칙
 
@@ -227,7 +227,7 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
 - **목록 계약.** `FileEntryDto.PreviewStatus`는 `FilePreviewStatus` enum이다. 목록·검색 유즈케이스에서 파일 항목의 `accessStatus`·`previewStatus`·`tags`를 채우는 변경은 [Content 유즈케이스](content-use-cases.md#선행-변경)에서 다룬다.
 - **위치(`ancestors`).** Core의 FL-01·FL-02 응답에 `ancestors`를 더했다. 조상 사슬 포트와 DTO 변경, 남은 저장소 작업은 [Folder 유즈케이스의 선행 변경](folder-use-cases.md#선행-변경)에서 함께 다룬다.
 - **스키마.** `files`의 EF 엔티티와 migration을 `directory_entries`·`folders`와 함께 만든다. `file_scan_status_t`에 `SKIPPED`를 추가한다. `access_status`와 관련 CHECK·인덱스 대신 `malware_released_at`(`scan_status='MALICIOUS'`일 때만 값이 있음)을 둔다. `latest_*_analysis_id` 외래 키는 `file_analyses`를 만들 때 연결한다.
-- **설계 문서.** 이 문서와 [바이러스 스캔 정책](../decisions/virus-scan-policy.md)에 맞춰 `.llm`의 다음 문서를 고쳤다. File·FileAnalysis·AuditEvent·DownloadGrant·ShareLink·Mount 도메인, 콘텐츠 테이블과 ENUM·권한 비트, 콘텐츠·전송 API(`scan.updatedAt` 제거, `accessStatus` 값, 미리보기 권한), 휴지통·태그 API와 공유 API의 경로, 관리자 API, 공통 계약과 인가 문서, [권한 계약](../../contracts/permissions/README.md)이다. 권한 계약의 콘텐츠 표는 `M` 경로와 Mount 유효 권한으로 바꿨다. `docs/security/permissions.md`는 `FILES_PREVIEW`를 구현할 때 갱신한다.
+- **설계 문서.** 이 문서와 [바이러스 스캔 정책](../decisions/virus-scan-policy.md)에 맞춰 `.llm`의 다음 문서를 고쳤다. File·FileAnalysis·AuditEvent·DownloadGrant·ShareLink·Mount 도메인, 콘텐츠 테이블과 ENUM·권한 비트, 콘텐츠·전송 API(`scan.updatedAt` 제거, `accessStatus` 값, 미리보기 권한), 휴지통·태그 API와 공유 API의 경로, 관리자 API, 공통 계약과 인가 문서, [권한 계약](../../contracts/permissions/README.md)이다. 권한 계약의 콘텐츠 표는 `M` 경로와 Mount 유효 권한으로 바꿨다. 이어서 Space Role 도메인의 기본 `MEMBER`·`VIEWER` 권한에 `FilesPreview`를 더하고, MCP scope 표에서 미리보기를 `files:read`로 옮겼다. `docs/security/permissions.md`는 `FILES_PREVIEW`를 구현할 때 갱신한다.
 
 ## 추가로 정할 항목
 

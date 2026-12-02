@@ -28,6 +28,7 @@ description: >
 - 실제 도메인 객체, 고정 UTC 시각, 요청 범위의 인가 컨텍스트를 사용한다. 가능한 경우 실제 인가 정책으로 컨텍스트를 만들고, 인가 후 상태·소유권·버전이 바뀌는 케이스에서는 인가에 사용한 스냅샷과 포트가 반환하는 최신 스냅샷을 따로 준비한다.
 - 기존 `tests/TestSupport/Fakes/`의 저장소, Unit of Work, 트랜잭션, `FakeClock`을 재사용한다. 픽스처 한 곳에서만 필요한 호출 기록이나 실패 주입은 해당 픽스처의 작은 더블로 둔다.
 - 기존 Core 포트를 우선 재사용한다. 기존 계약으로 검증에 필요한 의존성을 표현할 수 없으면 최소한의 포트 인터페이스와 필요한 입출력 타입을 작성한다. 주입 경계가 필요한 경우 내부 의존성 생성자를 추가한다. 기존 `InternalsVisibleTo`를 활용하고 공개 생성자 및 API DI 해석을 보존한다. 테스트 우선 단계에서 핸들러는 기존 검증을 수행하고 유효한 입력은 미구현 경로로 진행한다.
+- 내부 의존성 생성자는 업무 로직을 구현할 때 `public`으로 바꾼다. MS DI는 public 생성자만 쓰므로, internal로 남기면 API가 인자 없는 생성자로 유즈케이스를 만들어 모든 호출이 `DEPENDENCY_UNAVAILABLE`을 반환한다. 바꾼 뒤에는 `tests/CloudSharp.Api.Tests/DependencyInjection/`의 DI 실행 테스트로, 해석한 유즈케이스가 등록된 포트를 쓰는지 확인한다(`TagServiceCollectionExtensionsTests` 참고).
 
 ## 동작 단언
 
