@@ -55,6 +55,6 @@ CloudSharp Production v1의 계정 등록, 로그인·로그아웃, 내 계정 �
 
 ## 후속 구현
 
-- 인증 요청 제한, Session 활동 갱신, MCP 인증을 추가한다.
+- 인증 요청 제한, Session 활동 갱신, MCP 인증을 추가한다. AU-03·AU-04·US-02와 함께 [후속 유즈케이스](../decisions/follow-up-use-cases.md)에 모았다.
 
 Core 유닛 테스트는 계정·Session 모델과 유즈케이스를 검증한다. Docker 통합 테스트는 구현된 네 API의 HTTP 동작과 PostgreSQL·Redis 연동을 검증한다. [Auth Core 테스트 케이스](../tests/core/auth-test-cases.md) · [Auth Docker 통합 테스트 문서](../../tests/CloudSharp.Api.IntegrationTests/README.md)

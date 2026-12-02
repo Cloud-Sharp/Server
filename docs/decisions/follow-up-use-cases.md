@@ -1,0 +1,64 @@
+# 후속 유즈케이스
+
+## 결정
+
+유즈케이스·API 문서에서 계약이나 방향을 정했지만 구현을 뒤로 미룬 유즈케이스와 공통 기능을 이 문서에 모은다. 계약은 원래 문서에 두고, 이 문서에는 미룬 범위와 착수 조건, 로드맵 위치만 적는다. 후속 항목을 구현하면 원래 문서의 현황을 고치고 이 문서에서 지운다. 2026-12-02에 `docs/use-cases`와 `docs/api`의 문서를 확인해 만들었다.
+
+후속이 v1 이후라는 뜻은 아니다. 로그아웃, Space 삭제 완료, MCP 연결, 감사는 [v1 필수 범위](../project-overview.md#31-production-v1-필수-범위)에 들며 [기획서 백로그](../../.llm/%EB%B0%B1%EC%97%94%EB%93%9C%20%ED%94%84%EB%A1%9C%EB%8D%95%EC%85%98%20%EC%8B%A0%EA%B7%9C%20%EA%B5%AC%EC%B6%95%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md#15-신규-개발-백로그)의 뒤 단계에서 구현한다. 내 프로필 수정과 Mount 사용량 조회는 API 설계에만 있고 필수 범위와 백로그에는 없다. v1 뒤로 미룬 것은 [여러 파일 태깅](#v1-뒤로-미룬-기능)뿐이다. 표의 로드맵 열은 백로그의 항목 ID와 우선순위다.
+
+## 유즈케이스
+
+`M`은 `/api/v2/spaces/{spacePublicId}/mounts/{mountPublicId}`다.
+
+| 유즈케이스 | API | 미룬 범위와 착수 조건 | 로드맵 | 계약 |
+|---|---|---|---|---|
+| AU-03 현재 Session 로그아웃 | `DELETE /api/v2/auth/sessions/current` | 요청에 쓴 Session만 폐기하며, 폐기는 멱등이다. | P1-06 (P0) | [Auth 유즈케이스](../use-cases/auth-use-cases.md#1-등록과-session-관리) · [Session 설계](../../.llm/auth/session-token.md#61-현재-session-로그아웃) |
+| AU-04 전체 로그아웃 | `DELETE /api/v2/auth/sessions` | 사용자 `securityVersion`을 올리고 모든 Session을 폐기한다. | P1-06 (P0) | [Auth 유즈케이스](../use-cases/auth-use-cases.md#1-등록과-session-관리) · [Session 설계](../../.llm/auth/session-token.md#62-전체-session-로그아웃) |
+| US-02 내 프로필 수정 | `PATCH /api/v2/me` | User `If-Match`로 `displayName`만 바꾼다. 빈 PATCH는 400이다. | 없음 | [Auth 유즈케이스](../use-cases/auth-use-cases.md#2-내-계정) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필) |
+| MT-11 Mount 사용량 조회 | `GET M/usage` | `MOUNT_VIEW`로 `PURGED`가 아닌 파일 크기의 합(`usedBytes`)을 반환한다. Content 구현 뒤, 파일 크기를 집계하는 RP-28 `IMountUsageReader`와 함께 구현한다. | 없음 | [Mount API](../api/mount-api.md#후속-사용량-조회) · [Mount Repository](../repositories/mount-repositories.md) |
+| Space 삭제 완료 (내부) | 없음. SP-07 뒤의 Worker | `DELETING` Space의 종속 리소스를 정리하고, 사용량과 예약량이 모두 0이면 `DELETED`로 바꾼다. 두 값이 0이 되려면 파일 영구 삭제(P2-09)와 업로드 예약 정리(P2-05)가 있어야 한다. | P2-01 (P0) | [Space 유즈케이스](../use-cases/space-use-cases.md#1-space) · [SP-07](../api/space-api.md#sp-07-space-삭제-요청) · [Space 상태 전이](../../.llm/domains/space.md#상태-전이) |
+
+## 공통 기능
+
+### MCP 연결
+
+지금은 MCP credential을 받는 경로가 없다. MCP credential 발급과 인증 handler, scope 검사(P3-07, P0)를 만든 뒤 아래 작업에 MCP를 연결하고, 그 위에 MCP 도구(P3-08, P1)를 만든다. 계정·Session API는 MCP를 허용하지 않는다. [MCP scope](../../.llm/api/notifications-mcp.md#6-mcp-scope) · [MCP 인증](../../.llm/auth/authentication.md#5-mcp-authenticationhandler) · [MCP 인가](../../.llm/auth/authorization.md#6-mcp-actor의-space-평가)
+
+| 영역 | MCP에 허용할 작업 | 원래 문서 |
+|---|---|---|
+| Space | SP-01 목록, SP-03 상세, SP-08 quota. 상세와 quota에는 `spaces:read`가 필요하다. 결과와 유효 권한은 credential의 Space allowlist와 scope, 발급자의 현재 권한으로 계산하고, cursor의 요청자 범위에 credential을 넣는다. | [Space 유즈케이스](../use-cases/space-use-cases.md#공통-계약) · [Space API](../api/space-api.md#공통-계약) |
+| Content | CT-01·02 목록(`files:read`), CT-03·04 검색(`search:read`) | [Content 유즈케이스](../use-cases/content-use-cases.md#공통-규칙) |
+| Folder | `files:read`·`files:write` | [Folder 유즈케이스](../use-cases/folder-use-cases.md#공통-규칙) |
+| File | `files:read`·`files:write`. 원문 미리보기에는 `metadata:read`가 아니라 `files:read`가 필요하다. | [File 유즈케이스](../use-cases/file-use-cases.md#공통-규칙) · [미리보기 scope](../use-cases/file-use-cases.md#선행-변경) |
+| Tag | TG-01 목록(`metadata:read`), TG-07 파일 태그 교체(`files:write`). 나머지 태그 정의 작업은 Session 전용이다. | [Tag 유즈케이스](../use-cases/tag-use-cases.md#공통-규칙) |
+
+MCP 검색 호출을 AuditEvent로 남길지는 아직 정하지 않았다. [Content의 추가로 정할 항목](../use-cases/content-use-cases.md#추가로-정할-항목)
+
+### 전역 관리자 우회와 영속 감사
+
+- 구현된 Space·Mount·Invite·Membership API는 `SYSTEM_ADMIN`도 실제 OWNER·Membership으로 평가하고 전역 우회를 쓰지 않는다. 우회는 그 요청의 영속 감사 경로를 연결한 endpoint부터 켠다. [관리자 우회 감사](api-admin-bypass-audit.md)
+- Space 변경의 Outbox 감사와, Invite·Membership 변경의 영속 감사도 함께 미뤘다. Membership은 실제 Role 변경을 감사한다. Outbox와 AuditEvent는 아직 코드에 없다.
+- 로드맵은 Outbox가 P1-07 (P0), AuditEvent가 P3-10 (P1)이다.
+
+[Space API](../api/space-api.md#현재-구현과-후속-계약) · [Mount API](../api/mount-api.md#공통-계약) · [Space Invite API](../api/space-invite-api.md#공통-계약) · [Space Membership API](../api/space-membership-api.md#엔드포인트-구현-시-연결할-계약)
+
+### 인증 요청 제한과 Session 활동 갱신
+
+- **인증 요청 제한.** 로그인할 때 IP와 정규화한 login ID 조합으로 요청 수를 제한해 brute force를 막는다. [로그인 설계](../../.llm/auth/session-token.md#5-로그인)
+- **Session 활동 갱신.** 지금은 인증할 때 `LastSeenAt`과 유휴 만료 시각을 바꾸지 않으므로, 계속 사용해도 Session이 발급 24시간 뒤에 만료된다. 설계는 마지막 갱신에서 5분 이상 지난 요청마다 `lastSeenAt`과 유휴 만료(24시간 뒤, 절대 만료 이내)를 원자적으로 갱신하는 것이다. 갱신이 실패하면 요청을 거부하는 것이 기본값이며, 운영 정책은 ADR로 정한다. [만료 정책](../../.llm/auth/session-token.md#4-만료-정책) · [장애와 복구](../../.llm/auth/session-token.md#10-장애와-복구)
+- 로드맵은 둘 다 P1-06 (P0)이다. MCP 인증은 [MCP 연결](#mcp-연결)에서 다룬다. [Auth 후속 구현](../use-cases/auth-use-cases.md#후속-구현)
+
+## v1 뒤로 미룬 기능
+
+- **여러 파일 태깅.** 한 Mount 안의 여러 파일에 같은 태그를 더하거나 빼는 연산이다. API 설계가 태그 추가·제거 endpoint를 전체 교체(TG-07)로 합친 결정을 일부 되돌리므로, 도입할 때 API 설계와 함께 정한다. [Tag 후속 기능](../use-cases/tag-use-cases.md#후속-기능)
+
+## 후속이 아닌 항목
+
+- **v1에서 뺀 기능.** 미룬 것이 아니라 v1 범위에서 뺐다. 다시 넣으려면 설계부터 바꾼다.
+  - 태그 계층, 태그별 파일 수, 태그 가져오기·내보내기와 일괄 생성·삭제, Mount별 태그 켜기·끄기. [Seafile 비교](../use-cases/tag-use-cases.md#seafile-비교)
+  - LLM 기반 AI 요약·태그(`AI_METADATA`). [Tag 공통 규칙](../use-cases/tag-use-cases.md#공통-규칙)
+  - 사용자명 로그인, 이메일·사용자명 변경. [로그인 API](../../.llm/api/auth-users.md#3-로그인과-로그아웃) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필)
+  - 사용자 정의 Role. [Space Role 설계](../../.llm/domains/space-role.md#목적과-책임)
+  - 파일 복사와 버전 관리. [File 유즈케이스](../use-cases/file-use-cases.md#유즈케이스-목록) · [v1 제외 범위](../project-overview.md#32-production-v1-제외-범위)
+- **아직 정하지 않은 동작.** 각 문서의 "추가로 정할 항목"에 있다. [Tag](../use-cases/tag-use-cases.md#추가로-정할-항목) · [File](../use-cases/file-use-cases.md#추가로-정할-항목) · [Folder](../use-cases/folder-use-cases.md#추가로-정할-항목) · [Content](../use-cases/content-use-cases.md#추가로-정할-항목) · [Space](../use-cases/space-use-cases.md#api-계약에서-추가로-정할-항목)
+- **유즈케이스 문서가 없는 v1 영역.** 업로드, 다운로드, 휴지통, 공유, 파일 분석, 알림, 관리자 기능은 문서가 아직 없을 뿐 로드맵의 v1 작업이다. 다른 문서가 이 영역으로 넘긴 결정은 해당 유즈케이스를 설계할 때 정한다.
