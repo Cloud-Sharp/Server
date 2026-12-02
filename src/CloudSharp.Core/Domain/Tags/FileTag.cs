@@ -7,7 +7,7 @@ using ContentFile = CloudSharp.Core.Domain.Files.File;
 namespace CloudSharp.Core.Domain.Tags;
 
 /// <summary>
-/// 파일과 태그의 연결. 사용자가 붙인 연결과 AI가 붙인 연결을 구분하지 않으며, AI가 붙인 연결은 생성자가 없다.
+/// 파일과 태그의 연결. 사용자가 붙인 연결과 자동 태그(Magika 파일 유형) 연결을 구분하지 않으며, 자동으로 붙인 연결은 생성자가 없다.
 /// 연결의 유일성은 유즈케이스와 저장소에서 확인한다.
 /// </summary>
 public sealed class FileTag
@@ -20,7 +20,7 @@ public sealed class FileTag
     public long FileId { get; private set; }
     public long TagId { get; private set; }
 
-    /// <summary>태그를 붙인 사용자다. AI가 붙인 연결은 null이다.</summary>
+    /// <summary>태그를 붙인 사용자다. 자동으로 붙인 연결은 null이다.</summary>
     public long? CreatedByUserId { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
@@ -28,7 +28,7 @@ public sealed class FileTag
 
     private FileTag() { }
 
-    /// <summary>같은 Space의 활성 Tag만 붙인다. AI가 붙이면 <paramref name="createdByUserId"/>는 null이다.</summary>
+    /// <summary>같은 Space의 활성 Tag만 붙인다. 자동으로 붙이면 <paramref name="createdByUserId"/>는 null이다.</summary>
     public static Result<FileTag> Attach(ContentFile file, Tag tag, long? createdByUserId, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(file);

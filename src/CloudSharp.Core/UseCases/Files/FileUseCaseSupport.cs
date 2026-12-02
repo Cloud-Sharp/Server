@@ -11,7 +11,7 @@ namespace CloudSharp.Core.UseCases.Files;
 
 internal static class FileUseCaseSupport
 {
-    private static readonly FileAnnotationSnapshot EmptyAnnotations = new(null, null, false, null, []);
+    private static readonly FileAnnotationSnapshot EmptyAnnotations = new(null, null, false, []);
 
     internal static Result<FileReadSnapshot> RequireVisible(
         FileReadSnapshot? snapshot,
@@ -55,11 +55,6 @@ internal static class FileUseCaseSupport
         var annotations = GetAnnotationsOrEmpty(annotationsResult.Value, file.Id);
         var accessStatus = file.GetAccessStatus(scanPolicyResult.Value);
         var preview = FilePreviewPolicy.Evaluate(file.LifecycleStatus, accessStatus, annotations);
-        var aiMetadata = accessStatus is FileAccessStatus.Restricted or FileAccessStatus.Quarantined
-            ? null
-            : annotations.AiMetadata is { } ai
-                ? new FileAiMetadataDto(ai.Status, ai.SchemaVersion, ai.AppliedSummary)
-                : null;
 
         return Result.Ok(new FileResultDto(
             new FileDto(
@@ -76,7 +71,6 @@ internal static class FileUseCaseSupport
                 new FileScanDto(file.ScanStatus),
                 accessStatus,
                 preview,
-                aiMetadata,
                 ProjectTags(annotations.Tags),
                 file.CreatedAt,
                 file.UpdatedAt),

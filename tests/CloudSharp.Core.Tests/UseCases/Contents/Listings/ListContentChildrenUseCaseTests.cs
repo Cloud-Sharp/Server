@@ -105,7 +105,7 @@ public sealed class ListContentChildrenUseCaseTests
         var annotationReader = new RecordingFileAnnotationReader();
         var tag = new FileTagReadSnapshot(PublicId(901), "Reports", "REPORTS", "#123456");
         annotationReader.Seed(detected.Id, new FileAnnotationSnapshot(
-            FileAnalysisStatus.Processing, new FileMetadataReadSnapshot("PDF"), false, null,
+            FileAnalysisStatus.Processing, new FileMetadataReadSnapshot("PDF"), false,
             [tag, tag]));
         var scanPolicyReader = new RecordingMalwareScanPolicyReader(new MalwareScanPolicy(scanEnabled, responseLevel));
         var useCase = new ListContentChildrenUseCase(folderReader, childrenReader, annotationReader, scanPolicyReader);

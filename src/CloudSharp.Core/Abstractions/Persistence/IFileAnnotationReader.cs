@@ -7,15 +7,11 @@ public sealed record FileAnnotationSnapshot(
     FileAnalysisStatus? LatestMetadataStatus,
     FileMetadataReadSnapshot? AppliedMetadata,
     bool HasAppliedThumbnail,
-    FileAiMetadataReadSnapshot? AiMetadata,
     IReadOnlyList<FileTagReadSnapshot> Tags);
 
 public sealed record FileMetadataReadSnapshot(string? PreviewKind);
 
-/// <summary>최신 실행의 상태와 스키마 버전, 마지막으로 반영된 요약이다.</summary>
-public sealed record FileAiMetadataReadSnapshot(FileAnalysisStatus Status, int SchemaVersion, string? AppliedSummary);
-
-/// <summary>삭제되지 않은 연결이 가리키는 활성 Tag다. 사용자와 AI가 붙인 연결을 구분하지 않는다.</summary>
+/// <summary>삭제되지 않은 연결이 가리키는 활성 Tag다. 사용자가 붙인 연결과 자동 태그 연결을 구분하지 않는다.</summary>
 public sealed record FileTagReadSnapshot(
     Guid TagPublicId,
     string Name,

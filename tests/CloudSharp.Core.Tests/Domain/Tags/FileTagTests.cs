@@ -88,5 +88,5 @@ public sealed class FileTagTests
         null, null, ContentLifecycleStatus.Active, FileScanStatus.Pending, null, null, 1, Now, Now, null, null);
 
     private static Tag StoredTag(long spaceId) => Tag.Reconstitute(
-        6, Guid.CreateVersion7(Now), spaceId, 3, "Important", "IMPORTANT", "#FFAA00", TagStatus.Active, 1, Now, Now, null);
+        6, Guid.CreateVersion7(Now), spaceId, 3, null, "Important", "IMPORTANT", "#FFAA00", TagStatus.Active, 1, Now, Now, null);
 }

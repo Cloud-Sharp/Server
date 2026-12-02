@@ -127,7 +127,7 @@ public sealed class SearchMountContentUseCaseTests
         readers.ScanPolicy.Policy = new MalwareScanPolicy(true, MalwareResponseLevel.Warn);
         var tag = new FileTagReadSnapshot(PublicId(901), "Reports", "REPORTS", "#123456");
         readers.Annotations.Seed(detected.Id, new FileAnnotationSnapshot(
-            FileAnalysisStatus.Processing, new FileMetadataReadSnapshot("PDF"), false, null,
+            FileAnalysisStatus.Processing, new FileMetadataReadSnapshot("PDF"), false,
             [tag, tag]));
         var useCase = readers.MountUseCase();
 

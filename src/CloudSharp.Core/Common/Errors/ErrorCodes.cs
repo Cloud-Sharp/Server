@@ -179,6 +179,7 @@ public static class ErrorCodes
         public const string InvalidColor = "TAG_INVALID_COLOR";
         public const string InvalidStatus = "TAG_INVALID_STATUS";
         public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
+        public const string AutoTagKeyInvalid = "TAG_AUTO_TAG_KEY_INVALID";
         public const string FileTagInvalid = "FILE_TAG_INVALID";
     }
 

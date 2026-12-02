@@ -11,7 +11,7 @@ EF Core / Redis / Storage / Auth / Messaging adapters. References `CloudSharp.Co
 - `Uploads/Tus/` — tus protocol adapter
 - `Downloads/` — Grants, Streaming
 - `Messaging/` — RedisStreams, OutboxRelay, DeadLetter
-- `Processing/` — Metadata, Thumbnails, FileScanning, AiMetadata
+- `Processing/` — Metadata (including Magika file type detection), Thumbnails, FileScanning
 - `Notifications/` — notification dispatch adapters
 - `Mcp/` — MCP credential adapter
 - `Observability/` — metrics/tracing instrumentation
