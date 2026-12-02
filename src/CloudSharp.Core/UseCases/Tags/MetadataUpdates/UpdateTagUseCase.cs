@@ -22,7 +22,7 @@ public sealed class UpdateTagUseCase : IUseCase<UpdateTagCommand, TagResultDto>
 
     public UpdateTagUseCase() { }
 
-    public UpdateTagUseCase(
+    internal UpdateTagUseCase(
         ISpaceRepository spaceRepository,
         ITagReader tagReader,
         ITagNameConflictReader nameConflictReader,

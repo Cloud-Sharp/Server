@@ -13,7 +13,7 @@ public sealed class GetTagUseCase : IUseCase<GetTagQuery, TagResultDto>
 
     public GetTagUseCase() { }
 
-    public GetTagUseCase(ITagReader tagReader) => TagReader = tagReader;
+    internal GetTagUseCase(ITagReader tagReader) => TagReader = tagReader;
 
     public async Task<Result<TagResultDto>> ExecuteAsync(
         GetTagQuery query,

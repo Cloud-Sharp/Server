@@ -117,12 +117,12 @@ Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content �
 - **도메인 행위.** FD-05에서 `Rename`과 `MoveTo`를 차례로 호출하면 버전이 2 오르고, 두 번째 행위가 실패하면 첫 변경이 객체에 남는다. 커밋되지는 않지만 `Mount.UpdateSettings`처럼 이름과 부모를 함께 검증하고 버전을 한 번만 올리는 행위를 `Folder`에 추가한다.
 - **스키마.** `directory_entries`·`folders`의 EF 엔티티와 migration을 먼저 만든다. 목록 인덱스의 조건과 정렬·검색용 인덱스는 [Content 유즈케이스](content-use-cases.md#선행-변경)에서 다룬다.
 - **깊이 상한.** Core에는 상한 정책, 오류 코드 `FOLDER_DEPTH_EXCEEDED`, 생성·이동의 깊이 확인, 높이 조회 포트를 추가했다. 남은 일은 `IFolderHeightReader`의 PostgreSQL 구현과, 위의 다른 Folder 오류 코드와 함께 `FOLDER_DEPTH_EXCEEDED`를 HTTP 카탈로그에 409로 등록하는 것이다. TrashOperation의 복원도 같은 정책과 포트로 확인한다. `.llm`의 Folder 도메인과 콘텐츠 API 설계에는 반영했다.
+- **상위 문서(반영함).** [기획서](../../.llm/%EB%B0%B1%EC%97%94%EB%93%9C%20%ED%94%84%EB%A1%9C%EB%8D%95%EC%85%98%20%EC%8B%A0%EA%B7%9C%20%EA%B5%AC%EC%B6%95%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md#103-기존-endpoint-판정)의 v1→v2 대응표를 `M/...` 경로와 TrashOperation 통합으로 고쳤다. [휴지통 파이프라인](../../.llm/pipeline/trash.md)은 폴더 트리를 포함한 TrashOperation 흐름으로 다시 썼다. 권한 계약의 콘텐츠 표는 이미 `M` 경로와 Mount 유효 권한을 쓴다.
 - **위치(`ancestors`).** Core에는 `FolderAncestor`의 이름, `ContentAncestorDto`, `FolderDto`·`FileDto`의 `Ancestors`를 추가했다. `GetFolderUseCase`·`GetFileUseCase`는 부모의 조상 사슬을 한 번 읽고, 생성·변경 유즈케이스는 이미 읽은 사슬로 채운다. 남은 일은 `IFolderAncestryReader`의 PostgreSQL 구현이 이름도 함께 읽게 하는 것과, 검색을 구현할 때 일괄 조회를 추가하는 것이다. `.llm`의 콘텐츠 API 설계에는 반영했다.
 
 ## 추가로 정할 항목
 
-- **상위 문서의 Space 경로.** [기획서](../../.llm/%EB%B0%B1%EC%97%94%EB%93%9C%20%ED%94%84%EB%A1%9C%EB%8D%95%EC%85%98%20%EC%8B%A0%EA%B7%9C%20%EA%B5%AC%EC%B6%95%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md)의 v1→v2 대응표와 `contracts/permissions`의 콘텐츠 표는 Mount 도입 전의 `S/folders/...` 경로와 Space 권한을 쓴다. 이 문서는 `.llm/api/content-transfer.md`의 `M/...` 경로와 Mount 유효 권한을 따르므로 두 문서를 갱신해야 한다. `.llm/pipeline/trash.md`도 폴더 휴지통을 MVP에서 제외하지만, TrashOperation 설계는 트리 휴지통을 포함한다.
-- **휴지통 API의 Mount 권한.** `S/trash-operations`와 `S/trash`는 Space의 `FILES_*`로 정의되어 Mount 덮어쓰기를 반영하지 못한다. 대상이 속한 Mount의 유효 권한으로 평가하거나 경로를 `M` 아래로 옮겨야 한다. 또 트리 복원에는 중간 상태가 없어 복원 처리 중 하위 위치의 쓰기와 충돌할 수 있다. 두 문제는 Trash 유즈케이스 설계에서 정한다.
+- **휴지통 API의 Mount 권한.** `S/trash-operations`와 `S/trash`는 Space의 `FILES_*`로 정의되어 Mount 덮어쓰기를 반영하지 못한다. 대상이 속한 Mount의 유효 권한으로 평가하거나 경로를 `M` 아래로 옮겨야 한다. 또 트리 복원에는 중간 상태가 없어 복원 처리 중 하위 위치의 쓰기와 충돌할 수 있다. 두 문제는 Trash 유즈케이스 설계에서 정한다. 휴지통 흐름의 다른 미결 항목은 [휴지통 파이프라인](../../.llm/pipeline/trash.md#9-미결-항목)에 있다.
 - **이름 정규화.** 비교 이름에는 Unicode 정규화를 적용하지 않는다. macOS에서 온 NFD 이름과 NFC 이름은 같은 글자여도 함께 존재할 수 있다. NFC 정규화 여부를 도메인과 업로드 예약에 함께 정한다.
 
 ## 검증 기준

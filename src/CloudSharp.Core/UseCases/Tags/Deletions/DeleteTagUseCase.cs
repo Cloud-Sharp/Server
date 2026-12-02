@@ -22,7 +22,7 @@ public sealed class DeleteTagUseCase : IUseCase<DeleteTagCommand, DeleteTagResul
 
     public DeleteTagUseCase() { }
 
-    public DeleteTagUseCase(
+    internal DeleteTagUseCase(
         ISpaceRepository spaceRepository,
         ITagReader tagReader,
         ITagWriter tagWriter,

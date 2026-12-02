@@ -22,7 +22,7 @@ public sealed class MergeTagsUseCase : IUseCase<MergeTagsCommand, TagResultDto>
 
     public MergeTagsUseCase() { }
 
-    public MergeTagsUseCase(
+    internal MergeTagsUseCase(
         ISpaceRepository spaceRepository,
         ITagReader tagReader,
         ITagWriter tagWriter,
