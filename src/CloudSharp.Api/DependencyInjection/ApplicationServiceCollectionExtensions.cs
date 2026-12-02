@@ -24,6 +24,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddContentServices();
         services.AddFolderServices();
         services.AddFileServices();
+        services.AddTagServices();
         services.AddMembershipServices();
         services.AddInviteServices();
 
