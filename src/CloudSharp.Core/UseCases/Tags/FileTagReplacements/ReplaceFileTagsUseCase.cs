@@ -28,7 +28,7 @@ public sealed class ReplaceFileTagsUseCase : IUseCase<ReplaceFileTagsCommand, Fi
 
     public ReplaceFileTagsUseCase() { }
 
-    internal ReplaceFileTagsUseCase(
+    public ReplaceFileTagsUseCase(
         IContentTreeLock treeLock,
         ISpaceAuthorizationReader spaceReader,
         IFileReader fileReader,

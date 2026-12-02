@@ -12,7 +12,7 @@ public sealed class ListTagsUseCase : IUseCase<ListTagsQuery, TagPageDto>
 
     public ListTagsUseCase() { }
 
-    internal ListTagsUseCase(ITagListReader tagListReader) => TagListReader = tagListReader;
+    public ListTagsUseCase(ITagListReader tagListReader) => TagListReader = tagListReader;
 
     public async Task<Result<TagPageDto>> ExecuteAsync(
         ListTagsQuery query,
