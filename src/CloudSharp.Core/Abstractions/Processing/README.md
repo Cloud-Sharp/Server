@@ -1,3 +1,3 @@
 # Processing
 
-IMetadataExtractor, IThumbnailGenerator, IFileScanner, IAiMetadataAdapter ports.
+IMalwareScanner, IMetadataExtractor (including Magika file type detection), IThumbnailGenerator ports.

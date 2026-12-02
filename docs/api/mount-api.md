@@ -198,4 +198,4 @@ Role은 `PUT M/permissions/roles/{rolePublicId}`, 사용자는 `PUT M/permission
 
 ## 후속 사용량 조회
 
-MT-11 `GET M/usage`는 Content 구현 이후에 추가한다. 상세와 같은 `MOUNT_VIEW` 인가 후 `PURGED` 이외 파일의 확정 크기 합계를 64비트 `usedBytes`로 반환한다. 파일이 없으면 `0`이며 사용량은 Mount 버전과 독립적으로 갱신된다. [사용량 설계](../../.llm/api/mounts.md#사용량-조회)
+MT-11 `GET M/usage`는 Content 구현 이후에 추가한다. 상세와 같은 `MOUNT_VIEW` 인가 후 `PURGED` 이외 파일의 확정 크기 합계를 64비트 `usedBytes`로 반환한다. 파일이 없으면 `0`이며 사용량은 Mount 버전과 독립적으로 갱신된다. [사용량 설계](../../.llm/api/mounts.md#사용량-조회) · [후속 유즈케이스](../decisions/follow-up-use-cases.md)

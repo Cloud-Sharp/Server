@@ -60,7 +60,7 @@ Production v1은 기존 데모를 점진적으로 고치는 프로젝트가 아�
 | 다운로드 | 단명 Download Grant, HTTP Range, 안전한 스트리밍 |
 | 공유 | 파일·폴더 링크, 만료, 비밀번호, 활성화·폐기, 다운로드 정책 |
 | 검색·태그 | Space 내 이름·기본 메타데이터 검색, 수동·자동 태그 |
-| 후처리 | 유형 판별, 메타데이터, 썸네일, 보안 검사, AI 메타데이터 |
+| 후처리 | 유형 판별(Magika)과 자동 태그, 메타데이터, 썸네일, 보안 검사 |
 | 알림·실시간 | 영속 알림함, 읽음 위치, SSE 재연결과 누락 보충 |
 | MCP | 별도 credential, scope·Space 제한, 검색·메타데이터 접근과 감사 |
 | 관리자 | 사용자·Space·사용량·작업 실패·감사 이력 조회와 통제 |
@@ -215,7 +215,7 @@ sequenceDiagram
     A->>S: 크기·checksum 검증, 최종 object 확정
     A->>D: File 생성, reserved→used, Outbox 저장
     D-->>W: Outbox → Redis Stream
-    W->>W: scan · metadata · thumbnail · AI metadata
+    W->>W: scan · metadata(Magika) · thumbnail
 ```
 
 Upload는 `CREATED → UPLOADING → FINALIZING → COMPLETED`로 진행하며, 어느 단계에서나 조건에 따라 `FAILED`, `EXPIRED`, `ABORTED`로 종료할 수 있다. 생성과 finalize는 멱등해야 하며, 중복 hook, object 이동 후 DB 실패, DB commit 후 relay 중단을 복구할 수 있어야 한다.
@@ -238,7 +238,7 @@ flowchart LR
     Worker -->|"재시도 초과"| DLQ["Dead Letter Stream"]
 ```
 
-Redis Pub/Sub은 durable job에 사용하지 않는다. Worker는 pending reclaim, 제한된 재시도, DLQ와 `jobId` 멱등성을 지원한다. 처리 대상은 파일 검사·메타데이터·썸네일·AI 메타데이터, 만료 업로드 정리, 휴지통 purge, storage reconciliation, 알림 projection이다.
+Redis Pub/Sub은 durable job에 사용하지 않는다. Worker는 pending reclaim, 제한된 재시도, DLQ와 `jobId` 멱등성을 지원한다. 처리 대상은 파일 검사·메타데이터(Magika 파일 유형 판별과 자동 태그)·썸네일, 만료 업로드 정리, 휴지통 purge, storage reconciliation, 알림 projection이다.
 
 사용자 알림의 기준은 PostgreSQL의 Notification row다. SSE는 빠른 알림을 위한 best-effort 채널이므로, 클라이언트는 재연결 시 notification cursor로 누락분을 다시 조회한다.
 
@@ -357,7 +357,7 @@ Space·Membership·Permission, Folder·File, quota·reservation, tus upload·fin
 
 ### Phase 3 — 비동기·MCP·AI
 
-Worker 실행 모드, metadata·thumbnail·file scan·quarantine, 알림·SSE, MCP credential·tool, AI metadata, AuditEvent를 완성한다.
+Worker 실행 모드, metadata(Magika 파일 유형 판별·자동 태그)·thumbnail·file scan·quarantine, 알림·SSE, MCP credential·tool, AuditEvent를 완성한다.
 
 ### Phase 4 — 운영 출시
 

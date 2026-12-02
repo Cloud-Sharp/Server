@@ -42,10 +42,10 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 
 ## 조회
 
-- **FL-01 상세.** `filePublicId`, `spacePublicId`, `mountPublicId`, `parentFolderPublicId`(최상위는 null), `ancestors`, `name`, `sizeBytes`, `mimeType`, `checksum`, `lifecycleStatus`, `scan`(`status`), `accessStatus`, `preview`, `aiMetadata`, `tags`, `createdAt`, `updatedAt`을 반환한다. Core는 SHA-256을 소문자 hex로 넘기고, API가 `{"algorithm": "SHA256", "value": base64url}`로 바꾼다. 서버가 checksum을 확정하지 않은 파일은 `checksum: null`이다. 내부 ID, 생성자, storage 정보는 반환하지 않는다. FL-02 응답도 같은 형식이다.
+- **FL-01 상세.** `filePublicId`, `spacePublicId`, `mountPublicId`, `parentFolderPublicId`(최상위는 null), `ancestors`, `name`, `sizeBytes`, `mimeType`, `checksum`, `lifecycleStatus`, `scan`(`status`), `accessStatus`, `preview`, `tags`, `createdAt`, `updatedAt`을 반환한다. Core는 SHA-256을 소문자 hex로 넘기고, API가 `{"algorithm": "SHA256", "value": base64url}`로 바꾼다. 서버가 checksum을 확정하지 않은 파일은 `checksum: null`이다. 내부 ID, 생성자, storage 정보는 반환하지 않는다. FL-02 응답도 같은 형식이다.
 - **위치(`ancestors`).** 최상위 폴더부터 부모 폴더까지의 `{folderPublicId, name}` 배열이며, 규칙은 [Folder 상세](folder-use-cases.md#조회)와 같다. Mount 최상위 파일은 빈 배열이다. FL-01은 부모가 있을 때 부모의 조상 사슬을 한 번 더 읽고, FL-02는 상태 확인에 읽은 현재·목적지 사슬을 그대로 쓴다.
 - **접근 상태.** `accessStatus`는 저장하지 않고 조회할 때 현재 스캔 설정으로 계산한다. 스캔이 켜져 있으면 미해제 탐지 파일은 단계에 따라 `WARNING`·`RESTRICTED`·`QUARANTINED`이고, 그 밖의 파일은 `AVAILABLE`이다. 스캔이 꺼져 있으면 모든 파일이 `AVAILABLE`이다. 해제된 탐지 파일은 `scan.status`가 `MALICIOUS`이면서 `accessStatus`가 `AVAILABLE`이다. 단계나 스캔 사용 여부를 바꾸면 같은 파일도 다음 조회부터 다른 값으로 보인다.
-- **ETag.** 함께 읽은 파일 버전으로 ETag를 만든다. 버전은 이름·위치·수명 주기·검사 상태·격리 해제가 바뀔 때만 오른다. 스캔 설정, 미리보기·AI 요약·태그, 상위 폴더의 이름·위치는 버전에 반영되지 않는다. 따라서 이 ETag는 `If-Match`에만 쓰고 `If-None-Match` 조건부 조회에는 쓰지 않는다.
+- **ETag.** 함께 읽은 파일 버전으로 ETag를 만든다. 버전은 이름·위치·수명 주기·검사 상태·격리 해제와 태그 집합(사용자 교체·자동 적용)이 바뀔 때만 오른다. 스캔 설정, 미리보기, Tag 정의의 변경·삭제·병합, 상위 폴더의 이름·위치는 버전에 반영되지 않는다. 따라서 이 ETag는 `If-Match`에만 쓰고 `If-None-Match` 조건부 조회에는 쓰지 않는다. 태그 전체 교체(`PUT F/tags`)도 이 ETag로 `If-Match`를 대조한다. [Tag 유즈케이스](tag-use-cases.md#파일-태그-전체-교체-tg-07)
 - **표시 범위.** `PURGING`·`PURGED` 파일은 404다. `TRASHED` 파일은 휴지통 화면에서 상세를 보여 주도록 200으로 반환한다. 조상 폴더의 상태는 반영하지 않으므로 휴지통 처리 중인 폴더 아래의 파일도 자신의 상태로 보인다. 그런 파일의 원문 접근은 FL-03이 막는다.
 - 조회에는 트랜잭션과 잠금을 쓰지 않는다. 파일 snapshot과 분석·태그 정보, 조상 사슬은 따로 읽으므로 그 사이의 변경이 섞일 수 있다. 응답의 버전과 파일 필드는 항상 같은 snapshot에서 나온다. 스캔 설정(사용 여부와 대응 단계)은 요청마다 한 번 읽는다.
 
@@ -53,7 +53,7 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 
 목록(CT-01·CT-02)과 검색(CT-03·CT-04)의 파일 항목은 FL-01과 같은 규칙으로 `accessStatus`, `previewStatus`, `tags`를 계산한다. [Content 유즈케이스](content-use-cases.md#항목) · [항목 DTO](../../src/CloudSharp.Core/UseCases/Contents/Dtos/ContentEntryDto.cs)
 
-- **파일 항목.** `entryType: FILE`, `publicId`, `parentFolderPublicId`, `name`, `sizeBytes`, `mimeType`, `lifecycleStatus`, `scanStatus`, `accessStatus`, `previewStatus`, `tags`, `updatedAt`을 담는다. 파일의 `updatedAt`은 이름·위치·수명 주기·검사 상태·격리 해제가 바뀐 시각이다. 그래서 검사가 끝나면 `UPDATED_AT` 정렬에서 위치가 바뀐다. `SIZE` 정렬은 `sizeBytes`를 쓴다.
+- **파일 항목.** `entryType: FILE`, `publicId`, `parentFolderPublicId`, `name`, `sizeBytes`, `mimeType`, `lifecycleStatus`, `scanStatus`, `accessStatus`, `previewStatus`, `tags`, `updatedAt`을 담는다. 파일의 `updatedAt`은 이름·위치·수명 주기·검사 상태·격리 해제·태그 집합이 바뀐 시각이다. 그래서 검사가 끝나거나 태그가 바뀌면 `UPDATED_AT` 정렬에서 위치가 바뀐다. `SIZE` 정렬은 `sizeBytes`를 쓴다.
 - **미리보기 상태.** `FilePreviewPolicy` 하나가 상세의 `preview`와 항목의 `previewStatus`를 계산한다. 표의 위에서부터 처음 맞는 조건을 쓴다. "반영된 결과"는 `files.latest_*_analysis_id`가 가리키는 마지막 완료 결과다. 재분석 중에는 반영된 결과를 유지한다.
 
 | 조건 | `status` | `kind` |
@@ -66,8 +66,7 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 
 `thumbnailAvailable`은 `BLOCKED`가 아니고 반영된 `THUMBNAIL` 결과가 있을 때만 true다. 미리보기 종류는 `METADATA` 결과에 담는다. 종류 목록(`TEXT`·`IMAGE`·`PDF`·`AUDIO`·`VIDEO` 후보)과 HTML·SVG 같은 active content의 처리는 미리보기 설계에서 확정하며, active content는 기획서 보안 기준대로 inline으로 열지 않는다. FileAnalysis를 구현하기 전에는 반영된 결과가 없으므로, 접근 가능한 파일은 모두 `PENDING`이고 `thumbnailAvailable`은 false다.
 
-- **AI 요약.** `aiMetadata`는 최신 `AI_METADATA` 분석의 `status`와 `schemaVersion`, 그리고 반영된 결과의 `summary`만 담는다. 분석 계획이 없거나, 스캔이 켜져 있고 미해제 탐지 파일이며 단계가 `RESTRICT`·`QUARANTINE`이면 null이다. provider, model, prompt, 실행 이력, 내부 오류는 반환하지 않는다. 목록 항목에는 넣지 않는다.
-- **태그.** 삭제되지 않은 FileTag 중 `ACTIVE` Tag에 연결된 것만 담는다. 같은 Tag가 MANUAL과 AUTO로 함께 연결되면 MANUAL 하나로 표시한다. 같은 Tag의 AUTO 연결이 여럿이면 가장 높은 `confidence` 하나로 표시한다. MANUAL, AUTO 순서로 놓고, 각 그룹은 Tag 비교 이름과 PublicId로 정렬한다. 항목 필드는 `tagPublicId`, `name`, `color`, `source`, `confidence`(MANUAL은 null)다.
+- **태그.** 삭제되지 않은 연결 중 `ACTIVE` Tag에 연결된 것만 Tag 비교 이름과 PublicId 순서로 담는다. 사용자가 붙인 태그와 자동 태그(Magika 파일 유형)를 구분하지 않으며, 항목 필드는 `tagPublicId`, `name`, `color`다. [Tag 유즈케이스](tag-use-cases.md#공통-규칙)
 - 파일이 하나라도 있는 페이지의 분석 정보와 태그는 그 페이지의 파일 ID 집합으로 한 번에 읽는다(`IFileAnnotationReader`). 스캔 설정도 그 페이지에서 한 번 읽는다. 빈 페이지와 폴더만 있는 페이지에서는 두 reader를 호출하지 않는다. 조회 결과에서 빠진 파일 ID에는 빈 분석 정보와 태그를 적용한다.
 
 ## 변경 흐름과 트랜잭션
@@ -80,7 +79,7 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
    - 상태 오류 코드는 문제가 된 리소스를 가리킨다. 대상 파일 쪽이면 `FILE_INVALID_STATUS`, 목적지 폴더 쪽이면 `FOLDER_INVALID_STATUS`다. 파일 이동에는 순환 검사가 없다.
    - 악성 탐지 여부와 대응 단계는 변경을 막지 않는다. 탐지 파일도 이름을 바꾸거나 옮길 수 있으며, 접근 제한은 그대로 유지된다.
 4. **이름 충돌.** 목적지 위치에 비교 이름이 같은 (a) `ACTIVE`·`TRASHING` 파일·폴더나 (b) 만료 전 `ACTIVE` 업로드 예약이 있으면 409 `FILE_NAME_CONFLICT`다. 자기 자신은 제외하므로 대소문자만 바꾸는 변경은 성공한다. 저장 시 `ux_entries_parent_name_live` 위반(`CONTENT_NAME_CONFLICT`)도 같은 오류로 바꾼다. (b) 확인은 Upload 구현과 함께 연결한다.
-5. **저장과 응답.** `File.UpdateNameAndParent`가 이름과 부모를 함께 검증하고, 실제로 바뀐 경우에만 버전과 `updatedAt`을 한 번 올린다. 조회 때 관찰한 버전을 낙관적 동시성 원본 값으로 저장한다. 이름과 위치가 그대로인 요청은 저장하지 않고 현재 ETag와 함께 200을 반환한다. 응답은 FL-01 형식이며, 미리보기·AI 요약·태그는 같은 트랜잭션에서 읽는다. 도메인의 `FileRenamed`·`FileMoved` 이벤트는 Outbox를 구현한 뒤 바뀐 항목마다 같은 트랜잭션에 기록한다.
+5. **저장과 응답.** `File.UpdateNameAndParent`가 이름과 부모를 함께 검증하고, 실제로 바뀐 경우에만 버전과 `updatedAt`을 한 번 올린다. 조회 때 관찰한 버전을 낙관적 동시성 원본 값으로 저장한다. 이름과 위치가 그대로인 요청은 저장하지 않고 현재 ETag와 함께 200을 반환한다. 응답은 FL-01 형식이며, 미리보기·태그는 같은 트랜잭션에서 읽는다. 도메인의 `FileRenamed`·`FileMoved` 이벤트는 Outbox를 구현한 뒤 바뀐 항목마다 같은 트랜잭션에 기록한다.
 6. **확장자 정책.** 업로드에서 차단하는 확장자로 이름을 바꾸면 그 정책을 우회할 수 있다. 그래서 FL-02도 업로드 생성과 같은 파일명 안전 정책(`Policies/FileSafety`)을 최종 이름에 적용한다. 차단 목록과 오류 코드는 Upload 유즈케이스에서 정한다. 그 전까지 FL-02는 공통 이름 규칙만 적용한다.
 
 ## 접근 판정 (FL-03)
@@ -112,8 +111,8 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 | 단계 | 다운로드 | 미리보기·썸네일 | 공유 링크 생성·공개 접근 | 상세·목록 표시 |
 |---|---|---|---|---|
 | `WARN`(경고) | 허용하고 경고를 함께 반환 | 허용 | 허용 | `accessStatus: WARNING` |
-| `RESTRICT`(제한) | 허용하고 경고를 함께 반환 | 409 `FILE_MALWARE_RESTRICTED` | 409 `FILE_MALWARE_RESTRICTED` | `RESTRICTED`, 썸네일·AI 요약 숨김 |
-| `QUARANTINE`(격리) | 409 `FILE_QUARANTINED` | 409 `FILE_QUARANTINED` | 409 `FILE_QUARANTINED` | `QUARANTINED`, 썸네일·AI 요약 숨김 |
+| `RESTRICT`(제한) | 허용하고 경고를 함께 반환 | 409 `FILE_MALWARE_RESTRICTED` | 409 `FILE_MALWARE_RESTRICTED` | `RESTRICTED`, 썸네일 숨김 |
+| `QUARANTINE`(격리) | 409 `FILE_QUARANTINED` | 409 `FILE_QUARANTINED` | 409 `FILE_QUARANTINED` | `QUARANTINED`, 썸네일 숨김 |
 
 서버는 다운로드 전에 사용자 확인을 요구하지 않는다. 클라이언트는 `accessStatus`가 `WARNING`·`RESTRICTED`인 파일을 내려받기 전에 경고 창을 띄우도록 권장한다.
 
@@ -167,7 +166,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 
 ## 생성·휴지통·전송과의 경계
 
-- **생성(Upload finalize).** finalize는 공유 잠금 안에서 대상 폴더와 조상이 `ACTIVE`인지, 이름이 충돌하지 않는지 확인한다. 그다음 `File.Create`에 Space·Mount·대상 폴더의 내부 ID, 업로드 요청자, 예약 이름, storage provider와 최종 key, 실제 크기, 서버가 판별한 MIME, 서버가 확인한 SHA-256(없으면 null), `IClock.UtcNow`를 넘긴다. 파일은 `ACTIVE` 상태, 해제 없음, 버전 1로 생기며, 검사 상태는 스캔이 켜져 있으면 `PENDING`, 꺼져 있으면 `SKIPPED`다. 같은 트랜잭션에서 예약 소비, Space 예약량의 사용량 전환, Upload 완료, `FileCreated` Outbox를 기록한다. 이 이벤트가 `MALWARE_SCAN`·`METADATA`·`THUMBNAIL`·`AI_METADATA` 분석 계획을 만든다. 스캔이 꺼져 있으면 `MALWARE_SCAN`은 계획하지 않는다. [업로드 파이프라인](../../.llm/pipeline/upload.md)
+- **생성(Upload finalize).** finalize는 공유 잠금 안에서 대상 폴더와 조상이 `ACTIVE`인지, 이름이 충돌하지 않는지 확인한다. 그다음 `File.Create`에 Space·Mount·대상 폴더의 내부 ID, 업로드 요청자, 예약 이름, storage provider와 최종 key, 실제 크기, 서버가 판별한 MIME, 서버가 확인한 SHA-256(없으면 null), `IClock.UtcNow`를 넘긴다. 파일은 `ACTIVE` 상태, 해제 없음, 버전 1로 생기며, 검사 상태는 스캔이 켜져 있으면 `PENDING`, 꺼져 있으면 `SKIPPED`다. 같은 트랜잭션에서 예약 소비, Space 예약량의 사용량 전환, Upload 완료, `FileCreated` Outbox를 기록한다. 이 이벤트가 `MALWARE_SCAN`·`METADATA`·`THUMBNAIL` 분석 계획을 만든다. LLM 기반 `AI_METADATA` 분석은 v1에서 뺐다. 스캔이 꺼져 있으면 `MALWARE_SCAN`은 계획하지 않는다. [업로드 파이프라인](../../.llm/pipeline/upload.md)
 - **휴지통.** 단일 파일도 비동기 TrashOperation으로 처리한다.
   - TRASH 요청은 대상과 조상이 `ACTIVE`인지 확인하고 `BeginTrash`로 즉시 `TRASHING`을 만든다. 이후 Worker가 `MarkTrashed`를 호출한다.
   - RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 `Restore`하며 FL-02의 위치 확인과 이름 충돌 규칙을 그대로 쓴다. 원래 부모가 휴지통에 있으면 작업이 실패한다. 이름이 충돌해도 자동으로 바꾸지 않는다.
@@ -181,7 +180,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
   - grant 응답은 재생할 수 없는 secret이다. 그래서 같은 `Idempotency-Key`로 재시도하면 항상 409 `SECRET_RESPONSE_NOT_REPLAYABLE`이 되고 새 키가 필요하다. 발급에는 부수 효과가 없으므로 이 endpoint에 멱등 키를 요구할지 Download 설계에서 다시 검토한다.
 - **미리보기·썸네일.** `GET F/preview`는 새 Mount 범위 권한 `FILES_PREVIEW`를 요구한다. 원문 바이트를 inline으로 보내므로 `FILES_READ`와 분리했다. FL-03(`PREVIEW`)과 미리보기 상태로 응답한다. `AVAILABLE`이면 200과 미리보기용 grant, `PENDING`이면 202, `UNSUPPORTED`·`FAILED`이면 409 `PREVIEW_UNSUPPORTED`를 반환하고, `BLOCKED`이면 FL-03의 오류를 반환한다. `GET F/thumbnail`은 원문이 아닌 작은 파생 이미지라서 `FILES_READ`만 요구하고, FL-03(`THUMBNAIL`) 통과와 `thumbnailAvailable`을 확인한다. 썸네일이 없으면 404 `THUMBNAIL_NOT_AVAILABLE`이다. 두 endpoint 모두 storage key를 노출하지 않는다.
 - **공유.** 공유 링크의 생성·관리 경로를 `M/share-links`로 옮겨, 대상이 속한 Mount의 유효 권한으로 평가한다. 파일 대상 링크의 생성과 공개 접근은 FL-03(`SHARE`)을 쓰므로, `WARN` 단계에서는 허용되고 `RESTRICT`·`QUARANTINE` 단계에서는 거부된다. 폴더 대상 링크로 파일을 내려받을 때는 FL-03이 반환한 조상 목록에 공유 root가 있는지 확인한다. 공개 경로의 실패는 404 `SHARE_NOT_FOUND`로 숨긴다. [공개 공유 API](../../.llm/api/sharing-public.md)
-- **태그.** MANUAL 태그 교체 경로를 `PUT M/files/{filePublicId}/tags`로 옮긴다. Mount 필터가 `FILES_READ`를 확인하고, Space 권한 `TAGS_MANAGE`를 함께 요구한다. 태그 정의(`S/tags`)는 특정 Mount에 속하지 않으므로 Space 경로에 남는다. 교체는 Tag 유즈케이스가 맡고, AUTO 태그는 `AI_METADATA` 분석 완료 트랜잭션이 교체한다. 이 문서는 태그를 읽어 표시만 한다. [Tag 도메인](../../.llm/domains/tag.md)
+- **태그.** 태그 교체 경로를 `PUT M/files/{filePublicId}/tags`로 옮긴다. Mount 필터가 `FILES_READ`를 확인하고, Space 권한 `TAGS_MANAGE`를 함께 요구한다. 태그 정의(`S/tags`)는 특정 Mount에 속하지 않으므로 Space 경로에 남는다. 교체와 자동 태그 적용은 [Tag 유즈케이스](tag-use-cases.md)가 맡는다. 둘 다 태그 집합이 바뀌면 `File.MarkTagsChanged`로 파일 버전과 `updatedAt`을 올리며, 교체는 파일 ETag로 `If-Match`를 대조한다. 자동 태그는 `METADATA` 분석이 Magika로 판별한 파일 유형 그룹을 붙인 것이며, 분석 결과를 반영하는 트랜잭션이 붙이고 사용자 태그와 구분하지 않는다. 이 문서는 태그를 읽어 표시만 한다. [Tag 도메인](../../.llm/domains/tag.md)
 
 ## Core 구현 계약
 
@@ -195,7 +194,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 | `ReleaseFileMalwareUseCase` (FL-07) | `ReleaseFileMalwareCommand(Admin, FilePublicId, ExpectedVersion, Reason)` | 관리자 상세와 버전 |
 
 - `Mount`는 `AuthorizedMountContext`이고, `Admin`은 `SYSTEM_ADMIN` 인증 결과를 담는 관리자 context다(새로 정의한다).
-- `FileDto`는 FL-01의 필드를 담는다. `scan`은 `FileScanDto(Status)`이고, `accessStatus`는 계산값 `FileAccessStatus`(`AVAILABLE`·`WARNING`·`RESTRICTED`·`QUARANTINED`)다. `preview`는 `FilePreviewDto`, `aiMetadata`는 `FileAiMetadataDto(Status, SchemaVersion, Summary)?`, `tags`는 기존 `FileTagDto` 목록이고, `ancestors`는 Folder와 같은 `ContentAncestorDto` 목록이다. `FilePreviewStatus`는 `PENDING`·`AVAILABLE`·`UNSUPPORTED`·`FAILED`·`BLOCKED`다.
+- `FileDto`는 FL-01의 필드를 담는다. `scan`은 `FileScanDto(Status)`이고, `accessStatus`는 계산값 `FileAccessStatus`(`AVAILABLE`·`WARNING`·`RESTRICTED`·`QUARANTINED`)다. `preview`는 `FilePreviewDto`, `tags`는 기존 `FileTagDto` 목록이고, `ancestors`는 Folder와 같은 `ContentAncestorDto` 목록이다. `FilePreviewStatus`는 `PENDING`·`AVAILABLE`·`UNSUPPORTED`·`FAILED`·`BLOCKED`다.
 - 변경 값 객체는 Folder와 의미가 같다. 생략한 값은 유지하고, `FileParentChange.Value`가 null이면 최상위로 옮긴다.
 - FL-04·FL-05·FL-08은 FileAnalysis·Worker 유즈케이스 안의 단계로 구현하며 별도 유즈케이스로 등록하지 않는다. FL-03도 HTTP에 직접 연결하지 않는다. API DI에는 FL-01·FL-02와 FL-06·FL-07을 `AddLoggedUseCase`로 등록한다.
 
@@ -205,7 +204,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 |---|---|
 | `IFileReader` | Mount 내부 ID와 파일 PublicId로 `File`과 부모 PublicId를 담은 독립 snapshot을 반환한다. 범위 밖이거나 폴더이면 null이다. FL-04·FL-05를 위해 내부 ID로, FL-06·FL-07을 위해 Mount 없이 PublicId로도 조회한다. |
 | `IFileWriter` | 관찰한 버전을 원본 값으로 `directory_entries`·`files`의 변경을 등록한다. 새 파일 등록은 Upload finalize가 쓴다. 저장과 커밋은 호출자가 맡는다. |
-| `IFileAnnotationReader` | 파일 ID 집합에 대해 반영된 `METADATA`·`THUMBNAIL`·`AI_METADATA` 결과, 최신 분석 상태, 활성 태그를 반환한다. FL-01·FL-02와 목록·검색이 함께 쓴다. FileAnalysis와 Tag를 구현하기 전에는 빈 값을 반환한다. |
+| `IFileAnnotationReader` | 파일 ID 집합에 대해 반영된 `METADATA`·`THUMBNAIL` 결과, 최신 분석 상태, 활성 태그를 반환한다. FL-01·FL-02와 목록·검색이 함께 쓴다. FileAnalysis와 Tag를 구현하기 전에는 빈 값을 반환한다. |
 | `IFileAccessReader` | 파일 PublicId(Mount 범위)나 내부 ID로 파일, 조상 사슬의 상태, Mount·Space 상태를 한 번의 조회로 읽는다. |
 | `IMalwareScanPolicyReader` | 시스템 설정의 스캔 사용 여부와 대응 단계를 반환한다. 접근 판정, 조회 projection, 파일 생성이 요청마다 한 번 읽으며, Infrastructure가 짧게 캐시한다. TTL 값은 Infrastructure 설계에서 정한다. |
 | `IScanPendingFileReader` | FL-08을 위해 기준 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 분석의 파일을 batch로 읽는다. |
@@ -222,6 +221,7 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
   - `CanDownload`·`CanPreview`·`CanShare`는 스캔 설정 `MalwareScanPolicy`(사용 여부와 대응 단계 `MalwareResponseLevel`: `WARN`·`RESTRICT`·`QUARANTINE`)를 받는다.
 - **권한.** Mount 범위 권한 `FILES_PREVIEW`(원문 inline 미리보기)를 비트 15(값 32768)에 추가한다. `FILES_READ`가 없으면 `FILES_DOWNLOAD`·`FILES_WRITE`처럼 함께 뺀다. 소유자와 활성 `ADMIN`은 자동으로 갖고, 기본 `MEMBER`·`VIEWER` Role에 부여하며, 이미 만든 기본 Role의 저장된 권한에도 반영한다. Space Role 권한 마스크와 Mount 덮어쓰기 마스크의 DB CHECK(각각 `65535`, `57372`)는 이미 만든 테이블에 있으므로 migration으로 갱신한다. MCP를 연결할 때 미리보기는 원문을 주므로 `metadata:read`가 아니라 `files:read` scope를 요구한다. [Space와 Mount 권한](../security/permissions.md)
 - **DTO.** 커밋된 `FileScanDto`에서 `UpdatedAt`을 빼고, `FileAccessStatus`에 `WARNING`·`RESTRICTED`를 더한다. 이를 기대하는 기존 테스트도 함께 고친다.
+- **AI 요약 제거(반영함).** LLM 기반 AI 요약을 v1에서 빼면서 `FileDto.AiMetadata`, `FileAiMetadataDto`, `FileAnnotationSnapshot.AiMetadata`와 `FileAiMetadataReadSnapshot`을 지웠다. 상세 응답에 `aiMetadata`가 없다. 태그는 Magika 파일 유형의 자동 태그로 붙인다. [자동 태그 적용](tag-use-cases.md#자동-태그-적용-tg-08)
 - **오류 코드.** `FILE_NAME_CONFLICT`, 입력 검증용 `FILE_CHANGES_REQUIRED`·`FILE_EXPECTED_VERSION_INVALID`, 다운로드용 내부 코드 `FILE_STORAGE_MISSING`, 악성 대응용 `FILE_MALWARE_RESTRICTED`를 추가한다. File 유즈케이스는 `CONTENT_NAME_CONFLICT`를 `FILE_NAME_CONFLICT`로 바꾼다. HTTP 카탈로그에는 `FILE_NAME_CONFLICT`·`FILE_INVALID_STATUS`·`FILE_QUARANTINED`·`FILE_MALWARE_RESTRICTED`를 409로 등록하고, 아직 없는 Folder 오류 코드와 `MOUNT_ARCHIVED`도 함께 등록한다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
 - **공용 지원.** `FolderUseCaseSupport`의 범위 재확인과 조상 확인을 Files와 함께 쓰도록 콘텐츠 공용 지원으로 옮긴다. 조상 확인은 오류 코드를 직접 고르지 않고 결과만 반환한다. 그래야 대상 쪽은 `FILE_INVALID_STATUS`, 목적지 쪽은 `FOLDER_INVALID_STATUS`를 쓸 수 있다.
 - **목록 계약.** `FileEntryDto.PreviewStatus`는 `FilePreviewStatus` enum이다. 목록·검색 유즈케이스에서 파일 항목의 `accessStatus`·`previewStatus`·`tags`를 채우는 변경은 [Content 유즈케이스](content-use-cases.md#선행-변경)에서 다룬다.
@@ -232,12 +232,11 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
 ## 추가로 정할 항목
 
 - **공유 링크 권한.** 링크가 다운로드·미리보기를 허용할 때, 만든 사람이 그 Mount에서 `FILES_DOWNLOAD`·`FILES_PREVIEW`를 가져야 하는지 공유 설계에서 정한다. `WARN` 단계에서 외부 방문자에게 경고를 보여 주는 방식도 함께 정한다.
-- **태그 교체의 `If-Match`.** 태그 교체 PUT은 `If-Match`를 요구하지만 어느 버전과 대조할지 정해지지 않았다. File 버전을 쓰면 태그 교체도 File 버전을 올려야 하고, 이름 변경과 412로 경합한다. 태그 집합 전용 버전을 둘지 Tag 유즈케이스에서 함께 정한다.
 
 ## 검증 기준
 
 - **상세.** `PURGING`·`PURGED` 파일의 404와 `TRASHED` 파일의 200을 확인한다. 다른 Mount의 파일과 파일 자리에 넣은 폴더 PublicId는 404다. checksum의 hex→base64url 변환과 null 처리, 버전으로 만든 ETag도 확인한다. `accessStatus`가 대응 단계와 해제 여부로 계산되는지, 해제된 탐지 파일이 `MALICIOUS`·`AVAILABLE`로 보이는지 확인한다. `ancestors`가 최상위부터 부모까지의 순서인지, 최상위 파일은 빈 배열인지, FL-02로 옮긴 뒤에는 새 위치의 사슬인지 확인한다.
-- **projection.** 휴지통 파일과 `RESTRICT`·`QUARANTINE` 단계의 미해제 탐지 파일은 `BLOCKED`이고 `thumbnailAvailable`이 false다. 같은 조건의 탐지 파일은 `aiMetadata`가 null이고, `WARN` 단계에서는 탐지 파일도 정상 표시한다. 분석 전 파일의 `PENDING`, 같은 Tag의 MANUAL 우선 표시와 정렬, 상세와 목록의 계산 결과 일치를 확인한다.
+- **projection.** 휴지통 파일과 `RESTRICT`·`QUARANTINE` 단계의 미해제 탐지 파일은 `BLOCKED`이고 `thumbnailAvailable`이 false다. `WARN` 단계에서는 탐지 파일도 정상 표시한다. 분석 전 파일의 `PENDING`, 태그의 정렬, 상세와 목록의 계산 결과 일치를 확인한다.
 - **변경.** 이름과 부모를 함께 바꿔도 버전은 1만 오른다. 대소문자만 바꾸는 이름 변경은 성공한다. 파일·폴더 교차 이름 충돌, `TRASHING` 항목의 이름 점유와 `TRASHED` 항목의 이름 해제, 만료 전 예약과의 충돌을 검증한다.
   - 다른 Mount의 폴더나 파일 PublicId를 부모로 지정하면 404다. `TRASHING` 조상 아래의 대상 파일은 `FILE_INVALID_STATUS`, `TRASHING` 목적지는 `FOLDER_INVALID_STATUS`다.
   - 탐지 파일의 변경 성공, storage key와 `mimeType` 불변, 변경 없는 요청의 저장 생략과 같은 ETag 반환도 확인한다.

@@ -22,7 +22,6 @@ public sealed record FileDto(
     FileScanDto Scan,
     FileAccessStatus AccessStatus,
     FilePreviewDto Preview,
-    FileAiMetadataDto? AiMetadata,
     IReadOnlyList<FileTagDto> Tags,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt);

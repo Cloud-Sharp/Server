@@ -41,7 +41,7 @@ Space 권한 매트릭스와 endpoint별 인가 계약. Session 사용자 정책
 | `FILES_DOWNLOAD` | `FilesDownload` | 파일 원문 DownloadGrant 발급 |
 | `SHARES_VIEW` | `SharesView` | 공유 링크 목록·상세 조회 |
 | `SHARES_MANAGE` | `SharesManage` | 공유 링크 생성·변경·폐기 |
-| `TAGS_MANAGE` | `TagsManage` | 태그 생성·변경·삭제와 File MANUAL tag 전체 교체 |
+| `TAGS_MANAGE` | `TagsManage` | 태그 생성·변경·삭제·병합과 File tag 전체 교체 |
 | `INVITES_MANAGE` | `InvitesManage` | 초대 목록·생성·폐기 |
 | `MEMBERS_VIEW` | `MembersView` | Role·Membership 조회 |
 | `MEMBERS_MANAGE` | `MembersManage` | 멤버 역할 변경·정지·복구·제거 |
@@ -161,6 +161,7 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 | POST `S/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | PATCH `T` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | DELETE `T` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
+| POST `T/merge` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | PUT `M/files/{filePublicId}/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | GET `M/share-links` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
 | GET `L` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
@@ -182,5 +183,5 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 - SUSPENDED Membership의 본인 탈퇴는 허용하되 본인 Upload·작업 조회/취소에는 사용할 수 없다.
 - FILES_WRITE가 없어도 기본 접근 자격이 유지되면 본인 Upload·비동기 작업의 조회/취소 관계 조건을 충족한다.
 - 타인 Upload는 UPLOADS_MANAGE, 타인 비동기 작업은 OPERATIONS_MANAGE가 필요하며 두 권한은 서로 대체하지 않는다.
-- FILES_WRITE만 있는 사용자는 File MANUAL tag를 교체할 수 없고 TAGS_MANAGE를 가진 사용자는 FILES_WRITE 없이도 교체할 수 있다.
+- FILES_WRITE만 있는 사용자는 File tag를 교체할 수 없고 TAGS_MANAGE를 가진 사용자는 FILES_WRITE 없이도 교체할 수 있다.
 - 취소 인가 성공은 취소 가능한 lifecycle 상태를 우회하지 않는다.

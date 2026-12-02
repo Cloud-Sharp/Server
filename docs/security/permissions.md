@@ -15,7 +15,7 @@ Space 소유자와 활성 `ADMIN`은 현재 정의된 Space 권한 15개를 모�
 | `FILES_DOWNLOAD`    | 파일 원문 다운로드용 권한 발급                               |      예      |      예      |    예     |
 | `SHARES_VIEW`       | 공유 링크 목록·상세 조회                                  |      예      |      —      |    —     |
 | `SHARES_MANAGE`     | 공유 링크 생성·변경·폐기                                  |      예      |      —      |    —     |
-| `TAGS_MANAGE`       | 태그 생성·변경·삭제, 파일의 수동 태그 전체 교체                    |      예      |      —      |    —     |
+| `TAGS_MANAGE`       | 태그 생성·변경·삭제·병합, 파일의 태그 전체 교체                    |      예      |      —      |    —     |
 | `INVITES_MANAGE`    | Space 초대 목록·관리 상세 조회, 초대 생성·폐기                  |      —      |      —      |    —     |
 | `MEMBERS_VIEW`      | Space Role 목록과 멤버 목록·상세 조회                      |      예      |      —      |    —     |
 | `MEMBERS_MANAGE`    | 멤버 Role 변경, 멤버 정지·활성화·제거                        |      —      |      —      |    —     |

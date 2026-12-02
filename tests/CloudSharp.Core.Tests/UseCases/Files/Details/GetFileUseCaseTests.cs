@@ -5,7 +5,6 @@ using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
-using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Tests.UseCases.Folders;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
@@ -19,8 +18,6 @@ namespace CloudSharp.Core.Tests.UseCases.Files.Details;
 [TestFixture]
 public sealed class GetFileUseCaseTests
 {
-    private const string Summary = "Quarterly report";
-
     [TestCase(ContentLifecycleStatus.Active, false, FilePreviewStatus.Pending)]
     [TestCase(ContentLifecycleStatus.Active, true, FilePreviewStatus.Pending)]
     [TestCase(ContentLifecycleStatus.Trashing, true, FilePreviewStatus.Blocked)]
@@ -65,7 +62,6 @@ public sealed class GetFileUseCaseTests
         Assert.That(detail.Scan, Is.EqualTo(new FileScanDto(FileScanStatus.Pending)));
         Assert.That(detail.AccessStatus, Is.EqualTo(FileAccessStatus.Available));
         Assert.That(detail.Preview, Is.EqualTo(new FilePreviewDto(previewStatus, null, false)));
-        Assert.That(detail.AiMetadata, Is.Null);
         Assert.That(detail.Tags, Is.Empty);
         Assert.That(detail.CreatedAt, Is.EqualTo(file.CreatedAt));
         Assert.That(detail.UpdatedAt, Is.EqualTo(file.UpdatedAt));
@@ -175,7 +171,7 @@ public sealed class GetFileUseCaseTests
 
     [TestCase(MalwareResponseLevel.Restrict, FileAccessStatus.Restricted)]
     [TestCase(MalwareResponseLevel.Quarantine, FileAccessStatus.Quarantined)]
-    public async Task ExecuteAsync_ShouldBlockPreviewAndHideSummary(
+    public async Task ExecuteAsync_ShouldReturnLimitedAccessAndBlockedPreview(
         MalwareResponseLevel level,
         FileAccessStatus expectedAccessStatus)
     {
@@ -195,11 +191,10 @@ public sealed class GetFileUseCaseTests
         Assert.That(result.Value.File.Scan, Is.EqualTo(new FileScanDto(FileScanStatus.Malicious)));
         Assert.That(result.Value.File.AccessStatus, Is.EqualTo(expectedAccessStatus));
         Assert.That(result.Value.File.Preview, Is.EqualTo(new FilePreviewDto(FilePreviewStatus.Blocked, null, false)));
-        Assert.That(result.Value.File.AiMetadata, Is.Null);
     }
 
     [Test]
-    public async Task ExecuteAsync_ShouldBlockPreviewAndKeepSummary()
+    public async Task ExecuteAsync_ShouldReturnAvailableAccessAndBlockedPreview()
     {
         // Arrange
         var stored = StoredFile(status: ContentLifecycleStatus.Trashed, scanStatus: FileScanStatus.Passed);
@@ -216,11 +211,10 @@ public sealed class GetFileUseCaseTests
         Assert.That(result.IsSuccess, Is.True);
         Assert.That(result.Value.File.AccessStatus, Is.EqualTo(FileAccessStatus.Available));
         Assert.That(result.Value.File.Preview, Is.EqualTo(new FilePreviewDto(FilePreviewStatus.Blocked, null, false)));
-        Assert.That(result.Value.File.AiMetadata, Is.EqualTo(new FileAiMetadataDto(FileAnalysisStatus.Completed, 1, Summary)));
     }
 
     [TestCaseSource(nameof(UnrestrictedMalwareCases))]
-    public async Task ExecuteAsync_ShouldKeepPreviewAndSummary(
+    public async Task ExecuteAsync_ShouldKeepPreview(
         MalwareScanPolicy policy,
         DateTimeOffset? releasedAt,
         FileAccessStatus expectedAccessStatus)
@@ -241,11 +235,10 @@ public sealed class GetFileUseCaseTests
         Assert.That(result.Value.File.Scan, Is.EqualTo(new FileScanDto(FileScanStatus.Malicious)));
         Assert.That(result.Value.File.AccessStatus, Is.EqualTo(expectedAccessStatus));
         Assert.That(result.Value.File.Preview, Is.EqualTo(new FilePreviewDto(FilePreviewStatus.Available, "PDF", true)));
-        Assert.That(result.Value.File.AiMetadata, Is.EqualTo(new FileAiMetadataDto(FileAnalysisStatus.Completed, 1, Summary)));
     }
 
     [Test]
-    public async Task ExecuteAsync_ShouldReturnAppliedSummaryAndPreferredTags()
+    public async Task ExecuteAsync_ShouldReturnSortedTags()
     {
         // Arrange
         const string color = "#0066AA";
@@ -253,16 +246,12 @@ public sealed class GetFileUseCaseTests
         var reader = new RecordingFileReader(stored);
         var annotations = new RecordingFileAnnotationReader();
         var scanPolicy = new RecordingMalwareScanPolicyReader();
-        var alpha = new FileTagReadSnapshot(PublicId(101), "alpha", "ALPHA", color, FileTagSource.Manual, null);
-        var zeta = new FileTagReadSnapshot(PublicId(102), "Zeta", "ZETA", color, FileTagSource.Manual, null);
-        var beta = new FileTagReadSnapshot(PublicId(103), "beta", "BETA", color, FileTagSource.Auto, 0.85m);
-        var gamma = new FileTagReadSnapshot(PublicId(104), "Gamma", "GAMMA", color, FileTagSource.Auto, 0.75m);
+        var alpha = new FileTagReadSnapshot(PublicId(101), "alpha", "ALPHA", color);
+        var zeta = new FileTagReadSnapshot(PublicId(102), "Zeta", "ZETA", color);
+        var beta = new FileTagReadSnapshot(PublicId(103), "beta", "BETA", color);
+        var gamma = new FileTagReadSnapshot(PublicId(104), "Gamma", "GAMMA", color);
         annotations.Seed(stored.File.Id, new FileAnnotationSnapshot(
-            null, null, false, new FileAiMetadataReadSnapshot(FileAnalysisStatus.Processing, 2, Summary),
-            [
-                gamma, beta with { Confidence = 0.50m }, zeta,
-                alpha with { Source = FileTagSource.Auto, Confidence = 0.95m }, beta, alpha,
-            ]));
+            null, null, false, [gamma, beta, zeta, alpha, beta, alpha]));
 
         // Act
         var result = await UseCase(reader, annotations, scanPolicy).ExecuteAsync(
@@ -270,14 +259,12 @@ public sealed class GetFileUseCaseTests
 
         // Assert
         Assert.That(result.IsSuccess, Is.True);
-        Assert.That(result.Value.File.AiMetadata, Is.EqualTo(
-            new FileAiMetadataDto(FileAnalysisStatus.Processing, 2, Summary)));
         Assert.That(result.Value.File.Tags, Is.EqualTo(new[]
         {
-            new FileTagDto(alpha.TagPublicId, "alpha", color, FileTagSource.Manual, null),
-            new FileTagDto(zeta.TagPublicId, "Zeta", color, FileTagSource.Manual, null),
-            new FileTagDto(beta.TagPublicId, "beta", color, FileTagSource.Auto, 0.85m),
-            new FileTagDto(gamma.TagPublicId, "Gamma", color, FileTagSource.Auto, 0.75m),
+            new FileTagDto(alpha.TagPublicId, "alpha", color),
+            new FileTagDto(beta.TagPublicId, "beta", color),
+            new FileTagDto(gamma.TagPublicId, "Gamma", color),
+            new FileTagDto(zeta.TagPublicId, "Zeta", color),
         }));
     }
 
@@ -351,22 +338,21 @@ public sealed class GetFileUseCaseTests
         new(reader, ancestry ?? new RecordingFolderAncestryReader(), annotations, scanPolicy);
 
     private static FileAnnotationSnapshot AnalyzedPdf() => new(
-        FileAnalysisStatus.Completed, new FileMetadataReadSnapshot("PDF"), true,
-        new FileAiMetadataReadSnapshot(FileAnalysisStatus.Completed, 1, Summary), []);
+        FileAnalysisStatus.Completed, new FileMetadataReadSnapshot("PDF"), true, []);
 
     private static IEnumerable<TestCaseData> PreviewCases()
     {
         yield return new TestCaseData(
-            new FileAnnotationSnapshot(FileAnalysisStatus.Processing, null, false, null, []),
+            new FileAnnotationSnapshot(FileAnalysisStatus.Processing, null, false, []),
             new FilePreviewDto(FilePreviewStatus.Pending, null, false)).SetName("{m}(metadata is processing)");
         yield return new TestCaseData(
-            new FileAnnotationSnapshot(FileAnalysisStatus.Failed, null, false, null, []),
+            new FileAnnotationSnapshot(FileAnalysisStatus.Failed, null, false, []),
             new FilePreviewDto(FilePreviewStatus.Failed, null, false)).SetName("{m}(metadata failed without an applied result)");
         yield return new TestCaseData(
-            new FileAnnotationSnapshot(FileAnalysisStatus.Completed, new FileMetadataReadSnapshot(null), false, null, []),
+            new FileAnnotationSnapshot(FileAnalysisStatus.Completed, new FileMetadataReadSnapshot(null), false, []),
             new FilePreviewDto(FilePreviewStatus.Unsupported, null, false)).SetName("{m}(applied metadata has no preview kind)");
         yield return new TestCaseData(
-            new FileAnnotationSnapshot(FileAnalysisStatus.Failed, new FileMetadataReadSnapshot("PDF"), true, null, []),
+            new FileAnnotationSnapshot(FileAnalysisStatus.Failed, new FileMetadataReadSnapshot("PDF"), true, []),
             new FilePreviewDto(FilePreviewStatus.Available, "PDF", true)).SetName("{m}(applied result survives failed reanalysis)");
     }
 

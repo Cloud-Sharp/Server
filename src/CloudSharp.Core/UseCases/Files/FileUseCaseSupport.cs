@@ -2,7 +2,6 @@ using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
-using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Files.Dtos;
@@ -12,7 +11,7 @@ namespace CloudSharp.Core.UseCases.Files;
 
 internal static class FileUseCaseSupport
 {
-    private static readonly FileAnnotationSnapshot EmptyAnnotations = new(null, null, false, null, []);
+    private static readonly FileAnnotationSnapshot EmptyAnnotations = new(null, null, false, []);
 
     internal static Result<FileReadSnapshot> RequireVisible(
         FileReadSnapshot? snapshot,
@@ -56,11 +55,6 @@ internal static class FileUseCaseSupport
         var annotations = GetAnnotationsOrEmpty(annotationsResult.Value, file.Id);
         var accessStatus = file.GetAccessStatus(scanPolicyResult.Value);
         var preview = FilePreviewPolicy.Evaluate(file.LifecycleStatus, accessStatus, annotations);
-        var aiMetadata = accessStatus is FileAccessStatus.Restricted or FileAccessStatus.Quarantined
-            ? null
-            : annotations.AiMetadata is { } ai
-                ? new FileAiMetadataDto(ai.Status, ai.SchemaVersion, ai.AppliedSummary)
-                : null;
 
         return Result.Ok(new FileResultDto(
             new FileDto(
@@ -77,7 +71,6 @@ internal static class FileUseCaseSupport
                 new FileScanDto(file.ScanStatus),
                 accessStatus,
                 preview,
-                aiMetadata,
                 ProjectTags(annotations.Tags),
                 file.CreatedAt,
                 file.UpdatedAt),
@@ -111,19 +104,12 @@ internal static class FileUseCaseSupport
         long fileId) =>
         annotations.TryGetValue(fileId, out var value) ? value : EmptyAnnotations;
 
+    /// <summary>같은 Tag는 한 번만 담고, 출처 구분 없이 비교 이름과 PublicId 순서로 정렬한다.</summary>
     internal static IReadOnlyList<FileTagDto> ProjectTags(IEnumerable<FileTagReadSnapshot> tags) =>
-        tags.GroupBy(tag => tag.TagPublicId)
-            .Select(group => group.FirstOrDefault(tag => tag.Source == FileTagSource.Manual)
-                ?? group.OrderByDescending(tag => tag.Confidence).First())
-            .OrderBy(tag => tag.Source == FileTagSource.Manual ? 0 : 1)
-            .ThenBy(tag => tag.NormalizedName, StringComparer.Ordinal)
+        tags.DistinctBy(tag => tag.TagPublicId)
+            .OrderBy(tag => tag.NormalizedName, StringComparer.Ordinal)
             .ThenBy(tag => tag.TagPublicId)
-            .Select(tag => new FileTagDto(
-                tag.TagPublicId,
-                tag.Name,
-                tag.Color,
-                tag.Source,
-                tag.Source == FileTagSource.Manual ? null : tag.Confidence))
+            .Select(tag => new FileTagDto(tag.TagPublicId, tag.Name, tag.Color))
             .ToArray();
 
     private static bool HasCode(IError error, string code) =>

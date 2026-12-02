@@ -176,11 +176,20 @@ public static class ErrorCodes
     public static class Tag
     {
         public const string NameInvalid = "TAG_NAME_INVALID";
+        public const string NameConflict = "TAG_NAME_CONFLICT";
         public const string InvalidColor = "TAG_INVALID_COLOR";
         public const string InvalidStatus = "TAG_INVALID_STATUS";
         public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
+        public const string AutoTagKeyInvalid = "TAG_AUTO_TAG_KEY_INVALID";
         public const string FileTagInvalid = "FILE_TAG_INVALID";
-        public const string AutoAnalysisRequired = "AUTO_TAG_ANALYSIS_REQUIRED";
+        public const string FileTagConflict = "FILE_TAG_CONFLICT";
+        public const string ChangesRequired = "TAG_CHANGES_REQUIRED";
+        public const string ExpectedVersionInvalid = "TAG_EXPECTED_VERSION_INVALID";
+        public const string PublicIdInvalid = "TAG_PUBLIC_ID_INVALID";
+        public const string ListLimitInvalid = "TAG_LIST_LIMIT_INVALID";
+        public const string ListSortInvalid = "TAG_LIST_SORT_INVALID";
+        public const string SourceTagPublicIdsInvalid = "TAG_SOURCE_TAG_PUBLIC_IDS_INVALID";
+        public const string FileTagPublicIdsInvalid = "FILE_TAG_PUBLIC_IDS_INVALID";
     }
 
     public static class Session
