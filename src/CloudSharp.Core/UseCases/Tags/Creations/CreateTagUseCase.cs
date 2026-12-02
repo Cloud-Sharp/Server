@@ -21,7 +21,7 @@ public sealed class CreateTagUseCase : IUseCase<CreateTagCommand, TagResultDto>
 
     public CreateTagUseCase() { }
 
-    internal CreateTagUseCase(
+    public CreateTagUseCase(
         ISpaceRepository spaceRepository,
         ITagNameConflictReader nameConflictReader,
         ITagWriter tagWriter,
