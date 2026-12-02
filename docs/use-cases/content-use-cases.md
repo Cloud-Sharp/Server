@@ -143,7 +143,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 ## 선행 변경
 
 - **목록 계약.** `IContentChildrenReader`는 인가된 Space·Mount의 내부 ID를 받고 `ContentEntryReadPage`를 반환한다. 파일 snapshot의 기본 필드와 내부 ID를 사용한 [항목](#항목) 계산은 목록 유즈케이스가 맡는다.
-- **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티와 migration을 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`으로 맞춘다. `UPDATED_AT`·`SIZE` 정렬과 검색에 쓸 인덱스는 Repository 설계에서 정해 `.llm/database/content.md`에 반영한다.
+- **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티와 migration을 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`으로 맞춘다(`.llm/database/content.md`에는 반영함). `UPDATED_AT`·`SIZE` 정렬과 검색에 쓸 인덱스는 Repository 설계에서 정해 `.llm/database/content.md`에 반영한다.
 - **검색 계약.** 검색 Query·DTO·포트와 입력 검증 오류 코드를 추가한다. `CONTENT_LIST_LIMIT_INVALID`·`CONTENT_LIST_TYPE_INVALID`·`CONTENT_LIST_SORT_INVALID`는 재사용한다. 검색어 길이·개수, 태그 수, 허용하지 않는 `lifecycleStatus`, 조건 누락, `RELEVANCE`와 맞지 않는 `q`·`direction`에 쓸 코드는 구현할 때 추가한다. 검증 오류는 `PropertyName`을 담아 400 필드 오류로 나가므로 HTTP 카탈로그에 등록하지 않는다.
 - **설계 문서.** Folder·File 유즈케이스의 목록 내용을 이 문서로 옮겼다. [검색 기본값](#검색-기본값)은 `.llm/api/content-transfer.md`의 검색 절에 허용 값·기본 정렬·검색어 규칙으로 반영했다.
 
@@ -162,7 +162,7 @@ API 설계가 정하지 않은 검색 동작을 다음과 같이 정했다. 검�
 ## 추가로 정할 항목
 
 - **짧은 검색어와 한글.** 부분 문자열 인덱스로 예상하는 trigram은 3자 미만 검색어에 쓰이지 않는다. 일치 항목이 많으면 정렬 인덱스를 따라 읽다가 일찍 끝나지만, 드문 1~2자 검색어는 범위 전체를 읽을 수 있다. 또 PostgreSQL `pg_trgm`은 DB의 `LC_CTYPE`에 따라 한글을 단어 문자로 보지 않을 수 있다. 벤치마크 결과를 보고 최소 길이, 짧은 검색어의 접두 일치 제한, 쿼리 시간 제한과 초과 시 응답을 정한다.
-- **검색 색인.** 제안은 콘텐츠 테이블을 직접 조회하고 별도 색인을 두지 않는 것이다. 이름 인덱스가 항목 행과 같은 트랜잭션에서 갱신되므로 업로드 finalize나 이름 변경이 커밋되면 바로 검색된다. 대안은 업로드 파이프라인의 "검색 인덱싱"처럼 비동기 색인을 두는 것이다. 분석 결과까지 검색할 수 있지만 반영이 늦다. 짧은 검색어 벤치마크와 함께 Repository 설계에서 정하며, 어느 쪽이든 검색 포트의 입출력은 같다.
+- **검색 색인.** 제안은 콘텐츠 테이블을 직접 조회하고 별도 색인을 두지 않는 것이다. 이름 인덱스가 항목 행과 같은 트랜잭션에서 갱신되므로 업로드 finalize나 이름 변경이 커밋되면 바로 검색된다. 대안은 업로드 후처리에 비동기 검색 색인 작업을 두는 것이다. 분석 결과까지 검색할 수 있지만 반영이 늦다. 업로드 파이프라인은 이 결정 전까지 색인 작업을 두지 않는다. [업로드 후처리](../../.llm/pipeline/upload.md#5단계--후처리) 짧은 검색어 벤치마크와 함께 Repository 설계에서 정하며, 어느 쪽이든 검색 포트의 입출력은 같다.
 - **메타데이터 검색 범위.** 기획서는 "이름·기본 메타데이터 검색"을 요구하지만, 이 문서는 이름과 유형·태그·수명 주기 조건만 다룬다. 태그 이름, MIME 형식을 `q`로 찾을지, `mimeType`·크기·변경 시각 범위 조건을 둘지 정한다.
 - **폴더 범위 검색.** 현재 폴더 아래만 검색하는 조건이 없다. 경로를 저장하지 않으므로 하위 트리를 재귀로 읽어야 한다. 폴더 깊이가 100단계까지라 재귀 단계 수에는 상한이 있지만, 읽는 폴더 수는 하위 트리 크기에 비례한다.
 - **휴지통 항목 찾기.** `TRASHED` 항목은 휴지통 목록에서만 찾는다. 휴지통 목록에는 이름 조건이 없고 작업의 루트만 나오므로, 이름으로 찾는 조건과 휴지통에 들어간 폴더의 하위 항목을 보는 방법이 필요한지 Trash 유즈케이스에서 정한다.

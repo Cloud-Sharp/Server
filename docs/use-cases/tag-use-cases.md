@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Space의 태그 정의를 관리하고 파일에 태그를 연결하는 유즈케이스를 다룬다. 태그 정의의 목록·상세·생성·수정·삭제·병합, 파일의 태그 전체 교체, Magika가 판별한 파일 유형으로 태그를 자동으로 붙이는 적용이 대상이다. 사용자가 붙인 태그와 자동으로 붙인 태그는 구분하지 않고 같은 일반 태그로 다룬다. 파일 상세·목록·검색에서 태그를 표시하고 태그로 거르는 규칙은 [File 유즈케이스](file-use-cases.md#목록-항목)와 [Content 유즈케이스](content-use-cases.md#일치-규칙)가 맡으며, 이 문서는 그 데이터를 만드는 쪽을 다룬다. 설계는 Seafile 13.0의 태그와 비교해 정했다([Seafile 비교](#seafile-비교)). [Tag 도메인 설계](../../.llm/domains/tag.md) · [휴지통·태그 API 설계](../../.llm/api/trash-tags.md#4-tag) · [콘텐츠 테이블](../../.llm/database/content.md#tags) · [권한 계약](../../contracts/permissions/README.md#휴지통태그공유-endpoint) · [Tag 도메인 코드](../../src/CloudSharp.Core/Domain/Tags/Tag.cs)
 
-현재 Core에는 이 문서에 맞춘 도메인 모델과 테스트가 있다. `Tag`는 이름·색상 동시 변경, 병합, 자동 태그 키를 가진 시스템 생성과 기존 Tag의 키 붙이기를 지원하고, `FileTag`는 출처 없는 연결이며, `File.MarkTagsChanged`가 있다. 파일 응답의 `FileTagDto`와 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`), 분석 결과와 태그를 함께 읽는 `IFileAnnotationReader` 포트도 있다. Tag 유즈케이스·포트·저장소·endpoint, `tags`·`file_tags` 테이블, `IFileAnnotationReader`의 구현, Magika 연동은 아직 없다. 아래 계약을 구현 기준으로 삼는다. `.llm` 설계가 정하지 않았던 동작은 [태그 기본값](#태그-기본값)에서 정했고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 아직 정하지 않은 것은 [추가로 정할 항목](#추가로-정할-항목)에 있다.
+현재 Core에는 이 문서에 맞춘 도메인 모델과 테스트가 있다. `Tag`는 이름·색상 동시 변경, 병합, 자동 태그 키를 가진 시스템 생성과 기존 Tag의 키 붙이기를 지원하고, `FileTag`는 출처 없는 연결이며, `File.MarkTagsChanged`가 있다. 파일 응답의 `FileTagDto`와 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`), 분석 결과와 태그를 함께 읽는 `IFileAnnotationReader` 포트도 있다. TG-01~07 유즈케이스와 포트(`ITagReader`·`ITagListReader`·`ITagNameConflictReader`·`ITagWriter`·`IFileTagReader`·`IFileTagWriter`)는 구현되어 API DI에 등록되어 있다. 저장소와 endpoint, `tags`·`file_tags` 테이블, `IFileAnnotationReader`의 구현, TG-08과 Magika 연동은 아직 없다. 아래 계약을 구현 기준으로 삼는다. `.llm` 설계가 정하지 않았던 동작은 [태그 기본값](#태그-기본값)에서 정했고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 아직 정하지 않은 것은 [추가로 정할 항목](#추가로-정할-항목)에 있다.
 
 ## 공통 규칙
 
@@ -275,7 +275,7 @@ Seafile 13.0의 메타데이터 기반 태그와 비교했고, 차이마다 다�
 - **탐지 파일의 자동 태그.** 유형 태그는 내용이 아니라 형식만 드러내므로 악성 탐지 파일에 붙여도 노출 위험이 작다. 탐지 파일에도 METADATA 분석을 할지 FileAnalysis 설계에서 정한다.
 - **자동 태그 색상표.** 그룹마다 쓸 고정 색상(기본값 13)과, Magika 모델이 새 그룹을 더했을 때 쓸 색상을 TG-08 구현 때 정해 이 문서에 표로 남긴다.
 - **자동 태그 다시 켜기.** 키가 있는 Tag를 지우거나, 이미 키가 있는 대상으로 병합하면 그 그룹의 자동 태그가 꺼진다. v1에는 다시 켜는 방법이 없으므로, 필요하면 삭제된 Tag에 남은 키를 지우는 관리 기능을 정한다.
-- **감사.** 기획서의 v1→v2 대응표는 태그 수정에 감사 이벤트를 포함한다고 적었지만, AuditEvent 도메인의 v1 범위에는 태그가 없다. 태그 생성·수정·삭제·병합과 파일 태그 교체를 감사할지 정한다.
+- **감사.** AuditEvent 도메인의 v1 범위에는 태그가 없다. 태그 생성·수정·삭제·병합과 파일 태그 교체를 감사할지 정한다. 기획서의 v1→v2 대응표도 태그 수정의 감사 여부를 이 항목으로 미룬다.
 - **이벤트.** TG-05·TG-06이 영향받은 파일마다 `FileTagsChanged`를 남길지 정한다. 남기면 이벤트가 파일 수만큼 늘어난다.
 - **Space당 Tag 수.** 상한이 없다. 상한을 둘지 정하고, 두면 생성 거부에 쓸 오류 코드와, 시스템이 만드는 Tag를 상한에 넣을지를 함께 정한다.
 - **태그 찾기.** Tag가 많으면 선택 화면이 여러 페이지를 읽어야 한다. TG-01에 이름 접두 조건(`q`)을 둘지 정한다.
