@@ -182,6 +182,7 @@ public static class ErrorCodes
         public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
         public const string AutoTagKeyInvalid = "TAG_AUTO_TAG_KEY_INVALID";
         public const string FileTagInvalid = "FILE_TAG_INVALID";
+        public const string FileTagConflict = "FILE_TAG_CONFLICT";
         public const string ChangesRequired = "TAG_CHANGES_REQUIRED";
         public const string ExpectedVersionInvalid = "TAG_EXPECTED_VERSION_INVALID";
         public const string PublicIdInvalid = "TAG_PUBLIC_ID_INVALID";
