@@ -1,8 +1,10 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Abstractions.Transactions;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
+using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using FluentResults;
 
@@ -36,7 +38,7 @@ public sealed class RecoverTrashOperationsUseCase
         Clock = clock;
     }
 
-    public Task<Result<RecoverTrashOperationsResultDto>> ExecuteAsync(
+    public async Task<Result<RecoverTrashOperationsResultDto>> ExecuteAsync(
         RecoverTrashOperationsCommand command,
         CancellationToken cancellationToken = default)
     {
@@ -45,9 +47,91 @@ public sealed class RecoverTrashOperationsUseCase
         var validation = new RecoverTrashOperationsCommandValidator().Validate(command);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<RecoverTrashOperationsResultDto>());
+            return validation.ToFailureResult<RecoverTrashOperationsResultDto>();
         }
 
-        throw new NotImplementedException();
+        if (MaintenanceReader is null || OperationWriter is null || EventWriter is null || UnitOfWork is null
+            || TransactionExecutor is null || Clock is null)
+        {
+            return Result.Fail<RecoverTrashOperationsResultDto>(CommonError.DependencyUnavailable());
+        }
+
+        var now = Clock.UtcNow;
+        var dueResult = await MaintenanceReader.ReadDueAsync(now, cancellationToken);
+        if (dueResult.IsFailed)
+        {
+            return Result.Fail<RecoverTrashOperationsResultDto>(dueResult.Errors);
+        }
+
+        foreach (var operation in dueResult.Value)
+        {
+            var recoveryResult = await TransactionExecutor.ExecuteAsync(
+                ct => RecoverAsync(operation, now, ct),
+                cancellationToken: cancellationToken);
+            if (recoveryResult.IsFailed)
+            {
+                return Result.Fail<RecoverTrashOperationsResultDto>(recoveryResult.Errors);
+            }
+        }
+
+        return Result.Ok(new RecoverTrashOperationsResultDto());
+    }
+
+    /// <summary>
+    /// 재시도 대기가 끝난 FAILED 작업은 Retry로 PENDING으로 되돌리고, lease가 끝났거나 전달이 지연된 작업은 상태를
+    /// 바꾸지 않고 Job만 다시 보낸다. 소진된 작업은 관리자 재시작까지 그대로 둔다.
+    /// </summary>
+    private async Task<Result> RecoverAsync(
+        TrashOperationSnapshot operation,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        switch (operation.Status)
+        {
+            case TrashOperationStatus.Failed when operation.LastErrorCode == ErrorCodes.Trash.RetryExhausted:
+            case TrashOperationStatus.Processing when operation.LeaseExpiresAt > now:
+            case TrashOperationStatus.Completed:
+                return Result.Ok();
+            case TrashOperationStatus.Failed:
+                return await RetryAsync(operation, now, cancellationToken);
+            default:
+                return await RedeliverAsync(operation, cancellationToken);
+        }
+    }
+
+    /// <summary>관찰한 상태가 여전히 FAILED일 때만 PENDING으로 되돌린다. 다른 처리자가 먼저 바꿨으면 아무것도 등록하지 않는다.</summary>
+    private async Task<Result> RetryAsync(
+        TrashOperationSnapshot operation,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var domain = operation.ToDomain();
+        var retryResult = domain.Retry(now);
+        if (retryResult.IsFailed)
+        {
+            return retryResult;
+        }
+
+        var change = TrashOperationSnapshot.FromDomain(domain);
+        var accepted = await OperationWriter!.TryUpdateAsync(change, operation, cancellationToken);
+        if (accepted.IsFailed)
+        {
+            return Result.Fail(accepted.Errors);
+        }
+
+        return accepted.Value ? await RedeliverAsync(change, cancellationToken) : Result.Ok();
+    }
+
+    private async Task<Result> RedeliverAsync(TrashOperationSnapshot operation, CancellationToken cancellationToken)
+    {
+        var eventResult = await EventWriter!.AddAsync(
+            TrashOperationEventKind.TrashOperationRequested, operation.PublicId, cancellationToken);
+        if (eventResult.IsFailed)
+        {
+            return eventResult;
+        }
+
+        var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);
+        return saveResult.IsSuccess ? Result.Ok() : Result.Fail(saveResult.Errors);
     }
 }

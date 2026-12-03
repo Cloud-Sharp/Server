@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using FluentResults;
@@ -17,7 +18,7 @@ public sealed class ListFailedTrashOperationsUseCase
         OperationReader = operationReader;
     }
 
-    public Task<Result<AdminTrashOperationPageDto>> ExecuteAsync(
+    public async Task<Result<AdminTrashOperationPageDto>> ExecuteAsync(
         ListFailedTrashOperationsQuery query,
         CancellationToken cancellationToken = default)
     {
@@ -26,9 +27,23 @@ public sealed class ListFailedTrashOperationsUseCase
         var validation = new ListFailedTrashOperationsQueryValidator().Validate(query);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<AdminTrashOperationPageDto>());
+            return validation.ToFailureResult<AdminTrashOperationPageDto>();
         }
 
-        throw new NotImplementedException();
+        if (OperationReader is null)
+        {
+            return Result.Fail<AdminTrashOperationPageDto>(CommonError.DependencyUnavailable());
+        }
+
+        var pageResult = await OperationReader.ReadFailedPageAsync(query.Cursor, query.Limit, cancellationToken);
+        if (pageResult.IsFailed)
+        {
+            return Result.Fail<AdminTrashOperationPageDto>(pageResult.Errors);
+        }
+
+        var items = pageResult.Value.Items
+            .Select(TrashUseCaseSupport.ToAdminDto)
+            .ToArray();
+        return Result.Ok(new AdminTrashOperationPageDto(items, pageResult.Value.NextCursor));
     }
 }
