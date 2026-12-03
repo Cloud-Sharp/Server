@@ -1,6 +1,6 @@
 # Folder 유즈케이스
 
-CloudSharp Production v1에서 Mount 안의 논리 폴더를 조회·생성하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 폴더 안의 항목 목록과 검색은 [Content 유즈케이스](content-use-cases.md)가 맡는다. 휴지통 이동·복원·영구 삭제는 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [Folder 도메인 설계](../../.llm/domains/folder.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#2-folder) · [콘텐츠 테이블](../../.llm/database/content.md) · [Folder 도메인 코드](../../src/CloudSharp.Core/Domain/Folders/Folder.cs) · [Mount 유즈케이스](mount-use-cases.md)
+CloudSharp Production v1에서 Mount 안의 논리 폴더를 조회·생성하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 폴더 안의 항목 목록과 검색은 [Content 유즈케이스](content-use-cases.md)가 맡는다. 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)의 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [Folder 도메인 설계](../../.llm/domains/folder.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#2-folder) · [콘텐츠 테이블](../../.llm/database/content.md) · [Folder 도메인 코드](../../src/CloudSharp.Core/Domain/Folders/Folder.cs) · [Mount 유즈케이스](mount-use-cases.md)
 
 현재 Core에는 `Folder`·`DirectoryEntry`와 FD-02·FD-04·FD-05의 유즈케이스·포트·테스트가 있으며, 생성·이동의 깊이 확인과 응답의 `ancestors`도 들어 있다. 저장소·endpoint는 아직 없으며, 아래 계약을 구현 기준으로 삼는다.
 
@@ -13,13 +13,14 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 조회·생성하�
 - **이름.** trim 후 1~255자이며 `.`, `..`, `/ \ < > : " | ? *`, 제어 문자는 쓸 수 없다. 비교 이름은 trim한 이름의 `ToUpperInvariant` 결과다. Mount 최상위와 각 폴더 아래는 각각 하나의 이름 공간이며 파일과 폴더가 함께 쓴다. [이름 규칙 코드](../../src/CloudSharp.Core/Domain/DirectoryEntries/DirectoryEntry.cs)
 - **깊이.** Mount 최상위 폴더를 1단계로 세며 폴더는 100단계까지 둘 수 있다. 100단계 폴더에는 파일만 둘 수 있고, 하위 폴더를 만들거나 옮겨 올 수 없다. 파일은 단계에 세지 않는다. 휴지통에 있는 하위 폴더도 깊이에 넣으므로(`PURGING`·`PURGED` 제외), 원래 위치로 복원할 때는 깊이 때문에 실패하지 않는다. [깊이 정책 코드](../../src/CloudSharp.Core/UseCases/Folders/FolderDepthPolicy.cs)
   - 경로 길이가 아니라 단계 수로 제한한다. 경로를 저장하지 않으므로, 경로 길이를 제한하면 상위 폴더 이름을 바꿀 때마다 하위 트리 전체를 검사해야 하기 때문이다. 상한이 있으면 쓰기마다 하는 조상 사슬 검사와 재귀 조회의 비용에도 상한이 생긴다. 값은 Google Drive 내 드라이브와 같다.
-- **수명 주기.** 폴더 자신의 상태에 따라 아래 표처럼 처리한다. 쓰기에는 대상 폴더와 목적지 폴더뿐 아니라 그 조상도 모두 `ACTIVE`여야 한다. 그래서 휴지통 처리 중인 조상 아래에서는 생성·변경이 막힌다.
+- **수명 주기.** 폴더 자신의 상태에 따라 아래 표처럼 처리한다. 쓰기에는 대상 폴더와 목적지 폴더뿐 아니라 그 조상도 모두 `ACTIVE`여야 한다. 그래서 휴지통·복원 처리 중인 조상 아래에서는 생성·변경이 막힌다.
 
 | 폴더 상태 | 상세(FD-02) | 부모 위치의 목록 | 하위 목록(CT-02) | 변경(FD-05)·부모로 지정 |
 |---|---|---|---|---|
 | `ACTIVE` | 200 | 표시 | 200 | 조상이 모두 `ACTIVE`이면 허용, 아니면 409 |
 | `TRASHING` | 200 | `lifecycleStatus`와 함께 표시 | 409 | 409 |
 | `TRASHED` | 200 | 표시하지 않음(휴지통 목록에서 조회) | 409 | 409 |
+| `RESTORING` | 200 | `lifecycleStatus`와 함께 표시 | 409 | 409 |
 | `PURGING`·`PURGED` | 404 | 표시하지 않음 | 404 | 404 |
 
 표의 409는 모두 `FOLDER_INVALID_STATUS`다. 목록과 검색의 표시 규칙은 [Content 유즈케이스](content-use-cases.md#공통-규칙)를 따른다.
@@ -34,7 +35,7 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 조회·생성하�
 
 Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content 유즈케이스](content-use-cases.md)의 CT-01·CT-02로 옮겼다.
 
-폴더 `DELETE`는 두지 않는다. 휴지통 이동·복원·영구 삭제는 `S/trash-operations`가 비동기로 처리한다. [휴지통 API 설계](../../.llm/api/trash-tags.md#3-trashoperation-생성)
+폴더 `DELETE`는 두지 않는다. 휴지통 이동·복원·영구 삭제는 `M/trash-operations`가 비동기로 처리한다. [Trash 유즈케이스](trash-use-cases.md)
 
 ## 조회
 
@@ -47,13 +48,13 @@ Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content �
 
 ## 변경 흐름과 트랜잭션
 
-1. **Mount 트리 잠금.** 콘텐츠 쓰기는 트랜잭션 첫 단계에서 대상 Mount 행을 잠그고, 잠근 행으로 Mount의 Space 소속과 `ACTIVE` 상태를 다시 확인한다. 폴더 생성, 이름만 바꾸는 FD-05, 파일 생성·이름 변경·이동, 업로드 예약은 공유 잠금(`FOR SHARE`)을 쓴다. 파일은 하위 항목이 없으므로 이동도 공유 잠금이면 된다. 부모를 보낸 FD-05와 TrashOperation의 TRASH·RESTORE 요청은 배타 잠금(`FOR NO KEY UPDATE`)을 쓴다.
+1. **Mount 트리 잠금.** 콘텐츠 쓰기는 트랜잭션 첫 단계에서 대상 Mount 행을 잠그고, 잠근 행으로 Mount의 Space 소속과 `ACTIVE` 상태를 다시 확인한다. 폴더 생성, 이름만 바꾸는 FD-05, 파일 생성·이름 변경·이동, 업로드 예약은 공유 잠금(`FOR SHARE`)을 쓴다. 파일은 하위 항목이 없으므로 이동도 공유 잠금이면 된다. 부모를 보낸 FD-05와 폴더 대상 TrashOperation 요청(TRASH·RESTORE·PURGE)은 배타 잠금(`FOR NO KEY UPDATE`)을 쓴다.
    - 이 잠금으로 조상 사슬 검사와 순환 검사가 같은 Mount의 폴더 이동·휴지통 요청과 겹치지 않는다. Mount 보관·설정 변경과도 직렬화되므로 보관 뒤에 커밋되는 쓰기가 없다. Mount 행이 쓰기 경합 지점이 되지만 v1 단일 서버 규모에서는 허용한다.
    - 휴지통 Worker의 하위 항목 batch와 조회는 잠그지 않는다. Space 행은 업로드 용량 예약이 자주 갱신하므로 잠그지 않고, 같은 트랜잭션에서 상태만 다시 읽는다(Mount 유즈케이스와 같은 방식). 그래서 Space 보관과 겹친 진행 중 쓰기는 보관 직후 커밋될 수 있다. [기존 Mount 변경 흐름](../../src/CloudSharp.Core/UseCases/Mounts/MountMutationWorkflow.cs)
 2. **위치 확인.** 부모를 지정하면 같은 Mount에서 폴더를 찾는다. 없거나, 파일이거나, `PURGING`·`PURGED`이면 404다. 부모와 그 조상이 모두 `ACTIVE`가 아니면 409 `FOLDER_INVALID_STATUS`다. 부모를 생략하거나 null로 보내면 Mount 최상위다.
    - **깊이.** 부모의 단계는 조상 확인에서 읽은 사슬의 길이이며, 부모가 없으면(Mount 최상위) 0이다. 생성은 부모 단계에 1을 더한 값이 100을 넘으면 409 `FOLDER_DEPTH_EXCEEDED`다. 이미 읽은 사슬을 쓰므로 조회가 늘지 않는다.
    - 부모를 바꾸는 FD-05는 목적지 단계와 옮기는 폴더의 높이를 더한 값이 100을 넘으면 같은 오류다. 높이는 옮기는 폴더 자신을 1로 세어 가장 깊은 하위 폴더까지의 단계 수이며, 휴지통에 있는 하위 폴더도 센다. 하위 폴더만 재귀로 내려가고, 허용 높이를 넘는지만 확인하므로 그 깊이까지만 읽는다. 배타 잠금 안에서 읽으므로 같은 Mount의 생성·이동과 겹치지 않는다.
-3. **이름 충돌.** 목적지 위치에 비교 이름이 같은 (a) `ACTIVE`·`TRASHING` 파일·폴더나 (b) 만료 전 `ACTIVE` 업로드 예약이 있으면 409 `FOLDER_NAME_CONFLICT`다. 자기 자신은 제외하므로 대소문자만 바꾸는 이름 변경은 성공한다. `TRASHED` 항목은 이름을 점유하지 않는다.
+3. **이름 충돌.** 목적지 위치에 비교 이름이 같은 (a) `ACTIVE`·`TRASHING`·`RESTORING` 파일·폴더나 (b) 만료 전 `ACTIVE` 업로드 예약이 있으면 409 `FOLDER_NAME_CONFLICT`다. 자기 자신은 제외하므로 대소문자만 바꾸는 이름 변경은 성공한다. `TRASHED` 항목은 이름을 점유하지 않는다.
    - (a)는 DB 부분 유일 인덱스 `ux_entries_parent_name_live`가 최종 판정하며, 저장 시 위반도 같은 오류로 변환한다.
    - (b)는 사전 확인이다. 동시에 생성된 예약과의 충돌은 Upload finalize가 처리한다. (b) 확인은 Upload 구현과 함께 연결한다. [예약 유일성](../../.llm/domains/file-reservation.md#동시성트랜잭션)
 4. **FD-04 생성.** 본문은 `name`과 선택 필드 `parentFolderPublicId`다. 공유 잠금, Space·Mount 재확인, 위치·깊이 확인, 이름 충돌 확인 순서로 진행한다. `Folder.Create`에 Space·Mount·부모의 내부 ID, 요청자 사용자 ID, 이름, `IClock.UtcNow`를 넘겨 `ACTIVE`, 버전 1의 폴더를 만든다. `directory_entries`·`folders` 행과 멱등 완료 기록을 한 트랜잭션에 커밋한다.
@@ -85,7 +86,7 @@ Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content �
 
 ## 휴지통·업로드와의 경계
 
-- **휴지통.** TRASH 요청은 배타 잠금 안에서 대상과 조상이 `ACTIVE`인지 확인하고 `BeginTrash`로 루트를 즉시 `TRASHING`으로 바꾼다. Worker는 하위 항목을 batch로 처리하고, 루트의 `MarkTrashed`는 하위 처리가 끝난 뒤에 해야 그동안 하위 변경이 막힌다. RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 `Restore`하며 이 문서의 위치 확인·순환 검사·깊이·이름 충돌 규칙을 그대로 쓴다. 이름이 충돌하거나 깊이를 넘으면 이름이나 위치를 자동으로 바꾸지 않고 작업을 `FAILED`로 둔다. 깊이 실패를 나타낼 작업 오류 코드는 Trash 유즈케이스에서 정한다. PURGE는 `TRASHED → PURGING → PURGED` 순서로 진행하고, 폴더 행은 보존 기간이 지난 뒤 하위부터 hard delete한다. [TrashOperation 도메인](../../.llm/domains/trash-operation.md)
+- **휴지통.** 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)가 맡으며, 폴더 대상 요청은 세 유형 모두 배타 잠금 안에서 처리한다. TRASH 요청은 대상과 조상이 `ACTIVE`인지 확인하고 `BeginTrash`로 루트를 즉시 `TRASHING`으로 바꾼다. Worker는 하위 항목을 batch로 처리하고, 루트의 `MarkTrashed`는 하위 처리가 끝난 뒤에 해야 그동안 하위 변경이 막힌다. RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 복원한다. 요청에서 이 문서의 위치 확인·순환 검사·깊이·이름 충돌 규칙을 그대로 쓰며, 실패하면 이름이나 위치를 자동으로 바꾸지 않고 409로 거절한다(이름 충돌은 `TRASH_RESTORE_NAME_CONFLICT`, 깊이 초과는 `FOLDER_DEPTH_EXCEEDED`). 통과하면 `BeginRestore`로 루트를 목적지로 옮겨 `RESTORING`으로 바꾸고, Worker가 하위를 복원한 뒤 `MarkRestored`로 `ACTIVE`로 바꾼다. PURGE는 `TRASHED → PURGING → PURGED` 순서로 진행하고, 폴더 행은 보존 기간이 지난 뒤 하위부터 hard delete한다. [TrashOperation 도메인](../../.llm/domains/trash-operation.md)
 - **업로드.** Upload 생성과 finalize는 공유 잠금 안에서 대상 폴더와 조상이 `ACTIVE`인지 확인한다. 업로드 중 대상 폴더가 휴지통으로 가면 finalize가 실패해야 하며, 휴지통 트리 아래에 `ACTIVE` 파일을 만들지 않는다. 예약의 비교 이름은 폴더와 같은 정규화를 쓴다.
 - **루트와 Space.** Mount가 트리의 루트이며 루트 폴더 행은 없다. Mount는 휴지통 대상이 아니므로 루트 삭제는 구조적으로 불가능하다. 같은 Space 보장은 Mount 범위의 PublicId 해석과 `(mount_id, space_id)`·`(parent_folder_id, mount_id)` 복합 FK가 맡는다. 이로써 기획서 PFR-006(동일 Space 보장, 순환 이동·루트 삭제 차단)을 충족한다.
 
@@ -122,12 +123,11 @@ Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content �
 
 ## 추가로 정할 항목
 
-- **휴지통 API의 Mount 권한.** `S/trash-operations`와 `S/trash`는 Space의 `FILES_*`로 정의되어 Mount 덮어쓰기를 반영하지 못한다. 대상이 속한 Mount의 유효 권한으로 평가하거나 경로를 `M` 아래로 옮겨야 한다. 또 트리 복원에는 중간 상태가 없어 복원 처리 중 하위 위치의 쓰기와 충돌할 수 있다. 두 문제는 Trash 유즈케이스 설계에서 정한다. 휴지통 흐름의 다른 미결 항목은 [휴지통 파이프라인](../../.llm/pipeline/trash.md#9-미결-항목)에 있다.
 - **이름 정규화.** 비교 이름에는 Unicode 정규화를 적용하지 않는다. macOS에서 온 NFD 이름과 NFC 이름은 같은 글자여도 함께 존재할 수 있다. NFC 정규화 여부를 도메인과 업로드 예약에 함께 정한다.
 
 ## 검증 기준
 
-- **이름.** 대소문자만 다른 이름과 파일·폴더 교차 충돌, 최상위와 하위의 별도 이름 공간, `TRASHING`의 이름 점유와 `TRASHED`의 이름 해제, 만료 전 예약과의 충돌, 대소문자만 바꾸는 자기 이름 변경을 검증한다.
+- **이름.** 대소문자만 다른 이름과 파일·폴더 교차 충돌, 최상위와 하위의 별도 이름 공간, `TRASHING`·`RESTORING`의 이름 점유와 `TRASHED`의 이름 해제, 만료 전 예약과의 충돌, 대소문자만 바꾸는 자기 이름 변경을 검증한다.
 - **트리.** 자신이나 하위로의 이동은 `FOLDER_CYCLE`, 다른 Mount의 폴더나 파일 PublicId를 부모로 지정하면 404, `TRASHING` 조상 아래의 생성·변경은 409다. 서로를 향한 동시 이동(A→B, B→A)은 하나만 성공해야 한다. 휴지통 요청과 경합한 생성·이동 뒤에도 휴지통 트리 아래에 `ACTIVE` 항목이 남지 않아야 한다.
 - **깊이.** 99단계 폴더 아래 생성은 성공하고 100단계 폴더 아래 폴더 생성은 409 `FOLDER_DEPTH_EXCEEDED`다. 100단계 폴더에도 파일은 둘 수 있다. 옮긴 뒤 가장 깊은 하위 폴더가 100단계를 넘는 이동·복원은 거부하며, 휴지통에 있는 하위 폴더도 높이에 넣는다. Mount 최상위로 옮길 때와 원래 위치로 복원할 때는 깊이 때문에 실패하지 않는다.
 - **위치.** FD-02·FD-04·FD-05의 `ancestors`가 최상위부터 부모까지의 순서인지, 최상위 폴더는 빈 배열인지, 이동 뒤에는 새 위치의 사슬인지 확인한다. 상위 폴더 이름이 바뀌어도 폴더 ETag는 그대로다.

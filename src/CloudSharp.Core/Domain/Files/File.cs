@@ -121,6 +121,12 @@ public sealed class File
 
     public Result MarkTrashed(DateTimeOffset now) => _entry.MarkTrashed(now);
 
+    /// <summary>루트의 복원 위치와 이름을 먼저 반영하고 원래 TRASH 작업 참조를 보존한다.</summary>
+    public Result BeginRestore(long? parentFolderId, string? name, DateTimeOffset now) =>
+        _entry.BeginRestore(parentFolderId, name, now);
+
+    public Result MarkRestored(DateTimeOffset now) => _entry.MarkRestored(now);
+
     public Result Restore(long? parentFolderId, string? name, DateTimeOffset now) => _entry.Restore(parentFolderId, name, now);
 
     public Result BeginPurge(long operationId, DateTimeOffset now) => _entry.BeginPurge(operationId, now);

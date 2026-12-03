@@ -75,7 +75,8 @@ internal sealed class DirectoryEntry
             throw new ArgumentException("Directory entry names must not be blank.");
         }
 
-        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
+        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Restoring
+            or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         if (!Enum.IsDefined(status) || wasTrashed != trashedAt.HasValue
             || (status == ContentLifecycleStatus.Purged) != purgedAt.HasValue)
         {
@@ -183,11 +184,25 @@ internal sealed class DirectoryEntry
     internal Result MarkPurged(DateTimeOffset now) =>
         ChangeLifecycle(ContentLifecycleStatus.Purging, ContentLifecycleStatus.Purged, now, () => PurgedAt = now);
 
-    internal Result Restore(long? parentFolderId, string? name, DateTimeOffset now)
+    internal Result BeginRestore(long? parentFolderId, string? name, DateTimeOffset now) =>
+        RestoreAt(parentFolderId, name, ContentLifecycleStatus.Restoring, now);
+
+    internal Result MarkRestored(DateTimeOffset now) =>
+        ChangeLifecycle(ContentLifecycleStatus.Restoring, ContentLifecycleStatus.Active, now, ClearTrashState);
+
+    internal Result Restore(long? parentFolderId, string? name, DateTimeOffset now) =>
+        RestoreAt(parentFolderId, name ?? string.Empty, ContentLifecycleStatus.Active, now);
+
+    private Result RestoreAt(long? parentFolderId, string? name, ContentLifecycleStatus next, DateTimeOffset now)
     {
         if (Status != ContentLifecycleStatus.Trashed)
         {
             return InvalidStatus(ContentLifecycleStatus.Trashed);
+        }
+
+        if (next == ContentLifecycleStatus.Restoring && TrashOperationId is null)
+        {
+            return Result.Fail(new ContentError(ErrorCodes.Content.InvalidState, "Root restoration requires its original trash operation."));
         }
 
         if (parentFolderId is <= 0)
@@ -195,20 +210,29 @@ internal sealed class DirectoryEntry
             return InvalidReference("Parent folder id must be positive when supplied.");
         }
 
-        var newName = name?.Trim() ?? string.Empty;
-        var validation = NameValidator.Validate(newName);
-        if (!validation.IsValid)
+        var newName = name?.Trim();
+        if (newName is not null)
         {
-            return validation.ToFailureResult();
+            var validation = NameValidator.Validate(newName);
+            if (!validation.IsValid)
+            {
+                return validation.ToFailureResult();
+            }
         }
 
         return ApplyChange(now, () =>
         {
-            SetName(newName);
+            if (newName is not null)
+            {
+                SetName(newName);
+            }
+
             ParentFolderId = parentFolderId;
-            Status = ContentLifecycleStatus.Active;
-            TrashOperationId = null;
-            TrashedAt = null;
+            Status = next;
+            if (next == ContentLifecycleStatus.Active)
+            {
+                ClearTrashState();
+            }
         });
     }
 
@@ -263,6 +287,12 @@ internal sealed class DirectoryEntry
     {
         Name = name;
         NormalizedName = name.ToUpperInvariant();
+    }
+
+    private void ClearTrashState()
+    {
+        TrashOperationId = null;
+        TrashedAt = null;
     }
 
     private Result InvalidStatus(ContentLifecycleStatus expected) =>

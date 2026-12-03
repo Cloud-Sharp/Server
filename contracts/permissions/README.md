@@ -148,14 +148,14 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 
 ## 휴지통·태그·공유 endpoint
 
-이 표의 허용 대상은 모두 USER다. `O = S/trash-operations/{operationPublicId}`, `L = M/share-links/{shareLinkPublicId}`, `T = S/tags/{tagPublicId}`. `M` 아래의 태그·공유 경로는 Mount 인가 필터가 Mount 유효 `FILES_READ`를 함께 확인하며, 표의 `TAGS_MANAGE`·`SHARES_*`는 Space 권한이다.
+이 표의 허용 대상은 모두 USER다. `O = S/trash-operations/{operationPublicId}`, `L = M/share-links/{shareLinkPublicId}`, `T = S/tags/{tagPublicId}`. `M` 아래의 휴지통 경로에서 `FILES_*`는 Mount 유효 권한이며, Mount 상태도 Space 상태와 같은 허용 상태로 검사한다. `M` 아래의 태그·공유 경로는 Mount 인가 필터가 Mount 유효 `FILES_READ`를 함께 확인하며, 표의 `TAGS_MANAGE`·`SHARES_*`는 Space 권한이다.
 
 | Method / Path | Permission 또는 관계 조건 | 허용 Space 상태 | 권한 거부 |
 |---|---|---|---|
-| GET `S/trash` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
-| POST `S/trash-operations` | `FILES_WRITE` | ACTIVE | 리소스 404 |
+| GET `M/trash` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| POST `M/trash-operations` | `FILES_WRITE` | ACTIVE | 리소스 404 |
 | GET `O` | 본인 요청 **또는** `OPERATIONS_MANAGE` | ACTIVE, ARCHIVED | 리소스 404 |
-| 비동기 작업 취소 (상태 전이·endpoint는 후속 설계) | 본인 요청 **또는** `OPERATIONS_MANAGE` | ACTIVE | 리소스 404 |
+| 비동기 작업 취소 (v1의 TrashOperation에는 없음) | 본인 요청 **또는** `OPERATIONS_MANAGE` | ACTIVE | 리소스 404 |
 | GET `S/tags` | `SPACE_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
 | GET `T` | `SPACE_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
 | POST `S/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
@@ -171,7 +171,7 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 | POST `L/activate` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
 | DELETE `L` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
 
-본인 작업과 타인 작업의 구분은 Core use case에서 같은 Space의 실제 리소스를 조회한 뒤 판단한다. 조회/취소 공통 권한을 확정한 것이며, 실행 중 작업의 rollback·중단 방식이나 새로운 cancel endpoint를 이 계약만으로 암묵적으로 추가하지 않는다.
+본인 작업과 타인 작업의 구분은 Core use case에서 같은 Space의 실제 리소스를 조회한 뒤 판단한다. 조회/취소 공통 권한을 확정한 것이며, 실행 중 작업의 rollback·중단 방식이나 새로운 cancel endpoint를 이 계약만으로 암묵적으로 추가하지 않는다. v1의 TrashOperation은 취소를 두지 않는다. [Trash 유즈케이스](../../docs/use-cases/trash-use-cases.md#휴지통-기본값)
 
 계정·Session·개인 알림 API는 인증된 본인 범위, `/api/v2/admin/**`는 SYSTEM_ADMIN Session, 공개 Invite·Share·Download는 각 capability 계약을 따른다. 이 endpoint들은 Space OWNER/USER 표와 별도다.
 

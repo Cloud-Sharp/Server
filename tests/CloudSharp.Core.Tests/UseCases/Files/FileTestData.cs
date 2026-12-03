@@ -22,15 +22,17 @@ internal static class FileTestData
         FileScanStatus scanStatus = FileScanStatus.Pending,
         long mountId = MountId,
         string? checksum = Checksum,
-        DateTimeOffset? malwareReleasedAt = null)
+        DateTimeOffset? malwareReleasedAt = null,
+        long version = 19)
     {
-        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
+        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Restoring
+            or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         var file = File.Reconstitute(
             id, PublicId(450_000 + id), SpaceId, mountId, parent?.Folder.Id, ActorUserId,
             name, name.ToUpperInvariant(), "test-storage", $"objects/{id}",
             204800, "application/pdf", checksum, status, scanStatus, malwareReleasedAt,
             status == ContentLifecycleStatus.Active ? null : 900,
-            19, Now.AddDays(-3), Now.AddDays(-1),
+            version, Now.AddDays(-3), Now.AddDays(-1),
             wasTrashed ? Now.AddDays(-2) : null, status == ContentLifecycleStatus.Purged ? Now.AddDays(-1) : null);
         return new FileReadSnapshot(file, parent?.Folder.PublicId);
     }
