@@ -1,6 +1,6 @@
 # File 유즈케이스
 
-CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
+CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)의 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
 
 현재 Core에는 `File` 도메인 모델과 FL-01·FL-02 유즈케이스가 있다. 두 유즈케이스는 업무 로직·Query·Command·DTO·포트·테스트를 갖추고 API DI에 등록되어 있다. [선행 변경](#선행-변경)의 도메인·DTO·공용 지원 항목도 Core에 반영했다. 저장소와 endpoint, HTTP 오류 카탈로그 등록, `files` 스키마, `FILES_PREVIEW` 권한, FL-03~FL-08은 아직 없다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
 
@@ -19,6 +19,7 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 | `ACTIVE` | 200 | 표시 | 조상이 모두 `ACTIVE`이면 허용 | 조상이 모두 `ACTIVE`이면 악성 대응 단계로 판정 |
 | `TRASHING` | 200 | `lifecycleStatus`와 함께 표시 | 409 | 409 |
 | `TRASHED` | 200 | 표시하지 않음(휴지통 목록에서 조회) | 409 | 409 |
+| `RESTORING` | 200 | `lifecycleStatus`와 함께 표시 | 409 | 409 |
 | `PURGING`·`PURGED` | 404 | 표시하지 않음 | 404 | 404 |
 
 표의 409는 `FILE_INVALID_STATUS`다. 파일이 `ACTIVE`여도 조상 폴더 중 하나가 `ACTIVE`가 아니면 변경과 접근 판정은 같은 409를 반환한다. 상세와 목록은 파일 자신의 상태만 보여 준다.
@@ -38,7 +39,7 @@ CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바
 | FL-07 | 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | `SYSTEM_ADMIN`, 파일 `If-Match`, `reason` | 200, 해제된 관리자 상세와 ETag |
 | FL-08 | 스캔 중지 처리 (내부) | 없음. 스캔을 끄는 설정 변경 뒤 Worker | 시스템 | 대기 중인 검사 취소와 검사 상태 `SKIPPED` |
 
-파일 생성·삭제 endpoint는 두지 않는다. 파일은 Upload finalize로만 생기고, 휴지통 이동·복원·영구 삭제는 `S/trash-operations`로만 한다. 파일 복사와 버전 관리는 Production v1 범위 밖이다. 구현은 기획서 로드맵에 맞춘다. FL-01·FL-02는 Folder·File metadata(P2-02), FL-03은 다운로드(P2-06), FL-04~FL-08은 파일 검사·격리(P3-04)와 함께 진행한다.
+파일 생성·삭제 endpoint는 두지 않는다. 파일은 Upload finalize로만 생기고, 휴지통 이동·복원·영구 삭제는 `M/trash-operations`로만 한다. 파일 복사와 버전 관리는 Production v1 범위 밖이다. 구현은 기획서 로드맵에 맞춘다. FL-01·FL-02는 Folder·File metadata(P2-02), FL-03은 다운로드(P2-06), FL-04~FL-08은 파일 검사·격리(P3-04)와 함께 진행한다.
 
 ## 조회
 
@@ -78,7 +79,7 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 3. **처리 순서.** 대상 파일 조회(404) → `If-Match` 대조(412) → 대상 파일과 현재 조상의 `ACTIVE` 확인(409 `FILE_INVALID_STATUS`) → 부모를 보냈으면 목적지 폴더 조회(404)와 목적지·조상의 `ACTIVE` 확인(409 `FOLDER_INVALID_STATUS`) → 변경 여부 판단 → 이름 충돌 확인 → 도메인 행위 → 저장 순서로 처리한다.
    - 상태 오류 코드는 문제가 된 리소스를 가리킨다. 대상 파일 쪽이면 `FILE_INVALID_STATUS`, 목적지 폴더 쪽이면 `FOLDER_INVALID_STATUS`다. 파일 이동에는 순환 검사가 없다.
    - 악성 탐지 여부와 대응 단계는 변경을 막지 않는다. 탐지 파일도 이름을 바꾸거나 옮길 수 있으며, 접근 제한은 그대로 유지된다.
-4. **이름 충돌.** 목적지 위치에 비교 이름이 같은 (a) `ACTIVE`·`TRASHING` 파일·폴더나 (b) 만료 전 `ACTIVE` 업로드 예약이 있으면 409 `FILE_NAME_CONFLICT`다. 자기 자신은 제외하므로 대소문자만 바꾸는 변경은 성공한다. 저장 시 `ux_entries_parent_name_live` 위반(`CONTENT_NAME_CONFLICT`)도 같은 오류로 바꾼다. (b) 확인은 Upload 구현과 함께 연결한다.
+4. **이름 충돌.** 목적지 위치에 비교 이름이 같은 (a) `ACTIVE`·`TRASHING`·`RESTORING` 파일·폴더나 (b) 만료 전 `ACTIVE` 업로드 예약이 있으면 409 `FILE_NAME_CONFLICT`다. 자기 자신은 제외하므로 대소문자만 바꾸는 변경은 성공한다. 저장 시 `ux_entries_parent_name_live` 위반(`CONTENT_NAME_CONFLICT`)도 같은 오류로 바꾼다. (b) 확인은 Upload 구현과 함께 연결한다.
 5. **저장과 응답.** `File.UpdateNameAndParent`가 이름과 부모를 함께 검증하고, 실제로 바뀐 경우에만 버전과 `updatedAt`을 한 번 올린다. 조회 때 관찰한 버전을 낙관적 동시성 원본 값으로 저장한다. 이름과 위치가 그대로인 요청은 저장하지 않고 현재 ETag와 함께 200을 반환한다. 응답은 FL-01 형식이며, 미리보기·태그는 같은 트랜잭션에서 읽는다. 도메인의 `FileRenamed`·`FileMoved` 이벤트는 Outbox를 구현한 뒤 바뀐 항목마다 같은 트랜잭션에 기록한다.
 6. **확장자 정책.** 업로드에서 차단하는 확장자로 이름을 바꾸면 그 정책을 우회할 수 있다. 그래서 FL-02도 업로드 생성과 같은 파일명 안전 정책(`Policies/FileSafety`)을 최종 이름에 적용한다. 차단 목록과 오류 코드는 Upload 유즈케이스에서 정한다. 그 전까지 FL-02는 공통 이름 규칙만 적용한다.
 
@@ -123,7 +124,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 `MALWARE_SCAN` 분석을 완료하는 Worker 유즈케이스가 같은 트랜잭션에서 판정을 파일에 기록한다. 분석 완료, File 갱신, Outbox 기록은 함께 커밋되거나 함께 취소된다. [FileAnalysis 도메인](../../.llm/domains/file-analysis.md)
 
 - **판정 매핑.** 정상이면 `MarkScanPassed`, 재시도를 모두 소진한 기술적 실패이면 `MarkScanFailed`, 악성이면 `MarkScanMalicious`를 호출한다. 판정만 기록하고, 접근 제한은 FL-03이 현재 단계로 계산한다.
-- **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐으면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
+- **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`RESTORING`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐으면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
 - **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백하고, Worker가 같은 job을 다시 처리한다. 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
 - **버전.** 판정을 기록하면 파일 버전과 `updatedAt`이 오른다(현재 도메인 동작). 상세의 `scan`·`accessStatus`가 바뀌기 때문이다. 그래서 업로드 직후 받은 ETag로 변경을 보내면 412가 될 수 있다. 이때 클라이언트는 FL-01로 ETag를 다시 받는다.
 - **후속 처리.** `FileScanPassed`·`FileScanFailed`·`FileMalwareDetected` 이벤트를 Outbox에 기록한다. 탐지는 감사 이벤트와 알림(업로더, Space 소유자·관리자, 시스템 어드민)의 대상이다. 기존 grant와 공유 링크는 지우지 않아도 FL-03이 단계에 따라 거부한다.
@@ -167,10 +168,10 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 ## 생성·휴지통·전송과의 경계
 
 - **생성(Upload finalize).** finalize는 공유 잠금 안에서 대상 폴더와 조상이 `ACTIVE`인지, 이름이 충돌하지 않는지 확인한다. 그다음 `File.Create`에 Space·Mount·대상 폴더의 내부 ID, 업로드 요청자, 예약 이름, storage provider와 최종 key, 실제 크기, 서버가 판별한 MIME, 서버가 확인한 SHA-256(없으면 null), `IClock.UtcNow`를 넘긴다. 파일은 `ACTIVE` 상태, 해제 없음, 버전 1로 생기며, 검사 상태는 스캔이 켜져 있으면 `PENDING`, 꺼져 있으면 `SKIPPED`다. 같은 트랜잭션에서 예약 소비, Space 예약량의 사용량 전환, Upload 완료, `FileCreated` Outbox를 기록한다. 이 이벤트가 `MALWARE_SCAN`·`METADATA`·`THUMBNAIL` 분석 계획을 만든다. LLM 기반 `AI_METADATA` 분석은 v1에서 뺐다. 스캔이 꺼져 있으면 `MALWARE_SCAN`은 계획하지 않는다. [업로드 파이프라인](../../.llm/pipeline/upload.md)
-- **휴지통.** 단일 파일도 비동기 TrashOperation으로 처리한다.
+- **휴지통.** 단일 파일도 비동기 TrashOperation으로 처리하며 [Trash 유즈케이스](trash-use-cases.md)가 맡는다.
   - TRASH 요청은 대상과 조상이 `ACTIVE`인지 확인하고 `BeginTrash`로 즉시 `TRASHING`을 만든다. 이후 Worker가 `MarkTrashed`를 호출한다.
-  - RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 `Restore`하며 FL-02의 위치 확인과 이름 충돌 규칙을 그대로 쓴다. 원래 부모가 휴지통에 있으면 작업이 실패한다. 이름이 충돌해도 자동으로 바꾸지 않는다.
-  - 파일에는 하위 항목이 없으므로 파일 대상 요청은 공유 잠금으로 충분하다. Folder 문서의 배타 잠금은 폴더 대상에만 필요하다. 최종 잠금 방식은 Trash 유즈케이스에서 확정한다. [TrashOperation 도메인](../../.llm/domains/trash-operation.md)
+  - RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 복원한다. 요청에서 FL-02의 위치 확인과 이름 충돌 규칙을 그대로 쓰며, 원래 부모가 휴지통에 있으면 409 `FOLDER_INVALID_STATUS`, 이름이 충돌하면 자동으로 바꾸지 않고 409 `TRASH_RESTORE_NAME_CONFLICT`다. 통과하면 `BeginRestore`로 `RESTORING`을 만들고, Worker가 `MarkRestored`로 `ACTIVE`로 바꾼다.
+  - 파일에는 하위 항목이 없으므로 파일 대상 요청은 Mount 공유 잠금을 쓰며, 폴더 대상 요청의 배타 잠금과 직렬화된다. [TrashOperation 도메인](../../.llm/domains/trash-operation.md)
 - **영구 삭제.** PURGE 요청은 `BeginPurge`로 `PURGING`을 만든다. Worker는 저장소 객체와 썸네일 같은 파생 자산을 먼저 지우고(이미 없으면 성공으로 본다), 그다음 트랜잭션에서 `MarkPurged`와 Space 사용량 차감을 함께 기록한다. 삭제에 실패하면 파일은 `PURGING`에 남고, 작업은 `TRASH_STORAGE_DELETE_FAILED`로 실패해 재시도 대상이 된다. Mount·Space 사용량은 `PURGED`가 될 때까지 휴지통 파일의 크기를 포함한다. 대상 공유 링크는 폐기하고, 메타데이터 행은 `purged_at`에서 30일 뒤 정리한다.
 - **다운로드.** Download 유즈케이스가 맡으며 FL-03을 다음과 같이 사용한다. [다운로드 파이프라인](../../.llm/pipeline/download.md) · [DownloadGrant 도메인](../../.llm/domains/download-grant.md)
   - 발급(`POST F/download-grants`, `FILES_DOWNLOAD`)은 FL-03, 저장소 객체 존재 확인, Redis grant 저장 순서로 처리한다. 미해제 탐지 파일을 허용하면 응답에 경고를 담는다. 서버는 사용자 확인을 요구하지 않으며, 경고 창은 클라이언트에 권장한다.
@@ -237,11 +238,11 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
 
 - **상세.** `PURGING`·`PURGED` 파일의 404와 `TRASHED` 파일의 200을 확인한다. 다른 Mount의 파일과 파일 자리에 넣은 폴더 PublicId는 404다. checksum의 hex→base64url 변환과 null 처리, 버전으로 만든 ETag도 확인한다. `accessStatus`가 대응 단계와 해제 여부로 계산되는지, 해제된 탐지 파일이 `MALICIOUS`·`AVAILABLE`로 보이는지 확인한다. `ancestors`가 최상위부터 부모까지의 순서인지, 최상위 파일은 빈 배열인지, FL-02로 옮긴 뒤에는 새 위치의 사슬인지 확인한다.
 - **projection.** 휴지통 파일과 `RESTRICT`·`QUARANTINE` 단계의 미해제 탐지 파일은 `BLOCKED`이고 `thumbnailAvailable`이 false다. `WARN` 단계에서는 탐지 파일도 정상 표시한다. 분석 전 파일의 `PENDING`, 태그의 정렬, 상세와 목록의 계산 결과 일치를 확인한다.
-- **변경.** 이름과 부모를 함께 바꿔도 버전은 1만 오른다. 대소문자만 바꾸는 이름 변경은 성공한다. 파일·폴더 교차 이름 충돌, `TRASHING` 항목의 이름 점유와 `TRASHED` 항목의 이름 해제, 만료 전 예약과의 충돌을 검증한다.
+- **변경.** 이름과 부모를 함께 바꿔도 버전은 1만 오른다. 대소문자만 바꾸는 이름 변경은 성공한다. 파일·폴더 교차 이름 충돌, `TRASHING`·`RESTORING` 항목의 이름 점유와 `TRASHED` 항목의 이름 해제, 만료 전 예약과의 충돌을 검증한다.
   - 다른 Mount의 폴더나 파일 PublicId를 부모로 지정하면 404다. `TRASHING` 조상 아래의 대상 파일은 `FILE_INVALID_STATUS`, `TRASHING` 목적지는 `FOLDER_INVALID_STATUS`다.
   - 탐지 파일의 변경 성공, storage key와 `mimeType` 불변, 변경 없는 요청의 저장 생략과 같은 ETag 반환도 확인한다.
 - **동시성.** 오래된 `If-Match`와 검사 판정 기록 이전의 ETag는 412다. 서로 다른 파일을 같은 위치에 같은 이름으로 동시에 옮기면 하나만 성공한다. 목적지 폴더의 휴지통 요청이나 Mount 보관과 경합한 이동은 한쪽으로 직렬화되며, 휴지통 트리 아래에 `ACTIVE` 파일이 남지 않는다.
-- **접근 판정.** 세 단계와 네 용도의 모든 조합과 해제된 파일의 허용을 확인한다. `WARN`·`RESTRICT` 단계의 다운로드는 사용자 확인 없이 경고와 함께 허용된다. 스캔이 꺼져 있으면 탐지 파일도 제한하지 않는다. `PENDING`·`PASSED`·`FAILED`·`SKIPPED`는 허용하고, `TRASHING`·`TRASHED` 파일과 `TRASHING` 조상 아래 파일은 `FILE_INVALID_STATUS`, `PURGING`·`PURGED`는 404다. 보관된 Space·Mount에서도 판정한다. grant를 발급한 뒤 탐지, 단계 상향, 휴지통 요청이 생기면 다음 Range 요청부터 거부하는지 확인한다. 단계를 바꾸면 캐시 TTL이 지난 뒤 이미 탐지된 파일의 판정과 표시에도 새 단계가 적용되는지 확인한다.
+- **접근 판정.** 세 단계와 네 용도의 모든 조합과 해제된 파일의 허용을 확인한다. `WARN`·`RESTRICT` 단계의 다운로드는 사용자 확인 없이 경고와 함께 허용된다. 스캔이 꺼져 있으면 탐지 파일도 제한하지 않는다. `PENDING`·`PASSED`·`FAILED`·`SKIPPED`는 허용하고, `TRASHING`·`TRASHED`·`RESTORING` 파일과 그런 조상 아래 파일은 `FILE_INVALID_STATUS`, `PURGING`·`PURGED`는 404다. 보관된 Space·Mount에서도 판정한다. grant를 발급한 뒤 탐지, 단계 상향, 휴지통 요청이 생기면 다음 Range 요청부터 거부하는지 확인한다. 단계를 바꾸면 캐시 TTL이 지난 뒤 이미 탐지된 파일의 판정과 표시에도 새 단계가 적용되는지 확인한다.
 - **검사와 재검사.** 판정이 `PENDING`에서만 기록되는지, 탐지가 Outbox와 같은 트랜잭션에 기록되는지 검증한다. 휴지통 상태 파일에도 기록되어 복원 뒤에도 판정이 유지되는지, `PURGED` 파일은 바꾸지 않는지, 버전 충돌 시 롤백 후 재처리되는지도 확인한다. 재검사는 `FAILED`에서만 `PENDING`으로 되돌리며, 재검사 중에는 접근을 허용한다.
 - **스캔 끄기.** 스캔이 꺼져 있으면 새 파일은 `SKIPPED`로 생기고 `MALWARE_SCAN`을 계획하지 않는다. 스캔을 끄면 그 전에 계획된 대기·진행 중 검사가 취소되어 파일이 `SKIPPED`가 되고, 늦게 끝난 검사는 파일을 바꾸지 않는다. 꺼져 있는 동안 탐지 파일은 제한하지 않으며, 다시 켜면 제한이 돌아오고 새 파일만 검사한다.
 - **관리자.** `SYSTEM_ADMIN`이 아닌 요청은 거부한다. 해제의 사유 필수·`If-Match`·감사 기록, `MALICIOUS`가 아닌 파일의 409, 이미 해제된 파일의 200을 확인한다.

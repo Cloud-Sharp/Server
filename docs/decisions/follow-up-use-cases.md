@@ -60,5 +60,6 @@ MCP 검색 호출을 AuditEvent로 남길지는 아직 정하지 않았다. [Con
   - 사용자명 로그인, 이메일·사용자명 변경. [로그인 API](../../.llm/api/auth-users.md#3-로그인과-로그아웃) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필)
   - 사용자 정의 Role. [Space Role 설계](../../.llm/domains/space-role.md#목적과-책임)
   - 파일 복사와 버전 관리. [File 유즈케이스](../use-cases/file-use-cases.md#유즈케이스-목록) · [v1 제외 범위](../project-overview.md#32-production-v1-제외-범위)
-- **아직 정하지 않은 동작.** 각 문서의 "추가로 정할 항목"에 있다. [Tag](../use-cases/tag-use-cases.md#추가로-정할-항목) · [File](../use-cases/file-use-cases.md#추가로-정할-항목) · [Folder](../use-cases/folder-use-cases.md#추가로-정할-항목) · [Content](../use-cases/content-use-cases.md#추가로-정할-항목) · [Space](../use-cases/space-use-cases.md#api-계약에서-추가로-정할-항목)
-- **유즈케이스 문서가 없는 v1 영역.** 업로드, 다운로드, 휴지통, 공유, 파일 분석, 알림, 관리자 기능은 문서가 아직 없을 뿐 로드맵의 v1 작업이다. 다른 문서가 이 영역으로 넘긴 결정은 해당 유즈케이스를 설계할 때 정한다.
+  - TrashOperation 취소. 휴지통 이동은 끝난 뒤 복원으로, 복원은 끝난 뒤 휴지통 이동으로 되돌리며 영구 삭제는 되돌리지 않는다. [Trash 기본값](../use-cases/trash-use-cases.md#휴지통-기본값)
+- **아직 정하지 않은 동작.** 각 문서의 "추가로 정할 항목"에 있다. [Tag](../use-cases/tag-use-cases.md#추가로-정할-항목) · [File](../use-cases/file-use-cases.md#추가로-정할-항목) · [Folder](../use-cases/folder-use-cases.md#추가로-정할-항목) · [Content](../use-cases/content-use-cases.md#추가로-정할-항목) · [Trash](../use-cases/trash-use-cases.md#추가로-정할-항목) · [Space](../use-cases/space-use-cases.md#api-계약에서-추가로-정할-항목)
+- **유즈케이스 문서가 없는 v1 영역.** 업로드, 다운로드, 공유, 파일 분석, 알림, 관리자 기능은 문서가 아직 없을 뿐 로드맵의 v1 작업이다. 다른 문서가 이 영역으로 넘긴 결정은 해당 유즈케이스를 설계할 때 정한다.
