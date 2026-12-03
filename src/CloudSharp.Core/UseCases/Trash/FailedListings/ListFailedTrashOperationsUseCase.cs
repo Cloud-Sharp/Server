@@ -1,3 +1,4 @@
+using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using FluentResults;
@@ -7,6 +8,15 @@ namespace CloudSharp.Core.UseCases.Trash.FailedListings;
 public sealed class ListFailedTrashOperationsUseCase
     : IUseCase<ListFailedTrashOperationsQuery, AdminTrashOperationPageDto>
 {
+    private ITrashOperationReader OperationReader { get; } = null!;
+
+    public ListFailedTrashOperationsUseCase() { }
+
+    internal ListFailedTrashOperationsUseCase(ITrashOperationReader operationReader)
+    {
+        OperationReader = operationReader;
+    }
+
     public Task<Result<AdminTrashOperationPageDto>> ExecuteAsync(
         ListFailedTrashOperationsQuery query,
         CancellationToken cancellationToken = default)

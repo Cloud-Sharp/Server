@@ -7,4 +7,5 @@ public enum ContentLifecycleStatus
     Trashed,
     Purging,
     Purged,
+    Restoring,
 }

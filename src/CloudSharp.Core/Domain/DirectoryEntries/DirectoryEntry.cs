@@ -75,7 +75,8 @@ internal sealed class DirectoryEntry
             throw new ArgumentException("Directory entry names must not be blank.");
         }
 
-        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
+        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Restoring
+            or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         if (!Enum.IsDefined(status) || wasTrashed != trashedAt.HasValue
             || (status == ContentLifecycleStatus.Purged) != purgedAt.HasValue)
         {

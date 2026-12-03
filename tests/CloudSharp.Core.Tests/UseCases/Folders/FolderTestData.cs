@@ -51,7 +51,8 @@ internal static class FolderTestData
         long mountId = MountId,
         long spaceId = SpaceId)
     {
-        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
+        var wasTrashed = status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Restoring
+            or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
         var folder = Folder.Reconstitute(
             id, PublicId(400_000 + id), spaceId, mountId, parent?.Folder.Id, Actor().UserId,
             name, name.ToUpperInvariant(), status, status == ContentLifecycleStatus.Active ? null : 900,

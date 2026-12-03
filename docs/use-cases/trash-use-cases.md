@@ -162,7 +162,7 @@ stateDiagram-v2
    - 이미 목표 상태인 항목은 건너뛴다. 처리 대상이 상태와 작업 참조로 정해지므로, cursor를 잃거나 Worker가 중간에 멈춰도 다시 읽으면 같은 결과가 된다. cursor에는 다시 시작할 탐색 위치(예: 깊이 우선 탐색의 폴더별 마지막 처리 ID)를 담으며, 형식은 Repository 설계에서 정한다.
    - batch와 조회는 Mount 행을 잠그지 않는다. 루트의 중간 상태가 하위의 사용자 쓰기와 새 작업을 막고, 2단계의 대기가 앞선 작업과 겹치지 않게 한다(기본값 2). 조상 폴더의 이름 변경·이동은 허용되며, 트리가 함께 움직이므로 처리에 영향이 없다.
 6. **완료.** 하위 처리가 끝나면 한 트랜잭션에서 루트를 최종 상태로 바꾸고, 작업을 `Complete`하고, 완료 이벤트를 기록한다. 루트를 마지막에 바꿔야 처리하는 동안 트리가 막힌다.
-7. **실패.** 처리 중 오류는 별도 트랜잭션에서 `Fail(오류 코드)`로 기록하고 TR-08이 재시도한다. 마지막 시도가 실패하면 `TRASH_RETRY_EXHAUSTED`를 남기고, 원래 원인을 Error 수준의 구조화 로그와 지표로 남겨 경보에 걸리게 한다(기본값 17). 루트는 중간 상태에 남아 트리를 계속 막으며, 관리자가 원인을 고친 뒤 TR-11로 다시 시작한다.
+7. **실패.** 처리 중 오류는 별도 트랜잭션에서 `Fail(오류 코드)`로 기록하고 TR-08이 재시도한다. 실패를 기록하면 유즈케이스는 성공으로 끝나고, 결과에 작업 상태와 이번 처리의 원래 원인을 담는다. 시도 수가 최대 시도 수(Worker 설정)에 이른 처리가 실패하면 `TRASH_RETRY_EXHAUSTED`를 남기고, Worker 호스트가 결과의 원래 원인을 Error 수준의 구조화 로그와 지표로 남겨 경보에 걸리게 한다(기본값 17). 루트는 중간 상태에 남아 트리를 계속 막으며, 관리자가 원인을 고친 뒤 TR-11로 다시 시작한다.
 8. **Space·Mount 상태.** 접수된 작업은 그 뒤 Space·Mount가 보관되어도 끝까지 처리한다(기본값 12). Space 삭제 흐름과의 순서는 [Space 삭제 완료](../decisions/follow-up-use-cases.md#유즈케이스)를 설계할 때 정하며, 그때까지는 Space 상태와 관계없이 처리한다.
 
 ### TRASH
@@ -208,6 +208,7 @@ stateDiagram-v2
 - 작업 행은 `COMPLETED`이고 끝난 지 14일이 지났으며, 참조하는 항목이 없거나 `PURGED` 항목만 참조할 때 지운다. `PURGED` 항목의 참조는 null로 바꾼 뒤 지운다(기본값 15).
   - `TRASHED`·`RESTORING` 항목이 참조하는 작업은 지우지 않는다. 휴지통 루트 판별과 복원 범위가 이 참조를 쓴다.
   - `FAILED` 작업은 루트가 중간 상태에 남아 있으므로 지우지 않는다. 지우면 그 트리를 품은 뒤 작업이 기다리지 않고 처리를 시작한다.
+- 같은 실행에서는 작업 행을 먼저 정리하고 메타데이터를 지운다. 항목을 대상으로 한 작업 행이 남아 있으면 RESTRICT 외래 키 때문에 그 항목을 지울 수 없다.
 - 대상이 영구 삭제된 공유 링크 행의 정리 시점은 Share 설계에서 맞춘다. [전송·공유 테이블](../../.llm/database/transfer-sharing.md#트랜잭션과-삭제)
 
 ## 관리자 조회와 재시작 (TR-10·11)
@@ -287,6 +288,7 @@ stateDiagram-v2
 - `TrashOperationDto`는 TR-05 응답 필드를, `TrashItemDto`는 TR-01 항목 필드를 담는다. `Ancestors`는 Folder 상세와 같은 `ContentAncestorDto` 목록이다. API는 `operationType` 값에 따라 세 요청 유즈케이스 중 하나를 부른다.
 - TR-01~05와 TR-10·11은 `UseCases/Trash` 아래에 두고 `AddTrashServices`에서 `AddLoggedUseCase`로 등록한다. `Admin`은 File 유즈케이스에서 정한 관리자 context다. TR-06~09는 Worker 호스트의 handler가 부르는 유즈케이스로 두고 API DI에 등록하지 않는다. `.llm`의 `ITrashUseCases` 묶음 인터페이스 대신 유즈케이스별 `IUseCase<TInput, TOutput>` 계약을 따른다.
 - `TrashOperation` 도메인은 `.llm` 설계의 `Start`·`Advance`·`Complete`·`Fail`·`Retry`를 둔다. `Start`는 `PENDING`이나 lease가 끝난 `PROCESSING`에서만 허용하고 시도 수를 올린다. `Advance`는 `PROCESSING`에서 cursor와 처리 수를 갱신하며 처리 수는 줄지 않는다. `Complete`는 `lastErrorCode`를 지운다(기본값 10).
+- TR-06은 lease 길이와 최대 시도 수(Worker 설정)를 받고, 결과로 작업 상태, `lastErrorCode`, 이번 처리의 실패 원인을 돌려준다.
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다. 잠금과 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
 
@@ -298,7 +300,7 @@ stateDiagram-v2
 | `ITrashTreeReader` | 작업 유형별 규칙으로 다음 batch의 하위 항목을 `File`·`Folder` snapshot과 버전으로 읽고 다음 cursor를 돌려준다. |
 | `ITrashRetentionReader` | 보존 기간이 지난 휴지통 루트를 오래된 순서로 batch로 읽는다. `DELETING`·`DELETED` Space는 뺀다. |
 | `ITrashMaintenanceReader` | 재시도할 `FAILED` 작업, lease가 끝난 작업, 오래 `PENDING`인 작업을 읽는다. |
-| `IPurgedContentCleaner` | TR-09의 hard delete를 FK 순서대로 집합 단위로 처리한다. |
+| `IPurgedContentCleaner` | TR-09의 hard delete를 FK 순서대로 집합 단위로 처리한다. 작업 행 정리를 메타데이터 정리보다 먼저 호출한다. |
 | 저장소 삭제 포트 | 저장소 객체와 파생 자산을 지운다. 없는 객체는 성공이다. 기획서 storage port의 "객체 삭제"다. |
 | 공유 링크 폐기 포트 | 대상이 지정 항목인 공유 링크의 폐기를 등록한다. ShareLink 구현 뒤 연결한다. |
 | `TrashRetentionPolicy` | 배포 설정의 보존 기간을 받아 `purgeEligibleAt`과 TR-07·TR-09의 기준 시각을 계산한다(`Policies/Retention`). |

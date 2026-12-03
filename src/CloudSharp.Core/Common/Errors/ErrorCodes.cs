@@ -181,7 +181,12 @@ public static class ErrorCodes
 
     public static class Trash
     {
+        public const string InvalidState = "TRASH_INVALID_STATE";
+        public const string OperationConflict = "TRASH_OPERATION_CONFLICT";
         public const string OperationPublicIdInvalid = "TRASH_OPERATION_PUBLIC_ID_INVALID";
+        public const string RestoreNameConflict = "TRASH_RESTORE_NAME_CONFLICT";
+        public const string RetryExhausted = "TRASH_RETRY_EXHAUSTED";
+        public const string StorageDeleteFailed = "TRASH_STORAGE_DELETE_FAILED";
         public const string TargetTypeInvalid = "TRASH_TARGET_TYPE_INVALID";
         public const string WorkerIdInvalid = "TRASH_WORKER_ID_INVALID";
     }
