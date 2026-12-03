@@ -38,6 +38,12 @@ public static class ErrorCodes
         public const string SpacePermissionDenied = "AUTH_SPACE_PERMISSION_DENIED";
     }
 
+    public static class Admin
+    {
+        public const string AuthorizationContextRequired = "ADMIN_AUTHORIZATION_CONTEXT_REQUIRED";
+        public const string ReasonRequired = "ADMIN_REASON_REQUIRED";
+    }
+
     public static class User
     {
         public const string InvalidEmail = "USER_INVALID_EMAIL";
@@ -171,6 +177,13 @@ public static class ErrorCodes
         public const string NameConflict = "FILE_NAME_CONFLICT";
         public const string Quarantined = "FILE_QUARANTINED";
         public const string StorageInvalid = "FILE_STORAGE_INVALID";
+    }
+
+    public static class Trash
+    {
+        public const string OperationPublicIdInvalid = "TRASH_OPERATION_PUBLIC_ID_INVALID";
+        public const string TargetTypeInvalid = "TRASH_TARGET_TYPE_INVALID";
+        public const string WorkerIdInvalid = "TRASH_WORKER_ID_INVALID";
     }
 
     public static class Tag
