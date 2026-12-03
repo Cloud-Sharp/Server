@@ -234,7 +234,6 @@ public class ProcessTrashOperationUseCaseTests
             Attempt = 1,
             WorkerId = completed ? null : "other-worker",
             LeaseExpiresAt = completed ? null : Now + LeaseDuration,
-            CompletedAt = completed ? Now.AddMinutes(-1) : null,
         };
         harness.Operations.Seed(operation);
         var ports = new WorkerPorts(harness);

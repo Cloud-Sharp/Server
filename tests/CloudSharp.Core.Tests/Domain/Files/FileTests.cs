@@ -203,6 +203,33 @@ public sealed class FileTests
         });
     }
 
+    [Test]
+    public void MarkRestored_ShouldClearTrashStateAndKeepFileMetadata()
+    {
+        // Arrange
+        var file = CreatedFile();
+        Assert.That(file.MarkScanMalicious(Now.AddMinutes(1)).IsSuccess, Is.True);
+        Assert.That(file.BeginTrash(5, Now.AddMinutes(2)).IsSuccess, Is.True);
+        Assert.That(file.MarkTrashed(Now.AddMinutes(3)).IsSuccess, Is.True);
+        Assert.That(file.BeginRestore(6, name: null, Now.AddMinutes(4)).IsSuccess, Is.True);
+        var restoredAt = Now.AddMinutes(5);
+
+        // Act
+        var result = file.MarkRestored(restoredAt);
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(file.LifecycleStatus, Is.EqualTo(ContentLifecycleStatus.Active));
+        Assert.That(file.ParentFolderId, Is.EqualTo(6));
+        Assert.That(file.Name, Is.EqualTo("notes.txt"));
+        Assert.That(file.StorageObjectKey, Is.EqualTo("objects/4"));
+        Assert.That(file.ScanStatus, Is.EqualTo(FileScanStatus.Malicious));
+        Assert.That(file.TrashOperationId, Is.Null);
+        Assert.That(file.TrashedAt, Is.Null);
+        Assert.That(file.Version, Is.EqualTo(6));
+        Assert.That(file.UpdatedAt, Is.EqualTo(restoredAt));
+    }
+
     [TestCase(FileScanStatus.Passed)]
     [TestCase(FileScanStatus.Failed)]
     [TestCase(FileScanStatus.Malicious)]

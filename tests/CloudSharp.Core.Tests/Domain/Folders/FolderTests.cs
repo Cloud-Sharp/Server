@@ -49,6 +49,69 @@ public sealed class FolderTests
     }
 
     [Test]
+    public void BeginRestore_ShouldReserveDestinationAndKeepTrashState()
+    {
+        // Arrange
+        var folder = Folder.Create(1, 2, 3, 4, "Reports", Now).Value;
+        var trashedAt = Now.AddMinutes(2);
+        Assert.That(folder.BeginTrash(5, Now.AddMinutes(1)).IsSuccess, Is.True);
+        Assert.That(folder.MarkTrashed(trashedAt).IsSuccess, Is.True);
+        var restoringAt = Now.AddMinutes(3);
+
+        // Act
+        var result = folder.BeginRestore(null, " Annual Reports ", restoringAt);
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(folder.Status, Is.EqualTo(ContentLifecycleStatus.Restoring));
+        Assert.That(folder.ParentFolderId, Is.Null);
+        Assert.That(folder.Name, Is.EqualTo("Annual Reports"));
+        Assert.That(folder.NormalizedName, Is.EqualTo("ANNUAL REPORTS"));
+        Assert.That(folder.TrashOperationId, Is.EqualTo(5));
+        Assert.That(folder.TrashedAt, Is.EqualTo(trashedAt));
+        Assert.That(folder.Version, Is.EqualTo(4));
+        Assert.That(folder.UpdatedAt, Is.EqualTo(restoringAt));
+    }
+
+    [Test]
+    public void BeginRestore_ShouldRejectSelfParentWithoutChangingTrashState()
+    {
+        // Arrange
+        var folder = Folder.Reconstitute(
+            3, Guid.CreateVersion7(Now), 1, 2, null, 4, "Reports", "REPORTS",
+            ContentLifecycleStatus.Trashed, 5, 7, Now, Now.AddMinutes(1), Now.AddMinutes(1), null);
+
+        // Act
+        var result = folder.BeginRestore(folder.Id, "New name", Now.AddMinutes(2));
+
+        // Assert
+        Assert.That(result.IsFailed, Is.True);
+        Assert.That(result.Errors.Single().Metadata[CloudSharpError.ErrorCodeMetadataKey], Is.EqualTo(ErrorCodes.Folder.Cycle));
+        Assert.That(folder.Status, Is.EqualTo(ContentLifecycleStatus.Trashed));
+        Assert.That(folder.ParentFolderId, Is.Null);
+        Assert.That(folder.Name, Is.EqualTo("Reports"));
+        Assert.That(folder.Version, Is.EqualTo(7));
+    }
+
+    [Test]
+    public void BeginRestore_ShouldKeepOmittedNameExactlyAsStored()
+    {
+        // Arrange
+        var folder = Folder.Reconstitute(
+            3, Guid.CreateVersion7(Now), 1, 2, null, 4, " Reports ", " REPORTS ",
+            ContentLifecycleStatus.Trashed, 5, 7, Now, Now.AddMinutes(1), Now.AddMinutes(1), null);
+
+        // Act
+        var result = folder.BeginRestore(8, name: null, Now.AddMinutes(2));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(folder.ParentFolderId, Is.EqualTo(8));
+        Assert.That(folder.Name, Is.EqualTo(" Reports "));
+        Assert.That(folder.NormalizedName, Is.EqualTo(" REPORTS "));
+    }
+
+    [Test]
     public void MoveTo_ShouldRejectSelfParent()
     {
         var folder = Folder.Reconstitute(

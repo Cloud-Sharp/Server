@@ -45,5 +45,12 @@ internal static class TrashTestData
         long id = ExistingOperationId,
         long? requestedByUserId = ActorUserId) =>
         new(id, PublicId(700_000 + id), SpaceId, FolderTestData.MountId, requestedByUserId,
-            type, targetEntryId, target, status, 0, 0, null, Now.AddHours(-1), Now.AddMinutes(-10));
+            type, targetEntryId, target, status, 0, status == TrashOperationStatus.Pending ? 0 : 1,
+            null, Now.AddHours(-1), Now.AddMinutes(-10))
+        {
+            StartedAt = status == TrashOperationStatus.Pending ? null : Now.AddMinutes(-20),
+            CompletedAt = status is TrashOperationStatus.Failed or TrashOperationStatus.Completed ? Now.AddMinutes(-10) : null,
+            WorkerId = status == TrashOperationStatus.Processing ? "active-worker" : null,
+            LeaseExpiresAt = status == TrashOperationStatus.Processing ? Now.AddMinutes(1) : null,
+        };
 }

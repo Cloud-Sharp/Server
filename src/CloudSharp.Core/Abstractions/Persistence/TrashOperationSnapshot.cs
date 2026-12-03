@@ -1,4 +1,5 @@
 using CloudSharp.Core.Domain.TrashOperations;
+using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Trash;
 
 namespace CloudSharp.Core.Abstractions.Persistence;
@@ -25,4 +26,43 @@ public sealed record TrashOperationSnapshot(
     public string? Cursor { get; init; }
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; init; }
+
+    public TrashOperation ToDomain()
+    {
+        ArgumentNullException.ThrowIfNull(Target);
+        var targetType = Target.Type switch
+        {
+            ContentEntryType.Folder => TrashOperationTargetType.Folder,
+            ContentEntryType.File => TrashOperationTargetType.File,
+            _ => throw new ArgumentOutOfRangeException(nameof(Target), "Unsupported trash operation target type."),
+        };
+        return TrashOperation.Reconstitute(
+            Id, PublicId, SpaceId, MountId, RequestedByUserId, OperationType,
+            new TrashOperationTarget(TargetEntryId, targetType, Target.PublicId), Status,
+            Cursor, ProcessedCount, Attempt, WorkerId, LeaseExpiresAt, LastErrorCode,
+            CreatedAt, UpdatedAt, StartedAt, CompletedAt);
+    }
+
+    public static TrashOperationSnapshot FromDomain(TrashOperation operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        var targetType = operation.RootTarget.Type switch
+        {
+            TrashOperationTargetType.Folder => ContentEntryType.Folder,
+            TrashOperationTargetType.File => ContentEntryType.File,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation), "Unsupported trash operation target type."),
+        };
+        return new TrashOperationSnapshot(
+            operation.Id, operation.PublicId, operation.SpaceId, operation.MountId, operation.RequestedByUserId,
+            operation.OperationType, operation.RootTarget.EntryId, new TrashTarget(targetType, operation.RootTarget.PublicId),
+            operation.Status, operation.ProcessedCount, operation.Attempt, operation.LastErrorCode,
+            operation.CreatedAt, operation.UpdatedAt)
+        {
+            WorkerId = operation.WorkerId,
+            LeaseExpiresAt = operation.LeaseExpiresAt,
+            Cursor = operation.Cursor,
+            StartedAt = operation.StartedAt,
+            CompletedAt = operation.CompletedAt,
+        };
+    }
 }
