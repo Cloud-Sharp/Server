@@ -58,4 +58,7 @@ public enum SpacePermission
     /// Mount를 목록·상세에서 보고 그 안에서 활동한다. 최종 값이 없으면 해당 Mount의 다른 권한도 모두 무효다.
     /// </summary>
     MountView = 15,
+
+    /// <summary>파일 원문 인라인 미리보기.</summary>
+    FilesPreview = 16,
 }

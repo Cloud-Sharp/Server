@@ -15,6 +15,7 @@ public sealed class MountEntityMappingTests
     private const long FilesDownloadBit = 1L << 4;
     private const long MountManageBit = 1L << 13;
     private const long MountViewBit = 1L << 14;
+    private const long FilesPreviewBit = 1L << 15;
     private static readonly Guid PublicId = new("019a9808-68b2-7000-8000-000000000002");
     private static readonly DateTimeOffset CreatedAt = new(2026, 11, 26, 1, 2, 3, TimeSpan.Zero);
     private static readonly DateTimeOffset UpdatedAt = CreatedAt.AddHours(2);
@@ -107,6 +108,7 @@ public sealed class MountEntityMappingTests
     [TestCase(SpacePermission.FilesRead, FilesReadBit)]
     [TestCase(SpacePermission.FilesWrite, FilesWriteBit)]
     [TestCase(SpacePermission.FilesDownload, FilesDownloadBit)]
+    [TestCase(SpacePermission.FilesPreview, FilesPreviewBit)]
     public void OverwriteEntities_ShouldUseSpacePermissionBitsForAllowAndDeny(
         SpacePermission permission,
         long expectedMask)

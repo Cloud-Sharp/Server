@@ -16,6 +16,7 @@ public class MountPermissionPolicyTests
         SpacePermission.MountView,
         SpacePermission.FilesRead,
         SpacePermission.FilesDownload,
+        SpacePermission.FilesPreview,
     ];
 
     [Test]
@@ -32,6 +33,7 @@ public class MountPermissionPolicyTests
             SpacePermission.MountView,
             SpacePermission.FilesRead,
             SpacePermission.FilesDownload,
+            SpacePermission.FilesPreview,
         }));
     }
 
@@ -81,7 +83,7 @@ public class MountPermissionPolicyTests
 
         var evaluation = MountPermissionPolicy.Evaluate(Member(actor, [denying, allowing]), actor.UserId, mount);
 
-        // FilesRead stays denied; FilesDownload is allowed by another role but then removed by the implicit read rule.
+        // The implicit read rule removes download and preview after the role overwrites.
         Assert.That(evaluation.Permissions, Is.EquivalentTo(new[] { SpacePermission.MountView }));
     }
 
@@ -104,9 +106,11 @@ public class MountPermissionPolicyTests
         Assert.That(evaluation.Permissions, Does.Contain(SpacePermission.FilesWrite));
     }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public void Evaluate_ShouldApplyUserOverwriteAfterRoleOverwrites(bool userAllows)
+    [TestCase(SpacePermission.FilesWrite, true)]
+    [TestCase(SpacePermission.FilesWrite, false)]
+    [TestCase(SpacePermission.FilesPreview, true)]
+    [TestCase(SpacePermission.FilesPreview, false)]
+    public void Evaluate_ShouldApplyUserOverwriteAfterRoleOverwrites(SpacePermission permission, bool userAllows)
     {
         var actor = Actor();
         var role = Role(18, permissions: ViewerBase);
@@ -117,18 +121,18 @@ public class MountPermissionPolicyTests
                 Overwrite(
                     MountOverwriteTargetType.Role,
                     role.Id,
-                    allow: userAllows ? [] : [SpacePermission.FilesWrite],
-                    deny: userAllows ? [SpacePermission.FilesWrite] : []),
+                    allow: userAllows ? [] : [permission],
+                    deny: userAllows ? [permission] : []),
                 Overwrite(
                     MountOverwriteTargetType.User,
                     actor.UserId,
-                    allow: userAllows ? [SpacePermission.FilesWrite] : [],
-                    deny: userAllows ? [] : [SpacePermission.FilesWrite]),
+                    allow: userAllows ? [permission] : [],
+                    deny: userAllows ? [] : [permission]),
             ]);
 
         var evaluation = MountPermissionPolicy.Evaluate(Member(actor, [role]), actor.UserId, mount);
 
-        Assert.That(evaluation.Permissions.Contains(SpacePermission.FilesWrite), Is.EqualTo(userAllows));
+        Assert.That(evaluation.Permissions.Contains(permission), Is.EqualTo(userAllows));
     }
 
     [Test]
@@ -148,6 +152,7 @@ public class MountPermissionPolicyTests
             SpacePermission.MountView,
             SpacePermission.FilesRead,
             SpacePermission.FilesDownload,
+            SpacePermission.FilesPreview,
         }));
         Assert.That(evaluation.Sources.Select(source => source.SourceType), Is.EqualTo(new[]
         {
@@ -172,7 +177,7 @@ public class MountPermissionPolicyTests
     }
 
     [Test]
-    public void Evaluate_ShouldRemoveDownloadAndWriteWithoutFilesRead()
+    public void Evaluate_ShouldRemoveDownloadPreviewAndWriteWithoutFilesRead()
     {
         var actor = Actor();
         var role = Role(21, permissions: [.. ViewerBase, SpacePermission.FilesWrite, SpacePermission.MountManage]);
@@ -210,6 +215,7 @@ public class MountPermissionPolicyTests
             SpacePermission.MountManage,
             SpacePermission.FilesRead,
             SpacePermission.FilesDownload,
+            SpacePermission.FilesPreview,
             SpacePermission.FilesWrite,
         }));
     }
@@ -231,6 +237,7 @@ public class MountPermissionPolicyTests
             SpacePermission.MountManage,
             SpacePermission.FilesRead,
             SpacePermission.FilesDownload,
+            SpacePermission.FilesPreview,
         }));
     }
 

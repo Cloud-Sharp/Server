@@ -11,6 +11,7 @@ public class SpacePermissionCodesTests
     [TestCase(SpacePermission.FilesRead, "FILES_READ")]
     [TestCase(SpacePermission.FilesWrite, "FILES_WRITE")]
     [TestCase(SpacePermission.FilesDownload, "FILES_DOWNLOAD")]
+    [TestCase(SpacePermission.FilesPreview, "FILES_PREVIEW")]
     [TestCase(SpacePermission.SharesView, "SHARES_VIEW")]
     [TestCase(SpacePermission.SharesManage, "SHARES_MANAGE")]
     [TestCase(SpacePermission.TagsManage, "TAGS_MANAGE")]
@@ -60,7 +61,7 @@ public class SpacePermissionCodesTests
 
     [TestCase(0)]
     [TestCase(-1)]
-    [TestCase(16)]
+    [TestCase(17)]
     [TestCase(999)]
     public void Get_ShouldThrowForUndefinedValue(int undefinedValue)
     {

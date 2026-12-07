@@ -27,6 +27,7 @@ Space Membership aggregate. See .llm/domains/space-membership.md
 | `OperationsManage` | `OPERATIONS_MANAGE` |
 | `MountManage` | `MOUNT_MANAGE` |
 | `MountView` | `MOUNT_VIEW` |
+| `FilesPreview` | `FILES_PREVIEW` |
 
 - `SpaceUpdate`는 Space 정보 수정 권한이며 quota 변경, Space 삭제, 소유권 이전은 포함하지 않는다.
 - `UploadsManage`는 같은 Space의 타인 업로드 조회·취소, `OperationsManage`는 같은 Space의 타인 사용자 비동기 작업 조회·취소 권한이다. 서로 독립적이며 `FilesWrite`를 포함하거나 대체하지 않는다. 내부 WorkerJob·DLQ 운영에는 적용하지 않는다.
@@ -46,7 +47,7 @@ Space Membership aggregate. See .llm/domains/space-membership.md
 |---|---|---|---|
 | `Admin` | Admin | 2 | 정의된 모든 `SpacePermission` |
 | `Member` | Member | 1 | VIEWER + `FilesWrite`, `SharesView`, `SharesManage`, `TagsManage`, `MembersView` |
-| `Viewer` | Viewer | 0 | `SpaceView`, `FilesRead`, `FilesDownload` |
+| `Viewer` | Viewer | 0 | `SpaceView`, `MountView`, `FilesRead`, `FilesDownload`, `FilesPreview` |
 
 - `Permissions`는 변경할 수 없는 `IReadOnlySet<SpacePermission>`이며, 저장된 집합을 복사해 보관한다.
   빈 집합과 중복 입력을 허용하고 정의되지 않은 enum 값은 거부한다.

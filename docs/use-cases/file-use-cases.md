@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)의 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
 
-현재 Core에는 `File` 도메인 모델과 FL-01·FL-02 유즈케이스가 있다. 두 유즈케이스는 업무 로직·Query·Command·DTO·포트·테스트를 갖추고 API DI에 등록되어 있다. [선행 변경](#선행-변경)의 도메인·DTO·공용 지원 항목도 Core에 반영했다. 저장소와 endpoint, HTTP 오류 카탈로그 등록, `files` 스키마, `FILES_PREVIEW` 권한, FL-03~FL-08은 아직 없다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
+현재 Core에는 `File` 도메인 모델과 FL-01·FL-02 유즈케이스가 있다. 두 유즈케이스는 업무 로직·Query·Command·DTO·포트·테스트를 갖추고 API DI에 등록되어 있다. [선행 변경](#선행-변경)의 도메인·DTO·공용 지원 항목도 Core에 반영했다. 저장소와 endpoint, HTTP 오류 카탈로그 등록, `files` 스키마, FL-03~FL-08은 아직 없다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
 
 ## 공통 규칙
 
@@ -223,7 +223,7 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
   - 검사 상태에 `SKIPPED`를 추가한다. `Create`는 스캔 사용 여부에 따라 `PENDING` 또는 `SKIPPED`로 시작한다.
   - `Quarantine`을 판정만 기록하는 `MarkScanMalicious`로 바꾸고, `RequestRescan`(`FAILED`→`PENDING`), `SkipScan`(`PENDING`→`SKIPPED`), `ReleaseMalware`를 추가한다. 네 행위 모두 버전과 `updatedAt`을 올린다.
   - `CanDownload`·`CanPreview`·`CanShare`는 스캔 설정 `MalwareScanPolicy`(사용 여부와 대응 단계 `MalwareResponseLevel`: `WARN`·`RESTRICT`·`QUARANTINE`)를 받는다.
-- **권한.** Mount 범위 권한 `FILES_PREVIEW`(원문 inline 미리보기)를 비트 15(값 32768)에 추가한다. `FILES_READ`가 없으면 `FILES_DOWNLOAD`·`FILES_WRITE`처럼 함께 뺀다. 소유자와 활성 `ADMIN`은 자동으로 갖고, 기본 `MEMBER`·`VIEWER` Role에 부여하며, 이미 만든 기본 Role의 저장된 권한에도 반영한다. Space Role 권한 마스크와 Mount 덮어쓰기 마스크의 DB CHECK(각각 `65535`, `57372`)는 이미 만든 테이블에 있으므로 migration으로 갱신한다. MCP를 연결할 때 미리보기는 원문을 주므로 `metadata:read`가 아니라 `files:read` scope를 요구한다. [Space와 Mount 권한](../security/permissions.md)
+- **권한.** `FILES_PREVIEW`는 Mount 범위 권한이며 DB의 비트 15(값 32768)에 저장한다. `FILES_READ`가 없으면 `FILES_DOWNLOAD`·`FILES_WRITE`와 함께 뺀다. 소유자·활성 `ADMIN`과 기본 `MEMBER`·`VIEWER` Role에 적용한다. 기존 DB는 마이그레이션 SQL로 CHECK와 기존 기본 Role의 권한을 갱신한다. MCP 미리보기는 원문을 전송하므로 `files:read` scope를 요구한다. [Space와 Mount 권한](../security/permissions.md) · [기존 DB 마이그레이션](../../ops/migrations/README.md#files_preview)
 - **DTO.** 커밋된 `FileScanDto`에서 `UpdatedAt`을 빼고, `FileAccessStatus`에 `WARNING`·`RESTRICTED`를 더한다. 이를 기대하는 기존 테스트도 함께 고친다.
 - **AI 요약 제거(반영함).** LLM 기반 AI 요약을 v1에서 빼면서 `FileDto.AiMetadata`, `FileAiMetadataDto`, `FileAnnotationSnapshot.AiMetadata`와 `FileAiMetadataReadSnapshot`을 지웠다. 상세 응답에 `aiMetadata`가 없다. 태그는 Magika 파일 유형의 자동 태그로 붙인다. [자동 태그 적용](tag-use-cases.md#자동-태그-적용-tg-08)
 - **오류 코드.** `FILE_NAME_CONFLICT`, 입력 검증용 `FILE_CHANGES_REQUIRED`·`FILE_EXPECTED_VERSION_INVALID`, 다운로드용 내부 코드 `FILE_STORAGE_MISSING`, 악성 대응용 `FILE_MALWARE_RESTRICTED`를 추가한다. File 유즈케이스는 `CONTENT_NAME_CONFLICT`를 `FILE_NAME_CONFLICT`로 바꾼다. HTTP 카탈로그에는 `FILE_NAME_CONFLICT`·`FILE_INVALID_STATUS`·`FILE_QUARANTINED`·`FILE_MALWARE_RESTRICTED`를 409로 등록하고, 아직 없는 Folder 오류 코드와 `MOUNT_ARCHIVED`도 함께 등록한다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
