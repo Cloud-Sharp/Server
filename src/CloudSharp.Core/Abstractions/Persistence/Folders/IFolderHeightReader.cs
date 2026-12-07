@@ -3,9 +3,9 @@ using FluentResults;
 namespace CloudSharp.Core.Abstractions.Persistence.Folders;
 
 /// <summary>
-/// 지정 Mount에서 폴더 자신을 1로 센 하위 폴더 트리의 높이가 상한을 넘는지 읽는다. 휴지통에 있는 하위 폴더는 세고
-/// <c>PURGING</c>·<c>PURGED</c> 하위 폴더와 파일은 세지 않는다. 폴더를 옮기거나 복원하는 트랜잭션에서 Mount 트리
-/// 배타 잠금을 잡은 뒤 호출한다.
+/// 지정 Mount에서 폴더 자신을 1로 센 하위 폴더 트리의 높이가 상한을 넘는지 읽는다. 휴지통에 있는 하위 폴더는 세고,
+/// 파일과 <c>PURGING</c>·<c>PURGED</c> 하위 폴더는 세지 않으며 그 아래로도 내려가지 않는다. 폴더를 옮기거나
+/// 복원하는 트랜잭션에서 Mount 트리 배타 잠금을 잡은 뒤 호출한다.
 /// </summary>
 public interface IFolderHeightReader
 {

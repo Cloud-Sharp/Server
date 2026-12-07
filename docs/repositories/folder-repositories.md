@@ -22,7 +22,7 @@ RP-12는 기존 [ISpaceAuthorizationReader](../../src/CloudSharp.Core/Abstractio
 | RP-30 | 폴더 조회 · [IFolderReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderReader.cs) | FD-02·04·05, CT-02, FL-02, SH-02·09, TR-02~04·06·07 · Mount 내부 ID, 폴더 PublicId | 같은 Mount의 `directory_entries`와 `folders`를 읽는다. `Folder`와 부모 PublicId(최상위는 `null`)를 `FolderReadSnapshot`으로 반환한다. 없는 PublicId, 다른 Mount의 폴더, 파일 PublicId는 `null`이다. `PURGING`·`PURGED` 폴더도 반환하며, 공개 여부는 UseCase가 판단한다. | 후속 |
 | RP-31 | 조상 사슬 조회 · [IFolderAncestryReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderAncestryReader.cs) | FD-02·04·05, FL-01·02, SH-02·09, TG-07, TR-02~04·07 · Mount 내부 ID, 폴더 내부 ID | 폴더 자신부터 부모를 따라 최상위 폴더까지 `FolderAncestor`(내부 ID, PublicId, 표시 이름, 상태)를 차례로 반환한다. 상태로 거르지 않는다. 폴더가 지정 Mount에 없으면 빈 목록이며, UseCase가 404로 처리한다. 사슬이 100개 안에서 최상위 폴더로 끝나지 않으면 `InvalidOperationException`을 던진다. | 후속 |
 | RP-32 | 조상 사슬 일괄 조회 · [IFolderAncestryBatchReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderAncestryBatchReader.cs) | CT-03·04, TR-01 · Space 내부 ID, 폴더 내부 ID 집합 | 요청한 폴더 내부 ID를 키로, RP-31과 같은 순서의 사슬을 한 번의 조회로 반환한다. 여러 사슬이 함께 가진 조상은 한 번만 읽는다. Space에 없는 폴더는 결과에서 빠지며, UseCase가 404로 처리한다. 사슬 하나라도 100개 안에서 끝나지 않으면 RP-31과 같이 예외를 던진다. | 후속 |
-| RP-33 | 하위 높이 확인 · [IFolderHeightReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderHeightReader.cs) | FD-05, TR-03 · 배타 잠금을 잡은 트랜잭션, Mount 내부 ID, 폴더 내부 ID, 허용 높이(1 이상) | 폴더 자신을 1로 세어, 가장 깊은 하위 폴더까지의 단계가 허용 높이를 넘으면 `true`다. 휴지통에 있는 하위 폴더는 세고 `PURGING`·`PURGED` 폴더와 파일은 세지 않는다. 허용 높이보다 한 단계 아래까지만 내려간다. 폴더가 지정 Mount에 없으면 `false`다. | 후속 |
+| RP-33 | 하위 높이 확인 · [IFolderHeightReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderHeightReader.cs) | FD-05, TR-03 · 배타 잠금을 잡은 트랜잭션, Mount 내부 ID, 폴더 내부 ID, 허용 높이(1 이상) | 폴더 자신을 1로 세어, 가장 깊은 하위 폴더까지의 단계가 허용 높이를 넘으면 `true`다. 휴지통에 있는 하위 폴더는 세고, 파일과 `PURGING`·`PURGED` 폴더는 세지 않으며 그 아래로도 내려가지 않는다. 허용 높이보다 한 단계 아래까지만 내려간다. 폴더가 지정 Mount에 없으면 `false`다. | 후속 |
 | RP-34 | 이름 점유 확인 · [IContentNameConflictReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentNameConflictReader.cs) | FD-04·05, FL-02, TR-03 · Mount 내부 ID, 부모 폴더 내부 ID(`null`은 최상위), 비교 이름, 제외할 항목 ID | 같은 위치에서 `ACTIVE`·`TRASHING`·`RESTORING` 파일이나 폴더가 같은 비교 이름을 점유하면 `true`다. 제외할 항목은 변경 중인 항목 자신이다. 사전 확인일 뿐이며, 최종 판정은 `ux_entries_parent_name_live`가 한다. | 후속 |
 | RP-35 | 폴더 변경 등록 · [IFolderWriter](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderWriter.cs) | FD-04(`AddAsync`), FD-05·TR-02~04·06·07(`UpdateAsync`) · 새 `Folder`, 또는 변경한 `Folder`와 조회 때 관찰한 버전 | `AddAsync`는 `directory_entries`(`FOLDER`) 행과 `folders` 행을 함께 등록한다. `UpdateAsync`는 `directory_entries`의 변경을 등록하며, 관찰한 버전을 EF 동시성 원본 값으로 둔다. 저장은 UseCase가 Unit of Work에 요청한다. | 후속 |
 
@@ -44,6 +44,7 @@ RP-12는 기존 [ISpaceAuthorizationReader](../../src/CloudSharp.Core/Abstractio
   - 재귀 조회는 폴더 자신을 포함해 100개까지만 읽는다. 그 안에서 부모가 없는 최상위 폴더에 닿지 못하면 순환이나 상한 초과 같은 잘못된 저장값이다. 이때는 잘린 사슬을 반환하지 않고 `InvalidOperationException`을 던져, 공통 계약대로 호출자에게 전파한다. 잘린 사슬을 반환하면 UseCase가 이를 정상 위치로 받아들여 `ancestors`가 틀리기 때문이다.
   - RP-33은 허용 높이보다 한 단계 아래에서 멈추므로 같은 처리가 필요 없다.
 - **높이.** RP-33은 하위 폴더만 재귀로 내려가며 `idx_entries_parent_status`로 자식을 찾는다. 배타 잠금 안에서 읽으므로, 같은 Mount의 생성·이동이 그 사이에 끼어들지 않는다.
+  - `PURGING`·`PURGED` 폴더에서 멈추고 그 아래로 내려가지 않는다. `PURGING` 조상 아래의 `TRASHED` 항목은 복원 요청이 409 `TRASH_OPERATION_CONFLICT`로 막히고 영구 삭제는 되돌릴 수 없어서, 다시 활성화되지 않기 때문이다. [복원 요청의 조상 확인](../use-cases/trash-use-cases.md#공통-흐름)
 - **이름.** RP-34의 조건은 이름 유일성 인덱스와 같다. 같은 Mount와 부모(최상위는 `parent_folder_id IS NULL`), 같은 비교 이름, `ACTIVE`·`TRASHING`·`RESTORING` 상태를 본다. 비교 이름은 Core가 trim과 `ToUpperInvariant`로 정규화해 넘긴다.
   - 업로드 예약 확인은 아직 없다. Upload를 구현할 때 이 포트에 만료 전 `ACTIVE` 예약(`file_reservations`)과의 충돌 확인을 더한다. 만료 판정은 [시간 정책](../../.llm/common/time.md)에 따라 DB 서버 시각이 아니라 `IClock.UtcNow`를 기준으로 한다. [예약 유일성](../../.llm/domains/file-reservation.md#동시성트랜잭션)
 
@@ -51,7 +52,7 @@ RP-12는 기존 [ISpaceAuthorizationReader](../../src/CloudSharp.Core/Abstractio
 
 - **추가.** RP-35의 `AddAsync`는 `FolderEntity.FromDomain`으로 두 행을 만든다. DB가 생성한 공통 ID는 저장할 때 `folders` 행에 전달된다. 입력 `Folder`에는 생성된 ID를 다시 쓰지 않는다. FD-04 응답에는 내부 ID가 필요 없으므로, 저장한 뒤 다시 읽지 않는다.
 - **변경.** `UpdateAsync`는 같은 ID의 추적 엔티티가 있으면 재사용하고, 없으면 매핑해 갱신 대상으로 등록한다.
-  - `folders` 행에는 바뀌는 열이 없으므로 `directory_entries`만 갱신한다. 다른 Mount로 옮기는 변경은 매핑 단계에서 거부한다.
+  - `folders` 행에는 바뀌는 열이 없으므로 `directory_entries`만 갱신한다. 도메인에는 Mount를 바꾸는 행위가 없으므로 Mount는 바뀌지 않는다. 다른 Mount의 스냅샷을 넘기는 것은 호출자의 programmer error이며 포트 계약 밖이다.
   - 바뀐 값이 없어도 버전 열을 갱신 대상으로 두어, 저장할 때 버전을 검사한다. User·Mount 저장과 같은 방식이다.
 - **저장 오류.** Unit of Work는 `ux_entries_parent_name_live` 위반을 `CONTENT_NAME_CONFLICT`로 바꾼다. 각 UseCase는 이를 자기 오류 코드로 다시 바꾸며, Folder 유즈케이스는 `FOLDER_NAME_CONFLICT`를 쓴다. 버전 충돌은 `PRECONDITION_FAILED`다. 그 밖의 FK·CHECK 위반은 내부 제약 실패로 남는다. 이름 위반 변환은 아직 Unit of Work에 없다. [Folder 선행 변경](../use-cases/folder-use-cases.md#선행-변경) · [저장 오류 변환](../../src/CloudSharp.Infrastructure/Persistence/Transactions/README.md#저장-오류-변환)
 - **스키마.** `directory_entries`·`folders`의 EF 엔티티와 Configuration, `directory_entry_type_t`·`content_lifecycle_status_t` enum 매핑이 선행 조건이다. `trash_operations`를 가리키는 `fk_entries_trash_operation`은 TrashOperation 엔티티를 만들 때 함께 더한다.
@@ -70,7 +71,7 @@ PostgreSQL 통합 테스트로 다음을 확인한다.
   - 사슬은 자신부터 최상위까지의 순서와 표시 이름을 담는다. 다른 Mount의 폴더 ID로 조회하면 빈 목록이다.
   - 일괄 조회는 조상을 함께 가진 여러 폴더와, 키가 빠지는 다른 Space의 폴더로 확인한다.
   - SQL로 넣은 순환 부모 참조와 101단계 사슬은 두 사슬 조회 모두 `InvalidOperationException`이다.
-- **높이.** 높이가 허용 높이와 같으면 `false`, 한 단계 더 깊으면 `true`다. `TRASHED` 하위 폴더는 세고, `PURGING`·`PURGED` 폴더와 파일은 세지 않는다.
+- **높이.** 높이가 허용 높이와 같으면 `false`, 한 단계 더 깊으면 `true`다. `TRASHED` 하위 폴더는 세고, 파일과 `PURGING`·`PURGED` 폴더는 세지 않는다. `PURGING` 폴더 아래의 `TRASHED` 폴더도 세지 않는다.
 - **이름.** 다음을 확인한다.
   - 파일과 폴더의 교차 충돌
   - 최상위와 폴더 하위가 서로 다른 이름 공간인지
