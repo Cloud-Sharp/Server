@@ -3,7 +3,7 @@ using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Mounts;
 
 internal static class MountSnapshotQuery
 {

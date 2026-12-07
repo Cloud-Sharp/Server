@@ -5,7 +5,7 @@ using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Users;
 
 /// <summary>
 /// <see cref="IUserRepository"/>의 EF Core 구현. 조회는 <see cref="AppDbContext"/>를

@@ -5,7 +5,7 @@ using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
 
 internal sealed class SpaceOwnershipMembershipRepository(AppDbContext dbContext)
     : ISpaceOwnershipMembershipRepository

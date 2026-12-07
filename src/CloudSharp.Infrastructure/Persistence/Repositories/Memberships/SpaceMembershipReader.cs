@@ -7,7 +7,7 @@ using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
 
 /// <summary>
 /// Space Membership을 조회한다. 목록 cursor는 <see cref="KeysetCursor"/> 위치 토큰이며 요청자·정렬 조건 묶음과

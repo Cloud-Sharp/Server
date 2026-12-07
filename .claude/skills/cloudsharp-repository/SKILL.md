@@ -15,7 +15,7 @@ description: >
 먼저 `.llm/index.md`, 대상 `.llm/domains/<aggregate>.md`의 Core 계약·동시성·트랜잭션 항목, 관련 `.llm/database/<area>.md`를 읽는다. 실제 Core port와 도메인, EF 엔티티·Configuration, repository, DI 등록과 관련 테스트를 대조한다. User의 기준은 다음과 같다.
 
 - Core port: `src/CloudSharp.Core/Abstractions/Persistence/Users/IUserRepository.cs`
-- 구현: `src/CloudSharp.Infrastructure/Persistence/Repositories/UserRepository.cs`
+- 구현: `src/CloudSharp.Infrastructure/Persistence/Repositories/Users/UserRepository.cs`
 - 공용 조회: `src/CloudSharp.Infrastructure/Persistence/DbContext/DbContextReadExtensions.cs`
 - 오류 분류: 같은 디렉터리의 `PostgresAvailabilityErrors.cs`
 - 저장·트랜잭션: `src/CloudSharp.Infrastructure/Persistence/Transactions/`

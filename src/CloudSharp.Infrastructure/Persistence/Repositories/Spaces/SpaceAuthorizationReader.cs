@@ -6,7 +6,7 @@ using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
 
 internal sealed class SpaceAuthorizationReader(AppDbContext dbContext) : ISpaceAuthorizationReader
 {

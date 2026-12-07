@@ -5,7 +5,7 @@ using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
 
 internal sealed class SpaceBootstrapWriter(AppDbContext dbContext) : ISpaceBootstrapWriter
 {

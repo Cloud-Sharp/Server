@@ -4,7 +4,7 @@ using CloudSharp.Infrastructure.Persistence.DbContext;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
 
 internal sealed class SpaceRoleReader(AppDbContext dbContext) : ISpaceRoleReader
 {

@@ -14,7 +14,7 @@ using Npgsql;
 using NUnit.Framework;
 using Testcontainers.PostgreSql;
 
-namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Mounts;
 
 [TestFixture]
 [Category("Integration")]

@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Testcontainers.PostgreSql;
 
-namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Users;
 
 /// <summary>
 /// 실제 PostgreSQL 17 컨테이너에서 <c>UserRepository</c>의 조회·staging·동시성·장애 계약을

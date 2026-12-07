@@ -67,7 +67,7 @@
 
 ## SP-01 접근 가능한 Space 목록 조회
 
-- `cursor`는 첫 페이지에서 생략하고 다음 페이지부터 직전 `nextCursor` 값을 사용한다. `limit`은 1~100인 정수이며 기본값은 50이다. `sort`는 `createdAt`이 유일한 값이며 기본값이다. `direction`은 `ASC` 또는 `DESC`이며 기본값은 `DESC`다. 생성 시각이 같으면 Space PublicId에 같은 정렬 방향을 적용한다. [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/SpaceListCandidateReader.cs)
+- `cursor`는 첫 페이지에서 생략하고 다음 페이지부터 직전 `nextCursor` 값을 사용한다. `limit`은 1~100인 정수이며 기본값은 50이다. `sort`는 `createdAt`이 유일한 값이며 기본값이다. `direction`은 `ASC` 또는 `DESC`이며 기본값은 `DESC`다. 생성 시각이 같으면 Space PublicId에 같은 정렬 방향을 적용한다. [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Spaces/SpaceListCandidateReader.cs)
 - 인가된 Space로 `items`를 채운다. 더 조회할 수 있는 항목이 있으면 마지막 반환 항목의 서명된 base64url cursor를 `nextCursor`로 반환한다. 마지막 페이지는 `nextCursor: null`, 접근 가능한 항목이 없으면 `items: []`다.
 - cursor는 요청자 범위, 정렬 필드, 방향에 묶는다. 비어 있거나 위조됐거나 범위가 다른 cursor는 400 `CURSOR_INVALID`다. 유효하지 않은 `limit`·`sort`·`direction`은 400 `REQUEST_VALIDATION_FAILED`다. 후속 MCP cursor의 요청자 범위에는 credential도 포함한다. [API 계약 검증](../../.llm/api/validation.md#3-cursor)
 

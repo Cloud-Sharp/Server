@@ -3,7 +3,7 @@ using CloudSharp.Infrastructure.Persistence.DbContext;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
 
 internal sealed class SpaceDetailsReader(AppDbContext dbContext) : ISpaceDetailsReader
 {

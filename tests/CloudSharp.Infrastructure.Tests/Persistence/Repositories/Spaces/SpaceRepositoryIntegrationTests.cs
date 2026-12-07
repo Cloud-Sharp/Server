@@ -13,6 +13,7 @@ using CloudSharp.Infrastructure.Auth.Tokens;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Repositories;
+using CloudSharp.Infrastructure.Persistence.Repositories.Users;
 using CloudSharp.TestSupport.Fakes;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Testcontainers.PostgreSql;
 
-namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Spaces;
 
 [TestFixture]
 [Category("Integration")]

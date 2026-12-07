@@ -6,7 +6,7 @@ using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 
 internal sealed class SpaceInviteTargetReader(DapperDbSession session) : ISpaceInviteTargetReader
 {

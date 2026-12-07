@@ -8,7 +8,7 @@ using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
-namespace CloudSharp.Infrastructure.Persistence.Repositories;
+namespace CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
 
 /// <summary>
 /// Space 목록 후보를 생성 시각과 PublicId keyset으로 조회한다. cursor는 <see cref="KeysetCursor"/> 위치 토큰이며

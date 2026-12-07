@@ -31,7 +31,7 @@ MT-04~MT-06과 MT-08~MT-09에 MT-03이나 직전 변경 응답에서 받은 강�
 
 ## MT-01 Mount 목록
 
-`GET S/mounts?sort=CREATED_AT&direction=DESC&limit=50`은 요청자가 볼 수 있는 `ACTIVE`·`ARCHIVED` Mount를 반환한다. `sort`는 `CREATED_AT`으로 고정되며 `direction`은 `ASC` 또는 `DESC`이고 기본값은 `DESC`다. 생성 시각이 같으면 `mountPublicId`에 같은 방향을 적용한다. cursor는 Space·요청자·정렬 조건에 묶이며, 다음 페이지에서도 최신 권한으로 항목을 거른다. [목록 Query](../../src/CloudSharp.Core/UseCases/Mounts/Listings/ListMountsQuery.cs) · [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/MountListCandidateReader.cs)
+`GET S/mounts?sort=CREATED_AT&direction=DESC&limit=50`은 요청자가 볼 수 있는 `ACTIVE`·`ARCHIVED` Mount를 반환한다. `sort`는 `CREATED_AT`으로 고정되며 `direction`은 `ASC` 또는 `DESC`이고 기본값은 `DESC`다. 생성 시각이 같으면 `mountPublicId`에 같은 방향을 적용한다. cursor는 Space·요청자·정렬 조건에 묶이며, 다음 페이지에서도 최신 권한으로 항목을 거른다. [목록 Query](../../src/CloudSharp.Core/UseCases/Mounts/Listings/ListMountsQuery.cs) · [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Mounts/MountListCandidateReader.cs)
 
 `items`의 각 항목은 상세의 `mountPublicId`, `name`, `visibility`, `status`, `createdAt`, `updatedAt`, `myAccess`를 담는다. `canCreateMount`는 요청자가 `ACTIVE` Space에서 `MOUNT_MANAGE`를 가졌는지 나타내며 빈 페이지에도 포함된다.
 
