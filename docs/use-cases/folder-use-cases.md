@@ -109,7 +109,7 @@ Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content �
 | `IContentNameConflictReader` | 위치·비교 이름·제외할 항목을 받아 3번 규칙의 충돌 여부를 반환한다. |
 | `IFolderWriter` | 새 폴더의 두 행을 등록하거나, 관찰한 버전을 원본 값으로 변경을 등록한다. 저장과 커밋은 UseCase가 맡는다. |
 
-기존 `ISpaceAuthorizationReader`, `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
+기존 `ISpaceAuthorizationReader`, `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 각 포트의 PostgreSQL 저장소 계약은 [Folder Repository](../repositories/folder-repositories.md)에 있다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 
