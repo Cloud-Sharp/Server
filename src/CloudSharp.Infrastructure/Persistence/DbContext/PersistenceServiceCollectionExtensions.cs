@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Idempotency;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Invites;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
 using CloudSharp.Core.Abstractions.Persistence.Mounts;
@@ -13,6 +14,7 @@ using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Users;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
+using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
 using CloudSharp.Infrastructure.Persistence.Repositories.Mounts;
@@ -91,6 +93,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IMountMutationWriter, MountMutationWriter>();
         services.AddScoped<IMountOverwriteReader, MountOverwriteReader>();
         services.AddScoped<IMountPreviewUserReader, MountPreviewUserReader>();
+        services.AddScoped<IContentTreeLock, ContentTreeLock>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();

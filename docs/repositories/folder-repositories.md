@@ -2,7 +2,7 @@
 
 Folder 유즈케이스(FD-02·04·05)에 필요한 PostgreSQL 저장소 계약이다. 콘텐츠 트리 잠금, 폴더 조회, 조상 사슬과 하위 높이 확인, 이름 점유 확인, 폴더 변경 등록을 다룬다. 잠금(RP-29)과 이름 확인(RP-34)은 파일과 폴더를 하나의 트리로 다루는 `Contents/` 포트다. 검색과 휴지통 목록이 쓰는 일괄 사슬 조회(RP-32)도 Folder 포트라서 이 문서에 둔다. File·Content·Share·Tag·Trash 유즈케이스도 이 문서의 포트를 같은 계약으로 쓰며, 유즈케이스별 호출 경로는 [저장소 계약](#저장소-계약) 표에 있다. [Folder 유즈케이스](../use-cases/folder-use-cases.md#core-구현-계약) · [콘텐츠 테이블](../../.llm/database/content.md) · [공통 Repository 계약](persistence-repositories.md#공통-계약)
 
-Core 포트와 이를 쓰는 유즈케이스는 이미 있다. Infrastructure에는 `NotImplementedException`을 던지는 스켈레톤만 있으며 DI에 등록하지 않았다. [스켈레톤 규칙](../../src/CloudSharp.Infrastructure/Persistence/Repositories/README.md#skeletons)
+Core 포트와 이를 쓰는 유즈케이스는 이미 있다. Infrastructure에 RP-29는 구현했고 DI에 등록했다. 나머지 포트는 `NotImplementedException`을 던지는 스켈레톤이며 DI에 등록하지 않았다. [스켈레톤 규칙](../../src/CloudSharp.Infrastructure/Persistence/Repositories/README.md#skeletons)
 
 ## 유즈케이스별 포트
 
@@ -18,7 +18,7 @@ RP-12는 기존 [ISpaceAuthorizationReader](../../src/CloudSharp.Core/Abstractio
 
 | ID | 작업·Core 포트 | 주요 호출 경로·입력 | 결과와 계약 | 현황 |
 |---|---|---|---|---|
-| RP-29 | Mount 트리 잠금 · [IContentTreeLock](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentTreeLock.cs) | FD-04·05, FL-02, SH-02·04·06, TG-07, TR-02~04·07 · 쓰기 트랜잭션, Mount 내부 ID, 공유·배타 모드 | 현재 트랜잭션에서 `mounts` 행을 잠근다. 공유 모드는 `FOR SHARE`, 배타 모드는 `FOR NO KEY UPDATE`를 쓴다. 잠금을 얻은 뒤의 `space_id`와 `status`를 `ContentTreeMountSnapshot`으로 반환하며, 행이 없으면 `null`이다. | 후속 |
+| RP-29 | Mount 트리 잠금 · [IContentTreeLock](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentTreeLock.cs) | FD-04·05, FL-02, SH-02·04·06, TG-07, TR-02~04·07 · 쓰기 트랜잭션, Mount 내부 ID, 공유·배타 모드 | [ContentTreeLock](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Contents/ContentTreeLock.cs)가 Dapper로 현재 트랜잭션에서 `mounts` 행을 잠근다. 공유 모드는 `FOR SHARE`, 배타 모드는 `FOR NO KEY UPDATE`를 쓴다. 잠금을 얻은 뒤의 `space_id`와 `status`를 `ContentTreeMountSnapshot`으로 반환하며, 행이 없으면 `null`이다. | 구현 |
 | RP-30 | 폴더 조회 · [IFolderReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderReader.cs) | FD-02·04·05, CT-02, FL-02, SH-02·09, TR-02~04·06·07 · Mount 내부 ID, 폴더 PublicId | 같은 Mount의 `directory_entries`와 `folders`를 읽는다. `Folder`와 부모 PublicId(최상위는 `null`)를 `FolderReadSnapshot`으로 반환한다. 없는 PublicId, 다른 Mount의 폴더, 파일 PublicId는 `null`이다. `PURGING`·`PURGED` 폴더도 반환하며, 공개 여부는 UseCase가 판단한다. | 후속 |
 | RP-31 | 조상 사슬 조회 · [IFolderAncestryReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderAncestryReader.cs) | FD-02·04·05, FL-01·02, SH-02·09, TG-07, TR-02~04·07 · Mount 내부 ID, 폴더 내부 ID | 폴더 자신부터 부모를 따라 최상위 폴더까지 `FolderAncestor`(내부 ID, PublicId, 표시 이름, 상태)를 차례로 반환한다. 상태로 거르지 않는다. 폴더가 지정 Mount에 없으면 빈 목록이며, UseCase가 404로 처리한다. 사슬이 100개 안에서 최상위 폴더로 끝나지 않으면 `InvalidOperationException`을 던진다. | 후속 |
 | RP-32 | 조상 사슬 일괄 조회 · [IFolderAncestryBatchReader](../../src/CloudSharp.Core/Abstractions/Persistence/Folders/IFolderAncestryBatchReader.cs) | CT-03·04, TR-01 · Space 내부 ID, 폴더 내부 ID 집합 | 요청한 폴더 내부 ID를 키로, RP-31과 같은 순서의 사슬을 한 번의 조회로 반환한다. 여러 사슬이 함께 가진 조상은 한 번만 읽는다. Space에 없는 폴더는 결과에서 빠지며, UseCase가 404로 처리한다. 사슬 하나라도 100개 안에서 끝나지 않으면 RP-31과 같이 예외를 던진다. | 후속 |
@@ -56,9 +56,9 @@ RP-12는 기존 [ISpaceAuthorizationReader](../../src/CloudSharp.Core/Abstractio
   - 바뀐 값이 없어도 버전 열을 갱신 대상으로 두어, 저장할 때 버전을 검사한다. User·Mount 저장과 같은 방식이다.
 - **저장 오류.** Unit of Work는 `ux_entries_parent_name_live` 위반을 `CONTENT_NAME_CONFLICT`로 바꾼다. 각 UseCase는 이를 자기 오류 코드로 다시 바꾸며, Folder 유즈케이스는 `FOLDER_NAME_CONFLICT`를 쓴다. 버전 충돌은 `PRECONDITION_FAILED`다. 그 밖의 FK·CHECK 위반은 내부 제약 실패로 남는다. 이름 위반 변환은 아직 Unit of Work에 없다. [Folder 선행 변경](../use-cases/folder-use-cases.md#선행-변경) · [저장 오류 변환](../../src/CloudSharp.Infrastructure/Persistence/Transactions/README.md#저장-오류-변환)
 - **스키마.** `directory_entries`·`folders`의 EF 엔티티와 Configuration, `directory_entry_type_t`·`content_lifecycle_status_t` enum 매핑이 선행 조건이다. `trash_operations`를 가리키는 `fk_entries_trash_operation`은 TrashOperation 엔티티를 만들 때 함께 더한다.
-- **등록.** 구현한 포트는 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록한다. UseCase는 생성자의 포트가 모두 등록되어야 동작하며, 그 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. 스켈레톤을 등록하면 이 결과가 예외로 바뀌므로, 구현을 마친 포트만 등록한다. RP-12, Unit of Work, 실행기, `IClock`은 이미 등록되어 있다. 유즈케이스별로 더 필요한 포트는 다음과 같다.
+- **등록.** 구현한 포트는 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록한다. UseCase는 생성자의 포트가 모두 등록되어야 동작하며, 그 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. 스켈레톤을 등록하면 이 결과가 예외로 바뀌므로, 구현을 마친 포트만 등록한다. RP-12, RP-29, Unit of Work, 실행기, `IClock`은 이미 등록되어 있다. 유즈케이스별로 더 필요한 포트는 다음과 같다.
   - FD-02: RP-30·31
-  - FD-04: RP-29~31·34·35와 Unit of Work의 이름 위반 변환
+  - FD-04: RP-30·31·34·35와 Unit of Work의 이름 위반 변환
   - FD-05: FD-04의 포트와 RP-33
 
 ## 검증 기준

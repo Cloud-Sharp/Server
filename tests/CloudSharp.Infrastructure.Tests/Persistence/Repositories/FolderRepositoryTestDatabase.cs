@@ -285,7 +285,6 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
                 .Build())
             // Temporary: skeletons satisfy the ports until real scoped registrations are added to
             // AddPostgreSqlPersistence. Remove these fallbacks with the [Explicit] attributes.
-            .AddFallback<IContentTreeLock, ContentTreeLock>()
             .AddFallback<IContentNameConflictReader, ContentNameConflictReader>()
             .AddFallback<IFolderReader, FolderReader>()
             .AddFallback<IFolderAncestryReader, FolderAncestryReader>()
