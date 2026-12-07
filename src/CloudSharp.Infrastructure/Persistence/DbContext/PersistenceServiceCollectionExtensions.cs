@@ -5,11 +5,13 @@ using CloudSharp.Core.Abstractions.Persistence.Mounts;
 using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
+using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Users;
+using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
@@ -61,7 +63,9 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<SpaceMembershipStatus>(MembershipStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<SpaceInviteStatus>(InviteStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<MountVisibility>(MountVisibilityEnumName, nameTranslator: EnumNameTranslator)
-                    .MapEnum<MountStatus>(MountStatusEnumName, nameTranslator: EnumNameTranslator)));
+                    .MapEnum<MountStatus>(MountStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<DirectoryEntryType>(DirectoryEntryTypeEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
         services.AddScoped<IdempotencyTransactionContext>();
         services.AddScoped<IIdempotencyTransactionContext>(provider =>
@@ -103,4 +107,6 @@ public static class PersistenceServiceCollectionExtensions
     internal const string InviteStatusEnumName = "invite_status_t";
     internal const string MountVisibilityEnumName = "mount_visibility_t";
     internal const string MountStatusEnumName = "mount_status_t";
+    internal const string DirectoryEntryTypeEnumName = "directory_entry_type_t";
+    internal const string ContentLifecycleStatusEnumName = "content_lifecycle_status_t";
 }
