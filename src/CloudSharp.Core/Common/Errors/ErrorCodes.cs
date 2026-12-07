@@ -18,6 +18,15 @@ public static class ErrorCodes
 
     public static class ShareLink
     {
+        public const string PublicIdInvalid = "SHARE_PUBLIC_ID_INVALID";
+        public const string StatusInvalid = "SHARE_STATUS_INVALID";
+        public const string TargetTypeInvalid = "SHARE_TARGET_TYPE_INVALID";
+        public const string TitleInvalid = "SHARE_TITLE_INVALID";
+        public const string ExpiresAtInvalid = "SHARE_EXPIRES_AT_INVALID";
+        public const string MaxDownloadCountInvalid = "SHARE_MAX_DOWNLOAD_COUNT_INVALID";
+        public const string PurposeInvalid = "SHARE_PURPOSE_INVALID";
+        public const string BatchSizeInvalid = "SHARE_BATCH_SIZE_INVALID";
+        public const string ChangesRequired = "SHARE_CHANGES_REQUIRED";
         public const string InvalidState = "SHARE_INVALID_STATE";
         public const string InvalidTarget = "SHARE_INVALID_TARGET";
         public const string Revoked = "SHARE_REVOKED";
