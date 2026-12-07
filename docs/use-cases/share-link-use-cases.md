@@ -409,20 +409,20 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 
 ## Core 구현 계약
 
-| 유즈케이스 | 입력 | 결과 |
-|---|---|---|
-| `ListShareLinksUseCase` (SH-01) | `ListShareLinksQuery(Mount, Cursor, Limit, Statuses, TargetPublicId?, CreatedByMe, Descending)` | `ShareLinkPageDto(Items, NextCursor)` |
-| `CreateShareLinkUseCase` (SH-02) | `CreateShareLinkCommand(Mount, Target, Title?, ExpiresAt?, Password?, AllowPreview, AllowDownload, MaxDownloadCount?)` | `CreateShareLinkResultDto(ShareLink, ShareToken, ShareUrl, Version)` |
-| `GetShareLinkUseCase` (SH-03) | `GetShareLinkQuery(Mount, ShareLinkPublicId)` | `ShareLinkResultDto(ShareLink, Version)` |
-| `UpdateShareLinkUseCase` (SH-04) | `UpdateShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion, TitleChange?, ExpiresAtChange?, PasswordChange?, AllowPreview?, AllowDownload?, MaxDownloadCountChange?)` | `ShareLinkResultDto` |
-| `DisableShareLinkUseCase` (SH-05) | `DisableShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion)` | `ShareLinkResultDto` |
-| `ActivateShareLinkUseCase` (SH-06) | `ActivateShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion)` | `ShareLinkResultDto` |
-| `RevokeShareLinkUseCase` (SH-07) | `RevokeShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion)` | `RevokeShareLinkResultDto(Version)` |
-| `VerifyShareLinkUseCase` (SH-08) | `VerifyShareLinkQuery(ShareToken, Password?)` | `PublicShareDto` |
-| `BrowseShareLinkUseCase` (SH-09) | `BrowseShareLinkQuery(ShareToken, Password?, FolderPublicId?, Cursor, Limit, Type, Sort, Descending)` | `PublicShareFolderPageDto(Folder, Ancestors, Items, NextCursor)` |
-| `IssueShareDownloadGrantUseCase` (SH-10) | `IssueShareDownloadGrantCommand(ShareToken, Password?, FilePublicId, Purpose)` | `ShareDownloadGrantDto(DownloadToken, ExpiresAt, MalwareWarning)` |
-| `ExpireShareLinksUseCase` (SH-12) | `ExpireShareLinksCommand(BatchSize)` | 바꾼 링크 수 |
-| `CleanupShareLinksUseCase` (SH-14) | `CleanupShareLinksCommand(BatchSize)` | 지운 링크 수 |
+| 유즈케이스                                    | 입력                                                                                                                                                                           | 결과                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `ListShareLinksUseCase` (SH-01)          | `ListShareLinksQuery(Mount, Cursor, Limit, Statuses, TargetPublicId?, CreatedByMe, Descending)`                                                                              | `ShareLinkPageDto(Items, NextCursor)`                                |
+| `CreateShareLinkUseCase` (SH-02)         | `CreateShareLinkCommand(Mount, Target, Title?, ExpiresAt?, Password?, AllowPreview, AllowDownload, MaxDownloadCount?)`                                                       | `CreateShareLinkResultDto(ShareLink, ShareToken, ShareUrl, Version)` |
+| `GetShareLinkUseCase` (SH-03)            | `GetShareLinkQuery(Mount, ShareLinkPublicId)`                                                                                                                                | `ShareLinkResultDto(ShareLink, Version)`                             |
+| `UpdateShareLinkUseCase` (SH-04)         | `UpdateShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion, TitleChange?, ExpiresAtChange?, PasswordChange?, AllowPreview?, AllowDownload?, MaxDownloadCountChange?)` | `ShareLinkResultDto`                                                 |
+| `DisableShareLinkUseCase` (SH-05)        | `DisableShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion)`                                                                                                         | `ShareLinkResultDto`                                                 |
+| `ActivateShareLinkUseCase` (SH-06)       | `ActivateShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion)`                                                                                                        | `ShareLinkResultDto`                                                 |
+| `RevokeShareLinkUseCase` (SH-07)         | `RevokeShareLinkCommand(Mount, ShareLinkPublicId, ExpectedVersion)`                                                                                                          | `RevokeShareLinkResultDto(Version)`                                  |
+| `VerifyShareLinkUseCase` (SH-08)         | `VerifyShareLinkQuery(ShareToken, Password?)`                                                                                                                                | `PublicShareDto`                                                     |
+| `BrowseShareLinkUseCase` (SH-09)         | `BrowseShareLinkQuery(ShareToken, Password?, FolderPublicId?, Cursor, Limit, Type, Sort, Descending)`                                                                        | `PublicShareFolderPageDto(Folder, Ancestors, Items, NextCursor)`     |
+| `IssueShareDownloadGrantUseCase` (SH-10) | `IssueShareDownloadGrantCommand(ShareToken, Password?, FilePublicId, Purpose)`                                                                                               | `ShareDownloadGrantDto(DownloadToken, ExpiresAt, MalwareWarning)`    |
+| `ExpireShareLinksUseCase` (SH-12)        | `ExpireShareLinksCommand(BatchSize)`                                                                                                                                         | 바꾼 링크 수                                                              |
+| `CleanupShareLinksUseCase` (SH-14)       | `CleanupShareLinksCommand(BatchSize)`                                                                                                                                        | 지운 링크 수                                                              |
 
 - `Mount`는 `AuthorizedMountContext`다. `Target`은 `TrashTarget`과 같은 형태의 `ShareLinkTarget(Type, PublicId)`이다. `*Change`는 Folder의 변경 값 객체처럼 생략과 null을 구분하며, `PasswordChange`는 새 비밀번호 설정과 제거 중 하나다.
 - `ShareLinkDto`는 [관리 응답](#관리-응답)의 필드를, `PublicShareDto`와 `PublicShareEntryDto`(파일·폴더)는 [공개 항목](#공개-항목-기본값-9)의 필드를 담는다. 위치 표시는 공개용 `{publicId, name}` 목록이며 Folder의 `ContentAncestorDto`를 그대로 쓰지 않는다.

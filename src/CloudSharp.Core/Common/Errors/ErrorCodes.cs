@@ -16,6 +16,15 @@ public static class ErrorCodes
         public const string ResourceNotFound = "RESOURCE_NOT_FOUND";
     }
 
+    public static class ShareLink
+    {
+        public const string InvalidState = "SHARE_INVALID_STATE";
+        public const string InvalidTarget = "SHARE_INVALID_TARGET";
+        public const string Revoked = "SHARE_REVOKED";
+        public const string Expired = "SHARE_EXPIRED";
+        public const string DownloadLimitTooSmall = "SHARE_DOWNLOAD_LIMIT_TOO_SMALL";
+    }
+
     public static class Idempotency
     {
         public const string ScopeInvalid = "INVALID_IDEMPOTENCY_SCOPE";
