@@ -86,7 +86,7 @@ When the user's request matches one of these, the harness invokes the skill — 
 - `minimal-api-endpoint` — writing/reviewing Minimal API endpoints
 - `aspnet-unit-testing` — writing NUnit unit tests for Core (domain/usecase/validator)
 - `cloudsharp-use-case-unit-tests` — writing YAML unit test specifications for Core use cases under `docs/tests/core/`.
-- `cloudsharp-infrastructure-integration-tests` — designing a focused set of real external contract tests for Infrastructure adapters
+- `cloudsharp-infrastructure-integration-tests` — writing YAML integration test specifications for Infrastructure port contracts under `docs/tests/infrastructure/`.
 - `api-integration-tests` — writing integration tests in `CloudSharp.Api.IntegrationTests`
 
 Built-in: `init`, `review`, `security-review`, `simplify`, `loop`, `update-config`, `keybindings-help`, `fewer-permission-prompts`, `claude-api`.
