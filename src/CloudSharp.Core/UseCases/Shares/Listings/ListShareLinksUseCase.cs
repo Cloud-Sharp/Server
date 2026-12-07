@@ -1,5 +1,7 @@
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Time;
+using CloudSharp.Core.Domain.ShareLinks;
 using FluentResults;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Shares.Dtos;
@@ -13,7 +15,7 @@ public sealed class ListShareLinksUseCase : IUseCase<ListShareLinksQuery, ShareL
 
     public ListShareLinksUseCase() { }
 
-    internal ListShareLinksUseCase(
+    public ListShareLinksUseCase(
         IShareLinkListReader reader,
         IClock clock)
     {
@@ -21,7 +23,7 @@ public sealed class ListShareLinksUseCase : IUseCase<ListShareLinksQuery, ShareL
         Clock = clock;
     }
 
-    public Task<Result<ShareLinkPageDto>> ExecuteAsync(
+    public async Task<Result<ShareLinkPageDto>> ExecuteAsync(
         ListShareLinksQuery input,
         CancellationToken cancellationToken = default)
     {
@@ -30,9 +32,35 @@ public sealed class ListShareLinksUseCase : IUseCase<ListShareLinksQuery, ShareL
         var validation = new ListShareLinksQueryValidator().Validate(input);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<ShareLinkPageDto>());
+            return validation.ToFailureResult<ShareLinkPageDto>();
         }
 
-        throw new NotImplementedException();
+        if (Reader is null || Clock is null)
+        {
+            return Result.Fail<ShareLinkPageDto>(CommonError.DependencyUnavailable());
+        }
+
+        var now = Clock.UtcNow;
+        var criteria = new ShareLinkListCriteria(
+            input.Mount.MountId,
+            now,
+            input.Statuses ?? [ShareLinkStatus.Active, ShareLinkStatus.Disabled],
+            input.TargetPublicId,
+            input.CreatedByMe ? input.Mount.Space.UserId : null,
+            input.Cursor,
+            input.Limit,
+            input.Descending);
+        var pageResult = await Reader.ReadPageAsync(criteria, cancellationToken);
+        if (pageResult.IsFailed)
+        {
+            return Result.Fail<ShareLinkPageDto>(pageResult.Errors);
+        }
+
+        var page = pageResult.Value;
+        var items = page.Items
+            .Select(item => ShareLinkUseCaseSupport.ToDto(
+                item.Link, item.Target, item.CreatedByPublicId, item.CreatedByDisplayName, now))
+            .ToArray();
+        return Result.Ok(new ShareLinkPageDto(items, page.NextCursor));
     }
 }

@@ -1,9 +1,11 @@
 using CloudSharp.Core.Abstractions.Auth;
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
+using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Common.Tokens;
+using CloudSharp.Core.Domain.ShareLinks;
 using FluentResults;
-using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Shares.Dtos;
 
 namespace CloudSharp.Core.UseCases.Shares.Verifications;
@@ -20,7 +22,7 @@ public sealed class VerifyShareLinkUseCase : IUseCase<VerifyShareLinkQuery, Publ
 
     public VerifyShareLinkUseCase() { }
 
-    internal VerifyShareLinkUseCase(
+    public VerifyShareLinkUseCase(
         IShareLinkAccessReader accessReader,
         ITokenHasher tokenHasher,
         IPasswordHasher passwordHasher,
@@ -38,7 +40,7 @@ public sealed class VerifyShareLinkUseCase : IUseCase<VerifyShareLinkQuery, Publ
         Clock = clock;
     }
 
-    public Task<Result<PublicShareDto>> ExecuteAsync(
+    public async Task<Result<PublicShareDto>> ExecuteAsync(
         VerifyShareLinkQuery input,
         CancellationToken cancellationToken = default)
     {
@@ -47,9 +49,51 @@ public sealed class VerifyShareLinkUseCase : IUseCase<VerifyShareLinkQuery, Publ
         var validation = new VerifyShareLinkQueryValidator().Validate(input);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<PublicShareDto>());
+            return validation.ToFailureResult<PublicShareDto>();
         }
 
-        throw new NotImplementedException();
+        if (AccessReader is null || TokenHasher is null || PasswordHasher is null || DownloadCounter is null
+            || ScanPolicyReader is null || Annotations is null || Clock is null)
+        {
+            return Result.Fail<PublicShareDto>(CommonError.DependencyUnavailable());
+        }
+
+        var now = Clock.UtcNow;
+        var resolveResult = await PublicShareAccessSupport.ResolveAsync(
+            input.ShareToken, input.Password, AccessReader, TokenHasher, PasswordHasher, now, cancellationToken);
+        if (resolveResult.IsFailed)
+        {
+            return Result.Fail<PublicShareDto>(resolveResult.Errors);
+        }
+
+        var snapshot = resolveResult.Value;
+        var link = snapshot.Link;
+        PublicShareFileEntryDto? file = null;
+        if (link.Target.Type == ShareLinkTargetType.File)
+        {
+            if (snapshot.File is not { } targetFile)
+            {
+                return Result.Fail<PublicShareDto>(ShareLinkError.NotFound());
+            }
+
+            var entryResult = await PublicShareAccessSupport.ReadFileEntryAsync(
+                targetFile, link, ScanPolicyReader, Annotations, cancellationToken);
+            if (entryResult.IsFailed)
+            {
+                return Result.Fail<PublicShareDto>(entryResult.Errors);
+            }
+
+            file = entryResult.Value;
+        }
+
+        await PublicShareAccessSupport.TouchAccessAsync(DownloadCounter, link.Id, now, cancellationToken);
+        return Result.Ok(new PublicShareDto(
+            link.Target.Type,
+            snapshot.Target.Name,
+            link.PasswordHash is not null,
+            link.AllowPreview,
+            link.AllowDownload,
+            link.ExpiresAt,
+            file));
     }
 }

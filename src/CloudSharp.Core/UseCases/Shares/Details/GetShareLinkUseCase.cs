@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Time;
 using FluentResults;
 using CloudSharp.Core.Common.Results;
@@ -13,7 +14,7 @@ public sealed class GetShareLinkUseCase : IUseCase<GetShareLinkQuery, ShareLinkR
 
     public GetShareLinkUseCase() { }
 
-    internal GetShareLinkUseCase(
+    public GetShareLinkUseCase(
         IShareLinkReader reader,
         IClock clock)
     {
@@ -21,7 +22,7 @@ public sealed class GetShareLinkUseCase : IUseCase<GetShareLinkQuery, ShareLinkR
         Clock = clock;
     }
 
-    public Task<Result<ShareLinkResultDto>> ExecuteAsync(
+    public async Task<Result<ShareLinkResultDto>> ExecuteAsync(
         GetShareLinkQuery input,
         CancellationToken cancellationToken = default)
     {
@@ -30,9 +31,27 @@ public sealed class GetShareLinkUseCase : IUseCase<GetShareLinkQuery, ShareLinkR
         var validation = new GetShareLinkQueryValidator().Validate(input);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<ShareLinkResultDto>());
+            return validation.ToFailureResult<ShareLinkResultDto>();
         }
 
-        throw new NotImplementedException();
+        if (Reader is null || Clock is null)
+        {
+            return Result.Fail<ShareLinkResultDto>(CommonError.DependencyUnavailable());
+        }
+
+        var readResult = await Reader.ReadAsync(input.Mount.MountId, input.ShareLinkPublicId, cancellationToken);
+        if (readResult.IsFailed)
+        {
+            return Result.Fail<ShareLinkResultDto>(readResult.Errors);
+        }
+
+        var visibleResult = ShareLinkUseCaseSupport.RequireInMount(readResult.Value, input.Mount, input.ShareLinkPublicId);
+        if (visibleResult.IsFailed)
+        {
+            return Result.Fail<ShareLinkResultDto>(visibleResult.Errors);
+        }
+
+        var snapshot = visibleResult.Value;
+        return Result.Ok(ShareLinkUseCaseSupport.ToResult(snapshot.Link, snapshot, Clock.UtcNow));
     }
 }
