@@ -85,7 +85,7 @@ When the user's request matches one of these, the harness invokes the skill — 
 - `cloudsharp-repository` — writing/refactoring Infrastructure repositories, shared DbContext reads, change staging, and concurrency handling
 - `minimal-api-endpoint` — writing/reviewing Minimal API endpoints
 - `aspnet-unit-testing` — writing NUnit unit tests for Core (domain/usecase/validator)
-- `cloudsharp-use-case-unit-tests` — defining expected Core use-case behavior before implementation. Apply `aspnet-unit-testing` when writing the test code.
+- `cloudsharp-use-case-unit-tests` — writing YAML unit test specifications for Core use cases under `docs/tests/core/`.
 - `cloudsharp-infrastructure-integration-tests` — designing a focused set of real external contract tests for Infrastructure adapters
 - `api-integration-tests` — writing integration tests in `CloudSharp.Api.IntegrationTests`
 
