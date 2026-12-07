@@ -14,6 +14,7 @@
 - [Content 유즈케이스](use-cases/content-use-cases.md) — 파일·폴더 목록과 Mount·Space 범위의 파일·폴더 검색, 항목 계산과 검색 기본값
 - [Tag 유즈케이스](use-cases/tag-use-cases.md) — 태그 정의 목록·생성·수정·삭제·병합, 파일 태그 전체 교체와 Magika 파일 유형 자동 태그, 잠금·경합, 태그 기본값과 Seafile 비교
 - [Trash 유즈케이스](use-cases/trash-use-cases.md) — 휴지통 목록, 휴지통 이동·복원·영구 삭제 작업의 요청·조회와 Worker 처리, 보존 기간 만료 영구 삭제와 정리, 작업 겹침 규칙과 휴지통 기본값
+- [Share Link 유즈케이스](use-cases/share-link-use-cases.md) — 공유 링크 목록·생성·상세·정책 변경·비활성화·다시 활성화·폐기, 공개 검증·탐색·다운로드 grant, 공유 grant 스트림 집계와 만료·영구 삭제 폐기·정리, 확정 전 제안 기본값
 - [후속 유즈케이스](decisions/follow-up-use-cases.md) — 계약을 정하고 구현을 미룬 유즈케이스·공통 기능의 착수 조건과 로드맵, v1에서 뺀 항목
 
 ## 구현된 API
