@@ -75,7 +75,7 @@ IN-02·IN-05는 `Idempotency-Key`를 필수로 받는다.
 ## IN-06 관리용 초대 상세 조회
 
 - IN-03과 같은 경로를 `GET`으로 호출한다. 요청한 Space에 속한 초대의 현재 저장 상태와 IN-01의 항목 필드, 같은 스냅샷의 `ETag`를 반환한다. `ACTIVE`·`REVOKED`·`EXPIRED` 초대를 모두 조회할 수 있으며 `revokedAt`은 폐기된 초대에만 시각 값을 가진다.
-- 초대가 없거나 다른 Space에 속하면 404 `RESOURCE_NOT_FOUND`다. 관리용 조회는 기존 Space 범위 `FindByPublicIdAsync`를 사용한다. [Invite Repository 계약](../../src/CloudSharp.Core/Abstractions/Persistence/ISpaceInviteRepository.cs)
+- 초대가 없거나 다른 Space에 속하면 404 `RESOURCE_NOT_FOUND`다. 관리용 조회는 기존 Space 범위 `FindByPublicIdAsync`를 사용한다. [Invite Repository 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Invites/ISpaceInviteRepository.cs)
 
 ## 생성·수락의 멱등 키
 

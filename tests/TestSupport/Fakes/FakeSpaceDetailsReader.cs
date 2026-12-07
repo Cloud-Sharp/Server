@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using FluentResults;
 
 namespace CloudSharp.TestSupport.Fakes;

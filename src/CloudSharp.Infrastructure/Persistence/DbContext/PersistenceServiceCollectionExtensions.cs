@@ -1,5 +1,9 @@
 using CloudSharp.Core.Abstractions.Idempotency;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Invites;
+using CloudSharp.Core.Abstractions.Persistence.Memberships;
+using CloudSharp.Core.Abstractions.Persistence.Mounts;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
+using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;

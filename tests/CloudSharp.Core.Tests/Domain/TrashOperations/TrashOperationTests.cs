@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.TrashOperations;
 using FluentResults;

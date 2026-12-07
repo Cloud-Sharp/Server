@@ -1,4 +1,6 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Policies.Authorization;

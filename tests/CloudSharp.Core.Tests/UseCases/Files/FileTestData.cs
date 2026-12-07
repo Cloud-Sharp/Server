@@ -1,4 +1,5 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.TestSupport.Fakes;

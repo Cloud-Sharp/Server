@@ -1,5 +1,5 @@
 using CloudSharp.Core.Abstractions.Auth;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Policies.Authorization;
 using FluentResults;
 

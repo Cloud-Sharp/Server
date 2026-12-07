@@ -1,6 +1,6 @@
 # User Repository
 
-[IUserRepository](../../src/CloudSharp.Core/Abstractions/Persistence/IUserRepository.cs)를 [UserRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/UserRepository.cs)가 EF Core로 구현한다. 포트는 모든 메서드를 `ITransactionExecutor`가 연 트랜잭션 안에서 호출하는 계약이다. [Auth 유즈케이스](../use-cases/auth-use-cases.md)
+[IUserRepository](../../src/CloudSharp.Core/Abstractions/Persistence/Users/IUserRepository.cs)를 [UserRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/UserRepository.cs)가 EF Core로 구현한다. 포트는 모든 메서드를 `ITransactionExecutor`가 연 트랜잭션 안에서 호출하는 계약이다. [Auth 유즈케이스](../use-cases/auth-use-cases.md)
 
 | ID | 작업 | 주요 호출 경로·입력 | 결과와 계약 | 현황 |
 |---|---|---|---|---|

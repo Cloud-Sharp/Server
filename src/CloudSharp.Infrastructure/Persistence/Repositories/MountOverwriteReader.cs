@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Mounts;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Infrastructure.Persistence.DbContext;

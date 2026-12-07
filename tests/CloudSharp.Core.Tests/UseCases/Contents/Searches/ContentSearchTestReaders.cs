@@ -1,4 +1,7 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Mounts;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Tests.UseCases.Files;
 using CloudSharp.Core.UseCases.Contents.Searches;
 using FluentResults;

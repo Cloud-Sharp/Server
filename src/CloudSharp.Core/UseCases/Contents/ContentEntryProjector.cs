@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.Contents.Dtos;

@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Memberships;
 using CloudSharp.Core.Domain.Memberships;
 
 namespace CloudSharp.Core.UseCases.Memberships.Dtos;

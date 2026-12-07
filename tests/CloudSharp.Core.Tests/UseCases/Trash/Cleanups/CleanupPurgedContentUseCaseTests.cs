@@ -1,4 +1,5 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.UseCases.Trash.Cleanups;
 using FluentResults;

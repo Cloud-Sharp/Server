@@ -1,4 +1,6 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Invites;
+using CloudSharp.Core.Abstractions.Persistence.Memberships;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;

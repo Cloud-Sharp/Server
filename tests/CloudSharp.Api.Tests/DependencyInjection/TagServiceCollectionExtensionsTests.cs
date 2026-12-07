@@ -1,6 +1,10 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Observability;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
+using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Actors;
 using CloudSharp.Core.Common.Errors;

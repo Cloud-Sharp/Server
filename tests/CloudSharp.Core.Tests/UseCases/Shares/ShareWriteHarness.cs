@@ -1,5 +1,6 @@
 using CloudSharp.Core.Abstractions.Auth;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Common.Tokens;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;

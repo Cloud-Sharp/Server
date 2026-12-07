@@ -1,5 +1,5 @@
 using CloudSharp.Core.Abstractions.Messaging;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.ShareLinks;

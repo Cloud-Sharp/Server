@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using FluentResults;
 
 namespace CloudSharp.Core.Tests.UseCases.Shares;

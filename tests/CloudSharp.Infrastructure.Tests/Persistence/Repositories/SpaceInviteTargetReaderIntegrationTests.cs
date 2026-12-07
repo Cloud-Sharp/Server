@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Invites;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Infrastructure.Persistence.DbContext;

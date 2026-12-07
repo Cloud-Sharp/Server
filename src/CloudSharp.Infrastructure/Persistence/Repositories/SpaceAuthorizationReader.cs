@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Infrastructure.Persistence.DbContext;
