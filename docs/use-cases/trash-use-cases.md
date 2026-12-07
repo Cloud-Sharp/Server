@@ -182,7 +182,7 @@ stateDiagram-v2
 
 1. **전이.** 루트 아래의 `TRASHED` 하위 항목을 batch로 `BeginPurge(작업)`해 `PURGING`으로 바꾼다. 저장소를 지우기 전에 바꿔야 그 항목이 복원 대상이 되지 않는다.
 2. **저장소 삭제.** `PURGING` 파일마다 저장소 객체와 썸네일 같은 파생 자산을 트랜잭션 밖에서 지운다. 이미 없는 객체는 성공으로 본다.
-3. **확정.** 지운 파일을 batch 트랜잭션에서 `MarkPurged`로 `PURGED`로 바꾸고 `purgedAt`을 기록한다. 같은 트랜잭션에서 크기 합계만큼 `Space.ReleaseUsedStorage`로 사용량을 줄이고(합계가 0이면 호출하지 않는다), 대상이 그 항목인 공유 링크를 폐기한다. 폴더는 그 아래 항목이 모두 `PURGED`가 된 뒤 `PURGED`로 바꾼다.
+3. **확정.** 지운 파일을 batch 트랜잭션에서 `MarkPurged`로 `PURGED`로 바꾸고 `purgedAt`을 기록한다. 같은 트랜잭션에서 크기 합계만큼 `Space.ReleaseUsedStorage`로 사용량을 줄이고(합계가 0이면 호출하지 않는다), 대상이 그 항목인 공유 링크를 폐기한다([Share SH-13](share-link-use-cases.md#대상-영구-삭제에-따른-폐기-sh-13)). 폴더는 그 아래 항목이 모두 `PURGED`가 된 뒤 `PURGED`로 바꾼다.
 4. **완료.** 루트를 `PURGED`로 바꾸고 `TreePurged`를 기록한다. 파일 루트는 2·3단계를 루트에 적용한다.
 
 - **삭제 실패.** 저장소 삭제가 실패하면 그 파일은 `PURGING`에 남고, 작업은 `TRASH_STORAGE_DELETE_FAILED`로 실패해 재시도 대상이 된다. 사용량은 `PURGED`가 될 때까지 그 파일을 포함한다. DB 상태와 저장소 삭제 결과는 reconciliation이 대조한다.
@@ -204,12 +204,12 @@ stateDiagram-v2
 
 ## 영구 삭제 항목 정리 (TR-09)
 
-- `PURGED` 항목의 메타데이터는 `purgedAt`에서 30일 뒤 hard delete한다. 순서는 [콘텐츠 테이블의 삭제 순서](../../.llm/database/content.md#관계-생성삭제-순서)를 따른다. 태그 연결·분석 행과 최신 분석 참조를 먼저 정리하고, 하위 항목을 상위보다 먼저 지운다. 이 30일과 아래의 14일은 휴지통 보존 기간과 같은 배포 설정 묶음에 두며, 적은 값이 기본값이다(기본값 16).
+- `PURGED` 항목의 메타데이터는 `purgedAt`에서 30일 뒤 hard delete한다. 순서는 [콘텐츠 테이블의 삭제 순서](../../.llm/database/content.md#관계-생성삭제-순서)를 따른다. 태그 연결·분석 행과 최신 분석 참조, 그 항목을 대상으로 한 공유 링크 행을 먼저 정리하고, 하위 항목을 상위보다 먼저 지운다. 이 30일과 아래의 14일은 휴지통 보존 기간과 같은 배포 설정 묶음에 두며, 적은 값이 기본값이다(기본값 16).
 - 작업 행은 `COMPLETED`이고 끝난 지 14일이 지났으며, 참조하는 항목이 없거나 `PURGED` 항목만 참조할 때 지운다. `PURGED` 항목의 참조는 null로 바꾼 뒤 지운다(기본값 15).
   - `TRASHED`·`RESTORING` 항목이 참조하는 작업은 지우지 않는다. 휴지통 루트 판별과 복원 범위가 이 참조를 쓴다.
   - `FAILED` 작업은 루트가 중간 상태에 남아 있으므로 지우지 않는다. 지우면 그 트리를 품은 뒤 작업이 기다리지 않고 처리를 시작한다.
 - 같은 실행에서는 작업 행을 먼저 정리하고 메타데이터를 지운다. 항목을 대상으로 한 작업 행이 남아 있으면 RESTRICT 외래 키 때문에 그 항목을 지울 수 없다.
-- 대상이 영구 삭제된 공유 링크 행의 정리 시점은 Share 설계에서 맞춘다. [전송·공유 테이블](../../.llm/database/transfer-sharing.md#트랜잭션과-삭제)
+- 대상이 영구 삭제된 공유 링크 행은 같은 실행에서 메타데이터보다 먼저 지운다(`IShareLinkCleaner`). 링크 행이 파일·폴더 행을 RESTRICT로 참조하기 때문이며, 끝난 링크의 일반 보존 기간(90일)을 기다리지 않는다. 이력은 AuditEvent에 남는다. [Share Link 기본값 17](share-link-use-cases.md#공유-기본값) · [전송·공유 테이블](../../.llm/database/transfer-sharing.md#트랜잭션과-삭제)
 
 ## 관리자 조회와 재시작 (TR-10·11)
 
@@ -264,7 +264,7 @@ stateDiagram-v2
 
 - **Folder·File·Content.** 휴지통 상태 항목의 상세·목록·검색 표시와 쓰기·접근 거부는 각 문서의 수명 주기 표를 따르며, 세 문서의 표에는 `RESTORING`을 `TRASHING`과 같은 행으로 더했다(기본값 4). TR-03은 Folder의 위치 확인·순환 검사·깊이·이름 충돌 규칙을 그대로 쓰며, 이름 충돌 코드만 `TRASH_RESTORE_NAME_CONFLICT`다. [Folder의 휴지통 경계](folder-use-cases.md#휴지통업로드와의-경계) · [File의 휴지통 경계](file-use-cases.md#생성휴지통전송과의-경계)
 - **Upload.** 생성과 finalize는 대상 폴더와 조상이 `ACTIVE`인지 확인하므로 휴지통 트리 아래에 파일이 생기지 않는다. 이름 예약 확인은 `RESTORING` 항목도 점유로 본다(기본값 4). 반대로 진행 중인 업로드의 예약은 TR-03의 이름 충돌 대상이다. [업로드 파이프라인](../../.llm/pipeline/upload.md)
-- **다운로드·미리보기·공유.** FL-03이 대상과 조상의 `ACTIVE`를 확인하므로 TRASH 요청 직후부터 원문 접근이 막힌다. 공유 링크는 휴지통에 있는 동안 남아 있다가 복원하면 다시 동작하고, PURGE가 폐기한다. [접근 판정](file-use-cases.md#접근-판정-fl-03)
+- **다운로드·미리보기·공유.** FL-03이 대상과 조상의 `ACTIVE`를 확인하므로 TRASH 요청 직후부터 원문 접근이 막힌다. 공유 링크는 휴지통에 있는 동안 남아 있다가 복원하면 다시 동작하고, PURGE가 폐기한다. [접근 판정](file-use-cases.md#접근-판정-fl-03) · [Share Link 유즈케이스](share-link-use-cases.md#다른-유즈케이스와의-경계)
 - **Tag·FileAnalysis.** TG-07은 휴지통의 파일을 바꾸지 않는다. FL-04 검사 판정과 TG-08 자동 태그는 `PURGING`·`PURGED`가 아닌 휴지통 파일에도 기록되어 복원 뒤에도 남는다. 버전이 충돌하면 TR-06 batch가 다시 읽는다.
 - **Space·Mount 사용량.** Space 사용량은 PURGE가 파일을 `PURGED`로 확정할 때만 줄고, Mount 사용량(MT-11)은 `PURGED`가 아닌 파일을 센다. 휴지통 파일은 영구 삭제 전까지 quota를 차지한다.
 - **Space 삭제.** `DELETING`·`DELETED` Space는 사용자 경로에서 404이고 TR-07이 제외한다. 소속 콘텐츠는 Space 삭제 흐름이 정리한다.
@@ -300,9 +300,9 @@ stateDiagram-v2
 | `ITrashTreeReader` | 작업 유형별 규칙으로 다음 batch의 하위 항목을 `File`·`Folder` snapshot과 버전으로 읽고 다음 cursor를 돌려준다. |
 | `ITrashRetentionReader` | 보존 기간이 지난 휴지통 루트를 오래된 순서로 batch로 읽는다. `DELETING`·`DELETED` Space는 뺀다. |
 | `ITrashMaintenanceReader` | 재시도할 `FAILED` 작업, lease가 끝난 작업, 오래 `PENDING`인 작업을 읽는다. |
-| `IPurgedContentCleaner` | TR-09의 hard delete를 FK 순서대로 집합 단위로 처리한다. 작업 행 정리를 메타데이터 정리보다 먼저 호출한다. |
+| `IPurgedContentCleaner` | TR-09의 hard delete를 FK 순서대로 집합 단위로 처리한다. 작업 행 정리와 공유 링크 행 정리(`IShareLinkCleaner`)를 메타데이터 정리보다 먼저 호출한다. |
 | 저장소 삭제 포트 | 저장소 객체와 파생 자산을 지운다. 없는 객체는 성공이다. 기획서 storage port의 "객체 삭제"다. |
-| 공유 링크 폐기 포트 | 대상이 지정 항목인 공유 링크의 폐기를 등록한다. ShareLink 구현 뒤 연결한다. |
+| `IShareLinkRevoker` | 대상이 지정 항목인 `ACTIVE`·`DISABLED` 공유 링크의 폐기를 등록한다(Share SH-13). ShareLink 구현 뒤 연결한다. |
 | `TrashRetentionPolicy` | 배포 설정의 보존 기간을 받아 `purgeEligibleAt`과 TR-07·TR-09의 기준 시각을 계산한다(`Policies/Retention`). |
 
 `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), `IFolderReader`, `IFileReader`, `IFolderAncestryReader`, `IFolderAncestryBatchReader`, `IFolderHeightReader`, `FolderDepthPolicy`, `IContentNameConflictReader`, `IFolderWriter`, `IFileWriter`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. Space 사용량은 기존 Space 저장 포트로 읽어 `ReleaseUsedStorage`를 호출한 뒤 저장한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
@@ -357,7 +357,6 @@ stateDiagram-v2
 
 - **Worker 설정.** 최대 시도 수, 재시도 간격, batch 크기, lease 길이, TR-07·TR-08·TR-09의 실행 주기와 "오래 `PENDING`"의 기준을 Worker 설계에서 정한다. 큰 트리의 처리 시간은 P2-09 시험으로 잰다.
 - **Space 삭제와의 순서.** 진행 중인 작업과 Space 삭제 정리의 순서, 삭제 중인 Space의 작업 상태를 Space 삭제 완료 설계에서 정한다.
-- **공유 링크 행 정리.** 영구 삭제로 폐기한 공유 링크는 파일 행을 RESTRICT로 참조하므로 파일 행(30일)보다 먼저 지워야 하지만, 폐기 링크의 보존 기간은 90일이다. Share 설계에서 맞춘다.
 
 ## 검증 기준
 

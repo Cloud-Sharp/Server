@@ -172,15 +172,18 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
   - TRASH 요청은 대상과 조상이 `ACTIVE`인지 확인하고 `BeginTrash`로 즉시 `TRASHING`을 만든다. 이후 Worker가 `MarkTrashed`를 호출한다.
   - RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 복원한다. 요청에서 FL-02의 위치 확인과 이름 충돌 규칙을 그대로 쓰며, 원래 부모가 휴지통에 있으면 409 `FOLDER_INVALID_STATUS`, 이름이 충돌하면 자동으로 바꾸지 않고 409 `TRASH_RESTORE_NAME_CONFLICT`다. 통과하면 `BeginRestore`로 `RESTORING`을 만들고, Worker가 `MarkRestored`로 `ACTIVE`로 바꾼다.
   - 파일에는 하위 항목이 없으므로 파일 대상 요청은 Mount 공유 잠금을 쓰며, 폴더 대상 요청의 배타 잠금과 직렬화된다. [TrashOperation 도메인](../../.llm/domains/trash-operation.md)
-- **영구 삭제.** PURGE 요청은 `BeginPurge`로 `PURGING`을 만든다. Worker는 저장소 객체와 썸네일 같은 파생 자산을 먼저 지우고(이미 없으면 성공으로 본다), 그다음 트랜잭션에서 `MarkPurged`와 Space 사용량 차감을 함께 기록한다. 삭제에 실패하면 파일은 `PURGING`에 남고, 작업은 `TRASH_STORAGE_DELETE_FAILED`로 실패해 재시도 대상이 된다. Mount·Space 사용량은 `PURGED`가 될 때까지 휴지통 파일의 크기를 포함한다. 대상 공유 링크는 폐기하고, 메타데이터 행은 `purged_at`에서 30일 뒤 정리한다.
+- **영구 삭제.** PURGE 요청은 `BeginPurge`로 `PURGING`을 만든다. Worker는 저장소 객체와 썸네일 같은 파생 자산을 먼저 지우고(이미 없으면 성공으로 본다), 그다음 트랜잭션에서 `MarkPurged`와 Space 사용량 차감을 함께 기록한다. 삭제에 실패하면 파일은 `PURGING`에 남고, 작업은 `TRASH_STORAGE_DELETE_FAILED`로 실패해 재시도 대상이 된다. Mount·Space 사용량은 `PURGED`가 될 때까지 휴지통 파일의 크기를 포함한다. 대상 공유 링크는 같은 batch에서 폐기하고, 메타데이터 행은 `purged_at`에서 30일 뒤 그 파일을 대상으로 한 공유 링크 행을 먼저 지운 다음 정리한다. [Share Link 유즈케이스](share-link-use-cases.md#대상-영구-삭제에-따른-폐기-sh-13)
 - **다운로드.** Download 유즈케이스가 맡으며 FL-03을 다음과 같이 사용한다. [다운로드 파이프라인](../../.llm/pipeline/download.md) · [DownloadGrant 도메인](../../.llm/domains/download-grant.md)
   - 발급(`POST F/download-grants`, `FILES_DOWNLOAD`)은 FL-03, 저장소 객체 존재 확인, Redis grant 저장 순서로 처리한다. 미해제 탐지 파일을 허용하면 응답에 경고를 담는다. 서버는 사용자 확인을 요구하지 않으며, 경고 창은 클라이언트에 권장한다.
   - 저장소 객체가 없으면 경고 로그와 지표를 남기고 409 `DOWNLOAD_FILE_UNAVAILABLE`(내부 `FILE_STORAGE_MISSING`)을 반환하도록 제안한다. 요청자는 FL-01로 파일을 볼 수 있으므로 404로 숨길 이유가 없다.
   - 스트림(`GET /public/v2/downloads/{downloadToken}`)은 Range 요청마다 FL-03을 다시 거치고, 판정 실패는 404로 숨긴다. `Content-Disposition`에는 요청 시점의 이름을, `Content-Type`에는 저장된 MIME(없으면 `application/octet-stream`)을 쓴다.
   - 스트림의 `ETag`·`If-Range` 검증값은 파일 버전이 아니라 바이트에 묶인 값(SHA-256, 없으면 파일 PublicId와 크기)으로 만든다. 파일 버전은 이름 변경으로도 바뀌므로, 버전을 쓰면 이어받기 중 이름이 바뀔 때 206 대신 전체 200을 다시 보내게 된다.
-  - grant 응답은 재생할 수 없는 secret이다. 그래서 같은 `Idempotency-Key`로 재시도하면 항상 409 `SECRET_RESPONSE_NOT_REPLAYABLE`이 되고 새 키가 필요하다. 발급에는 부수 효과가 없으므로 이 endpoint에 멱등 키를 요구할지 Download 설계에서 다시 검토한다.
+  - grant 응답은 재생할 수 없는 secret이다. 그래서 같은 `Idempotency-Key`로 재시도하면 항상 409 `SECRET_RESPONSE_NOT_REPLAYABLE`이 되고 새 키가 필요하다. 발급에는 부수 효과가 없으므로 이 endpoint에 멱등 키를 요구할지 Download 설계에서 다시 검토한다. 같은 이유로 공개 공유 grant는 멱등 키를 받지 않는다. [Share Link 기본값 11](share-link-use-cases.md#공유-기본값)
 - **미리보기·썸네일.** `GET F/preview`는 새 Mount 범위 권한 `FILES_PREVIEW`를 요구한다. 원문 바이트를 inline으로 보내므로 `FILES_READ`와 분리했다. FL-03(`PREVIEW`)과 미리보기 상태로 응답한다. `AVAILABLE`이면 200과 미리보기용 grant, `PENDING`이면 202, `UNSUPPORTED`·`FAILED`이면 409 `PREVIEW_UNSUPPORTED`를 반환하고, `BLOCKED`이면 FL-03의 오류를 반환한다. `GET F/thumbnail`은 원문이 아닌 작은 파생 이미지라서 `FILES_READ`만 요구하고, FL-03(`THUMBNAIL`) 통과와 `thumbnailAvailable`을 확인한다. 썸네일이 없으면 404 `THUMBNAIL_NOT_AVAILABLE`이다. 두 endpoint 모두 storage key를 노출하지 않는다.
-- **공유.** 공유 링크의 생성·관리 경로를 `M/share-links`로 옮겨, 대상이 속한 Mount의 유효 권한으로 평가한다. 파일 대상 링크의 생성과 공개 접근은 FL-03(`SHARE`)을 쓰므로, `WARN` 단계에서는 허용되고 `RESTRICT`·`QUARANTINE` 단계에서는 거부된다. 폴더 대상 링크로 파일을 내려받을 때는 FL-03이 반환한 조상 목록에 공유 root가 있는지 확인한다. 공개 경로의 실패는 404 `SHARE_NOT_FOUND`로 숨긴다. [공개 공유 API](../../.llm/api/sharing-public.md)
+- **공유.** [Share Link 유즈케이스](share-link-use-cases.md)가 맡는다. 공유 링크의 생성·관리 경로는 `M/share-links`이며, 대상이 속한 Mount의 유효 권한으로 평가한다. 파일 대상 링크의 생성과 공개 접근은 FL-03(`SHARE`)을 쓰므로, `WARN` 단계에서는 허용되고 `RESTRICT`·`QUARANTINE` 단계에서는 거부된다. 폴더 대상 링크로 파일을 내려받을 때는 FL-03이 반환한 조상 목록에 공유 root가 있는지 확인한다.
+  - **링크의 권한.** 다운로드·미리보기를 허용하는 링크를 만들거나 바꾸거나 다시 켜는 요청자는 그 Mount의 `FILES_DOWNLOAD`·`FILES_PREVIEW`를 가져야 하며, 없으면 403이다. 링크는 Space의 리소스이므로 공개 접근 때 생성자의 권한을 다시 보지 않는다. [Share Link 기본값 1·2](share-link-use-cases.md#공유-기본값)
+  - **방문자 경고.** `WARN` 단계의 미해제 탐지 파일은 공개 파일 항목과 공개 grant 응답의 `malwareWarning: true`로 알리고, 클라이언트가 내려받기 전에 경고를 보여 준다. `RESTRICT`·`QUARANTINE` 단계의 탐지 파일은 폴더 링크의 목록에 남지만 다운로드·미리보기 가용 값이 false다. [공개 항목](share-link-use-cases.md#공개-항목-기본값-9)
+  - **공개 오류.** 링크 수준의 실패는 404 `SHARE_NOT_FOUND`, 폴더 링크 안에서 파일을 내보낼 수 없으면 404 `SHARE_ITEM_NOT_FOUND`로 숨긴다. [공개 공유 API](../../.llm/api/sharing-public.md)
 - **태그.** 태그 교체 경로를 `PUT M/files/{filePublicId}/tags`로 옮긴다. Mount 필터가 `FILES_READ`를 확인하고, Space 권한 `TAGS_MANAGE`를 함께 요구한다. 태그 정의(`S/tags`)는 특정 Mount에 속하지 않으므로 Space 경로에 남는다. 교체와 자동 태그 적용은 [Tag 유즈케이스](tag-use-cases.md)가 맡는다. 둘 다 태그 집합이 바뀌면 `File.MarkTagsChanged`로 파일 버전과 `updatedAt`을 올리며, 교체는 파일 ETag로 `If-Match`를 대조한다. 자동 태그는 `METADATA` 분석이 Magika로 판별한 파일 유형 그룹을 붙인 것이며, 분석 결과를 반영하는 트랜잭션이 붙이고 사용자 태그와 구분하지 않는다. 이 문서는 태그를 읽어 표시만 한다. [Tag 도메인](../../.llm/domains/tag.md)
 
 ## Core 구현 계약
@@ -229,10 +232,6 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
 - **위치(`ancestors`).** Core의 FL-01·FL-02 응답에 `ancestors`를 더했다. 조상 사슬 포트와 DTO 변경, 남은 저장소 작업은 [Folder 유즈케이스의 선행 변경](folder-use-cases.md#선행-변경)에서 함께 다룬다.
 - **스키마.** `files`의 EF 엔티티와 migration을 `directory_entries`·`folders`와 함께 만든다. `file_scan_status_t`에 `SKIPPED`를 추가한다. `access_status`와 관련 CHECK·인덱스 대신 `malware_released_at`(`scan_status='MALICIOUS'`일 때만 값이 있음)을 둔다. `latest_*_analysis_id` 외래 키는 `file_analyses`를 만들 때 연결한다.
 - **설계 문서.** 이 문서와 [바이러스 스캔 정책](../decisions/virus-scan-policy.md)에 맞춰 `.llm`의 다음 문서를 고쳤다. File·FileAnalysis·AuditEvent·DownloadGrant·ShareLink·Mount 도메인, 콘텐츠 테이블과 ENUM·권한 비트, 콘텐츠·전송 API(`scan.updatedAt` 제거, `accessStatus` 값, 미리보기 권한), 휴지통·태그 API와 공유 API의 경로, 관리자 API, 공통 계약과 인가 문서, [권한 계약](../../contracts/permissions/README.md)이다. 권한 계약의 콘텐츠 표는 `M` 경로와 Mount 유효 권한으로 바꿨다. 이어서 Space Role 도메인의 기본 `MEMBER`·`VIEWER` 권한에 `FilesPreview`를 더하고, MCP scope 표에서 미리보기를 `files:read`로 옮겼다. `docs/security/permissions.md`는 `FILES_PREVIEW`를 구현할 때 갱신한다.
-
-## 추가로 정할 항목
-
-- **공유 링크 권한.** 링크가 다운로드·미리보기를 허용할 때, 만든 사람이 그 Mount에서 `FILES_DOWNLOAD`·`FILES_PREVIEW`를 가져야 하는지 공유 설계에서 정한다. `WARN` 단계에서 외부 방문자에게 경고를 보여 주는 방식도 함께 정한다.
 
 ## 검증 기준
 

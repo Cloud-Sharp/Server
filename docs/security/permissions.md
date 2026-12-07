@@ -14,7 +14,7 @@ Space 소유자와 활성 `ADMIN`은 현재 정의된 Space 권한 15개를 모�
 | `FILES_WRITE`       | 파일·폴더 생성·수정, 업로드와 휴지통 작업 생성                     |      예      |      —      |    예     |
 | `FILES_DOWNLOAD`    | 파일 원문 다운로드용 권한 발급                               |      예      |      예      |    예     |
 | `SHARES_VIEW`       | 공유 링크 목록·상세 조회                                  |      예      |      —      |    —     |
-| `SHARES_MANAGE`     | 공유 링크 생성·변경·폐기                                  |      예      |      —      |    —     |
+| `SHARES_MANAGE`     | 공유 링크 생성·변경·비활성화·폐기. 다운로드·미리보기를 허용하는 링크의 생성·변경·재활성화에는 그 Mount의 `FILES_DOWNLOAD`·`FILES_PREVIEW`도 필요 |      예      |      —      |    —     |
 | `TAGS_MANAGE`       | 태그 생성·변경·삭제·병합, 파일의 태그 전체 교체                    |      예      |      —      |    —     |
 | `INVITES_MANAGE`    | Space 초대 목록·관리 상세 조회, 초대 생성·폐기                  |      —      |      —      |    —     |
 | `MEMBERS_VIEW`      | Space Role 목록과 멤버 목록·상세 조회                      |      예      |      —      |    —     |

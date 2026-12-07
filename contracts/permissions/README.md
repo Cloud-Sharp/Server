@@ -61,7 +61,7 @@ Permission enum과 안정된 code 매핑, Session 인가 계약·Core 정책·In
 
 - 아래 표의 상태는 Space 상태다. 리소스 자체의 lifecycle·quarantine·작업 취소 가능 상태는 Core use case가 추가 검증한다.
 - `ACTIVE`: endpoint별 조건에 따라 조회·변경을 허용한다.
-- `ARCHIVED`: 조회·preview·download를 허용한다. 일반 쓰기는 `409 SPACE_ARCHIVED`이며 재활성화, Space 삭제, 본인 탈퇴는 명시적 예외다.
+- `ARCHIVED`: 조회·preview·download와 공개 공유 접근을 허용한다. 일반 쓰기는 `409 SPACE_ARCHIVED`이며 재활성화, Space 삭제, 본인 탈퇴, 공유 링크 비활성화·폐기는 명시적 예외다.
 - `DELETING`, `DELETED`: 일반 Space API에서는 `404 RESOURCE_NOT_FOUND`다.
 - Space 자체가 없거나 기본 접근 자격이 없으면 endpoint 종류와 무관하게 동일한 `404 RESOURCE_NOT_FOUND`다. 설정·관리 endpoint도 이 검사를 먼저 통과해야 한다.
 - `관리 403`: Space 기본 접근 자격은 있지만 해당 설정·관리 Permission 또는 OWNER 조건이 부족한 경우 `403 PERMISSION_DENIED`다.
@@ -165,11 +165,13 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 | PUT `M/files/{filePublicId}/tags` | `TAGS_MANAGE` | ACTIVE | 리소스 404 |
 | GET `M/share-links` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
 | GET `L` | `SHARES_VIEW` | ACTIVE, ARCHIVED | 리소스 404 |
-| POST `M/share-links` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
-| PATCH `L` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
-| POST `L/disable` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
-| POST `L/activate` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
-| DELETE `L` | `SHARES_MANAGE` | ACTIVE | 리소스 404 |
+| POST `M/share-links` | `SHARES_MANAGE`, 권한 상한 | ACTIVE | 리소스 404, 권한 상한은 관리 403 |
+| PATCH `L` | `SHARES_MANAGE`, 권한 상한 | ACTIVE | 리소스 404, 권한 상한은 관리 403 |
+| POST `L/disable` | `SHARES_MANAGE` | ACTIVE, ARCHIVED | 리소스 404 |
+| POST `L/activate` | `SHARES_MANAGE`, 권한 상한 | ACTIVE | 리소스 404, 권한 상한은 관리 403 |
+| DELETE `L` | `SHARES_MANAGE` | ACTIVE, ARCHIVED | 리소스 404 |
+
+공유 경로의 허용 Space 상태는 Mount 상태에도 같게 적용한다. **권한 상한**은 생성·PATCH·activate의 결과 정책이 다운로드를 허용하면 요청자에게 그 Mount의 유효 `FILES_DOWNLOAD`, 미리보기를 허용하면 `FILES_PREVIEW`를 요구하는 조건이다. 요청자는 링크와 대상을 이미 볼 수 있으므로 Mount 덮어쓰기 변경처럼 `403 PERMISSION_DENIED`다. disable·DELETE는 노출을 줄이므로 권한 상한을 보지 않고 보관 상태에서도 허용한다. 링크는 Space의 리소스이며 공개 접근 때 생성자의 권한을 다시 평가하지 않는다. [Share Link 유즈케이스](../../docs/use-cases/share-link-use-cases.md#공통-규칙)
 
 본인 작업과 타인 작업의 구분은 Core use case에서 같은 Space의 실제 리소스를 조회한 뒤 판단한다. 조회/취소 공통 권한을 확정한 것이며, 실행 중 작업의 rollback·중단 방식이나 새로운 cancel endpoint를 이 계약만으로 암묵적으로 추가하지 않는다. v1의 TrashOperation은 취소를 두지 않는다. [Trash 유즈케이스](../../docs/use-cases/trash-use-cases.md#휴지통-기본값)
 
@@ -185,3 +187,5 @@ Upload 취소는 기존 도메인대로 CREATED/UPLOADING에서만 허용한다.
 - 타인 Upload는 UPLOADS_MANAGE, 타인 비동기 작업은 OPERATIONS_MANAGE가 필요하며 두 권한은 서로 대체하지 않는다.
 - FILES_WRITE만 있는 사용자는 File tag를 교체할 수 없고 TAGS_MANAGE를 가진 사용자는 FILES_WRITE 없이도 교체할 수 있다.
 - 취소 인가 성공은 취소 가능한 lifecycle 상태를 우회하지 않는다.
+- 다운로드를 허용하는 공유 링크의 생성·PATCH·activate는 그 Mount의 FILES_DOWNLOAD가 없으면 403이고, disable·DELETE는 FILES_DOWNLOAD 없이도 성공한다. FILES_READ를 거부한 Mount의 공유 링크는 SHARES_*가 있어도 404다.
+- ARCHIVED Space·Mount에서 공유 링크의 조회·disable·DELETE는 성공하고 생성·PATCH·activate는 409다.

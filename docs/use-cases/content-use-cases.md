@@ -114,7 +114,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 - **휴지통 목록.** `GET M/trash`는 [Trash 유즈케이스](trash-use-cases.md#휴지통-목록-tr-01)가 맡는다. 검색은 `TRASHED` 항목을 다루지 않으므로 휴지통에 들어간 항목은 휴지통 목록에서만 찾는다. 휴지통 목록은 Mount마다 작업의 루트만 보여 주고 `trashedAt`·`purgeEligibleAt`을 담으며, 이름 조건과 휴지통 폴더의 하위 보기는 두지 않는다. [휴지통 목록 API](../../.llm/api/trash-tags.md#2-휴지통-목록)
 - **관리자 파일 목록.** 탐지 파일을 Space 구분 없이 조회하는 FL-06은 File 유즈케이스가 맡는다.
-- **공개 공유 탐색.** `POST /public/v2/shares/{shareToken}/browse`는 Share 유즈케이스가 맡는다. 지정 폴더가 공유 root의 하위인지 확인하고 공개 필드만 담는다. 한 위치의 항목을 읽는 저장소 포트는 CT-02와 함께 쓸 수 있다. 이 문서의 `ancestors`는 공유 root보다 위의 폴더까지 담으므로 공개 응답에 그대로 쓰지 않는다. 위치가 필요하면 공유 root 아래 부분만 담는다. [공개 탐색 API](../../.llm/api/sharing-public.md#5-공개-탐색)
+- **공개 공유 탐색.** `POST /public/v2/shares/{shareToken}/browse`는 [Share Link 유즈케이스](share-link-use-cases.md#공개-탐색-sh-09)의 SH-09가 맡는다. 지정 폴더가 공유 root의 하위인지 확인하고 공개 필드만 담는다. 조건·기본값과 폴더 그룹 정렬은 CT-01·02와 같다. 한 위치의 항목을 읽는 `IContentChildrenReader`를 함께 쓰되, 공개 탐색은 `ACTIVE` 항목만 읽는 조건을 넘긴다. 이 문서의 `ancestors`는 공유 root보다 위의 폴더까지 담으므로 공개 응답에 그대로 쓰지 않으며, 공개 응답의 위치는 공유 root 아래 부분만 담는다. [공개 탐색 API](../../.llm/api/sharing-public.md#5-공개-탐색)
 - **업로드.** 진행 중인 업로드와 이름 예약은 목록과 검색에 나오지 않는다. 파일은 finalize가 커밋된 뒤부터 나온다.
 - **태그.** 태그 정의 목록은 [Tag 유즈케이스](tag-use-cases.md)(`S/tags`)가 맡는다. 이 문서는 태그로 거르고 표시만 한다.
 
@@ -134,7 +134,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 | 포트 | 책임 |
 |---|---|
-| `IContentChildrenReader` | 한 위치의 `ACTIVE`·`TRASHING`·`RESTORING` 항목을 유형 필터·정렬·cursor 기준으로 한 페이지 읽는다. 항목은 내부 ID·Mount ID·기본 필드만 담은 snapshot이다. |
+| `IContentChildrenReader` | 한 위치의 `ACTIVE`·`TRASHING`·`RESTORING` 항목을 유형 필터·정렬·cursor 기준으로 한 페이지 읽는다. 공개 공유 탐색(SH-09)을 위해 `ACTIVE` 항목만 읽는 조건을 받는다. 항목은 내부 ID·Mount ID·기본 필드만 담은 snapshot이다. |
 | `IContentSearchReader` | Space 내부 ID, Mount 내부 ID 집합, 정규화한 검색 조건, cursor, limit으로 한 페이지를 읽는다. Space ID와 Mount ID 집합 모두로 범위를 묶고, 결과는 목록과 같은 snapshot이다. |
 | Space Mount 조회 | CT-04를 위해 Space의 Mount를 권한 덮어쓰기와 함께 모두 읽는다. 기존 `IMountListCandidateReader`를 끝까지 순회하거나, 한 번에 읽는 포트를 둔다. |
 | `IFolderAncestryBatchReader` | Space 내부 ID와 폴더 ID 집합으로 각 폴더부터 최상위까지의 사슬(PublicId·이름)을 한 번에 읽는다. 검색 항목의 `ancestors`에 쓴다. [Folder 포트](folder-use-cases.md#core-구현-계약) |
@@ -143,7 +143,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 ## 선행 변경
 
-- **목록 계약.** `IContentChildrenReader`는 인가된 Space·Mount의 내부 ID를 받고 `ContentEntryReadPage`를 반환한다. 파일 snapshot의 기본 필드와 내부 ID를 사용한 [항목](#항목) 계산은 목록 유즈케이스가 맡는다.
+- **목록 계약.** `IContentChildrenReader`는 인가된 Space·Mount의 내부 ID를 받고 `ContentEntryReadPage`를 반환한다. 파일 snapshot의 기본 필드와 내부 ID를 사용한 [항목](#항목) 계산은 목록 유즈케이스가 맡는다. 공개 공유 탐색을 위해 `ACTIVE` 항목만 읽는 조건을 더한다. [Share Link 기본값 9](share-link-use-cases.md#공유-기본값)
 - **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티와 migration을 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`·`RESTORING`으로 맞춘다(`.llm/database/content.md`에는 반영함). `UPDATED_AT`·`SIZE` 정렬과 검색에 쓸 인덱스는 Repository 설계에서 정해 `.llm/database/content.md`에 반영한다.
 - **검색 계약.** 검색 Query·DTO·포트와 입력 검증 오류 코드를 추가한다. `CONTENT_LIST_LIMIT_INVALID`·`CONTENT_LIST_TYPE_INVALID`·`CONTENT_LIST_SORT_INVALID`는 재사용한다. 검색어 길이·개수, 태그 수, 허용하지 않는 `lifecycleStatus`, 조건 누락, `RELEVANCE`와 맞지 않는 `q`·`direction`에 쓸 코드는 구현할 때 추가한다. 검증 오류는 `PropertyName`을 담아 400 필드 오류로 나가므로 HTTP 카탈로그에 등록하지 않는다.
 - **설계 문서.** Folder·File 유즈케이스의 목록 내용을 이 문서로 옮겼다. [검색 기본값](#검색-기본값)은 `.llm/api/content-transfer.md`의 검색 절에 허용 값·기본 정렬·검색어 규칙으로 반영했다.
