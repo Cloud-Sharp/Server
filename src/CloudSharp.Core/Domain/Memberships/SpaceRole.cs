@@ -60,6 +60,7 @@ public sealed class SpaceRole
             SpacePermission.SpaceView,
             SpacePermission.FilesRead,
             SpacePermission.FilesDownload,
+            SpacePermission.FilesPreview,
             SpacePermission.MountView,
         }.ToFrozenSet();
 
@@ -69,6 +70,7 @@ public sealed class SpaceRole
             SpacePermission.SpaceView,
             SpacePermission.FilesRead,
             SpacePermission.FilesDownload,
+            SpacePermission.FilesPreview,
             SpacePermission.FilesWrite,
             SpacePermission.SharesView,
             SpacePermission.SharesManage,

@@ -68,6 +68,7 @@ public sealed class GetMountUseCaseTests
                 SpacePermission.MountManage,
                 SpacePermission.FilesRead,
                 SpacePermission.FilesDownload,
+                SpacePermission.FilesPreview,
             }));
             Assert.That(result.Value.Mount.MyAccess.CanManage, Is.True);
         });

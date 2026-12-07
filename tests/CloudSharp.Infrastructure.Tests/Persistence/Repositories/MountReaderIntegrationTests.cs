@@ -802,12 +802,12 @@ public sealed class MountReaderIntegrationTests
                 @Later, @Later, NULL);
 
         -- allow_mask/deny_mask use Space permission bits:
-        -- FILES_READ 4, FILES_WRITE 8, FILES_DOWNLOAD 16, MOUNT_MANAGE 8192, MOUNT_VIEW 16384.
+        -- FILES_READ 4, FILES_WRITE 8, FILES_DOWNLOAD 16, MOUNT_MANAGE 8192, MOUNT_VIEW 16384, FILES_PREVIEW 32768.
         INSERT INTO mount_role_grants (mount_id, space_id, role_id, allow_mask, deny_mask)
         VALUES
             (101, 100, 2, 8192, 0),
             (101, 100, 3, 24576, 8),
-            (101, 100, 4, 24604, 0),
+            (101, 100, 4, 57372, 0),
             (102, 100, 3, 24576, 0),
             (103, 100, 2, 8192, 0),
             (104, 100, 4, 24576, 0),

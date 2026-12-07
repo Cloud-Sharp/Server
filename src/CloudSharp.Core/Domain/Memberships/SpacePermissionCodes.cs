@@ -28,6 +28,7 @@ public static class SpacePermissionCodes
         SpacePermission.OperationsManage => "OPERATIONS_MANAGE",
         SpacePermission.MountManage => "MOUNT_MANAGE",
         SpacePermission.MountView => "MOUNT_VIEW",
+        SpacePermission.FilesPreview => "FILES_PREVIEW",
         _ => throw new ArgumentOutOfRangeException(nameof(permission), permission, "Unsupported space permission."),
     };
 }

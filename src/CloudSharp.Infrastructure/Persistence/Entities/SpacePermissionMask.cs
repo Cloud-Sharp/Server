@@ -23,6 +23,7 @@ internal static class SpacePermissionMask
             [SpacePermission.OperationsManage] = 1L << 12,
             [SpacePermission.MountManage] = 1L << 13,
             [SpacePermission.MountView] = 1L << 14,
+            [SpacePermission.FilesPreview] = 1L << 15,
         };
 
     public static long KnownBits { get; } = Bits.Values.Aggregate(0L, static (mask, bit) => mask | bit);

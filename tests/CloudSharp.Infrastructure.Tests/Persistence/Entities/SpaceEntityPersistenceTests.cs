@@ -100,13 +100,14 @@ public sealed class SpaceEntityPersistenceTests
             Assert.That(savedRole.Id, Is.GreaterThan(0).And.EqualTo(role.Id));
             Assert.That(savedRole.SystemKey, Is.EqualTo(SpaceRoleSystemKey.Viewer));
             Assert.That(systemKey, Is.EqualTo("VIEWER"));
-            Assert.That(storedMask, Is.EqualTo(16405L));
+            Assert.That(storedMask, Is.EqualTo(49173L));
             Assert.That(savedRole.PermissionMask, Is.EqualTo(storedMask));
             Assert.That(savedRole.ToDomain().StoredPermissions, Is.EquivalentTo(new[]
             {
                 SpacePermission.SpaceView,
                 SpacePermission.FilesRead,
                 SpacePermission.FilesDownload,
+                SpacePermission.FilesPreview,
                 SpacePermission.MountView,
             }));
             Assert.That(savedMembership.Id, Is.GreaterThan(0).And.EqualTo(membership.Id));
@@ -118,7 +119,7 @@ public sealed class SpaceEntityPersistenceTests
     }
 
     [TestCase(-1L)]
-    [TestCase(32768L)]
+    [TestCase(65536L)]
     public async Task SaveChangesAsync_ShouldRejectInvalidRolePermissionMask(long mask)
     {
         await using var scope = services!.CreateAsyncScope();

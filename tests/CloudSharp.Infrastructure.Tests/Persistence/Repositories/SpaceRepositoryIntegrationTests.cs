@@ -903,11 +903,11 @@ public sealed class SpaceRepositoryIntegrationTests
             Assert.That(staged, Has.Length.EqualTo(3));
             Assert.That(staged.Select(role => scope.Context.Entry(role).State), Is.All.EqualTo(EntityState.Added));
             Assert.That(staged.Single(role => role.SystemKey == SpaceRoleSystemKey.Admin).PermissionMask,
-                Is.EqualTo(32767L));
+                Is.EqualTo(65535L));
             Assert.That(staged.Single(role => role.SystemKey == SpaceRoleSystemKey.Member).PermissionMask,
-                Is.EqualTo(17149L));
+                Is.EqualTo(49917L));
             Assert.That(staged.Single(role => role.SystemKey == SpaceRoleSystemKey.Viewer).PermissionMask,
-                Is.EqualTo(16405L));
+                Is.EqualTo(49173L));
             Assert.That(roles.Select(role => role.Id), Is.All.Zero);
         });
         await using (var probe = CreateScope())
@@ -926,11 +926,11 @@ public sealed class SpaceRepositoryIntegrationTests
         {
             Assert.That(saved, Has.Length.EqualTo(3));
             Assert.That(saved.Single(role => role.SystemKey == SpaceRoleSystemKey.Admin).PermissionMask,
-                Is.EqualTo(32767L));
+                Is.EqualTo(65535L));
             Assert.That(saved.Single(role => role.SystemKey == SpaceRoleSystemKey.Member).PermissionMask,
-                Is.EqualTo(17149L));
+                Is.EqualTo(49917L));
             Assert.That(saved.Single(role => role.SystemKey == SpaceRoleSystemKey.Viewer).PermissionMask,
-                Is.EqualTo(16405L));
+                Is.EqualTo(49173L));
             Assert.That(roles.Select(role => role.Id), Is.All.Zero);
         });
     }

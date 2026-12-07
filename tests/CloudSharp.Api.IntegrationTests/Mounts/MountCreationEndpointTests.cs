@@ -54,7 +54,7 @@ public sealed class MountCreationEndpointTests : MountIntegrationTestBase
         using var detailResponse = await Api.GetAsync(MountPath(space.PublicId, mountId), member.AccessToken);
         var detail = await ReadMountAsync(detailResponse);
         Assert.That(ReadCodes(detail.GetProperty("myAccess"), "permissions"),
-            Is.EquivalentTo(new[] { "MOUNT_VIEW", "FILES_READ", "FILES_WRITE" }));
+            Is.EquivalentTo(new[] { "MOUNT_VIEW", "FILES_READ", "FILES_WRITE", "FILES_PREVIEW" }));
     }
 
     [Test]

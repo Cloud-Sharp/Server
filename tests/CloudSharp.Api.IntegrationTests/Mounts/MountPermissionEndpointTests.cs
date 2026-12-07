@@ -26,7 +26,7 @@ public sealed class MountPermissionEndpointTests : MountIntegrationTestBase
         var mount = await SeedMountAsync(space, status: MountStatus.Archived);
         var permissions = $"{MountPath(space.PublicId, mount.PublicId)}/permissions";
         var path = $"{permissions}/{segment}/{target.PublicId:D}";
-        var allow = new[] { "MOUNT_VIEW", "FILES_READ" };
+        var allow = new[] { "MOUNT_VIEW", "FILES_READ", "FILES_PREVIEW" };
         var deny = new[] { "FILES_WRITE" };
 
         using var first = await Api.SendJsonAsync(
@@ -150,7 +150,7 @@ public sealed class MountPermissionEndpointTests : MountIntegrationTestBase
             Assert.That(result.GetProperty("nextCursor").ValueKind, Is.EqualTo(JsonValueKind.Null));
             Assert.That(item.GetProperty("userPublicId").GetGuid(), Is.EqualTo(member.PublicId));
             Assert.That(ReadCodes(item, "currentPermissions"),
-                Is.EquivalentTo(new[] { "MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD" }));
+                Is.EquivalentTo(new[] { "MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD", "FILES_PREVIEW" }));
             Assert.That(ReadCodes(item, "previewPermissions"), Is.Empty);
             Assert.That(sources.Select(source => source.GetProperty("sourceType").GetString()),
                 Is.EqualTo(new[] { "BASE", "VISIBILITY" }));

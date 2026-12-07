@@ -16,6 +16,7 @@ public static class MountScopedPermissions
         SpacePermission.FilesRead,
         SpacePermission.FilesWrite,
         SpacePermission.FilesDownload,
+        SpacePermission.FilesPreview,
     }.ToFrozenSet();
 
     public static bool Contains(SpacePermission permission) => All.Contains(permission);

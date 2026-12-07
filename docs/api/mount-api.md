@@ -70,7 +70,7 @@ MT-04~MT-06과 MT-08~MT-09에 MT-03이나 직전 변경 응답에서 받은 강�
   "visibility": "PRIVATE",
   "status": "ACTIVE",
   "myAccess": {
-    "permissions": ["MOUNT_VIEW", "MOUNT_MANAGE", "FILES_READ", "FILES_DOWNLOAD", "FILES_WRITE"],
+    "permissions": ["MOUNT_VIEW", "MOUNT_MANAGE", "FILES_READ", "FILES_DOWNLOAD", "FILES_PREVIEW", "FILES_WRITE"],
     "canManage": true
   },
   "createdAt": "2026-06-22T12:00:00Z",
@@ -115,7 +115,7 @@ If-Match: "v7"
 
 ## MT-08과 MT-09 권한 덮어쓰기 교체
 
-Role은 `PUT M/permissions/roles/{rolePublicId}`, 사용자는 `PUT M/permissions/users/{userPublicId}`로 한 대상의 허용·거부를 전체 교체한다. `If-Match`와 두 배열을 보낸다. 허용 코드는 `MOUNT_VIEW`, `MOUNT_MANAGE`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_WRITE`이며 같은 권한을 두 배열에 넣으면 400이다. `ARCHIVED` Mount도 덮어쓰기를 변경할 수 있다.
+Role은 `PUT M/permissions/roles/{rolePublicId}`, 사용자는 `PUT M/permissions/users/{userPublicId}`로 한 대상의 허용·거부를 전체 교체한다. `If-Match`와 두 배열을 보낸다. 허용 코드는 `MOUNT_VIEW`, `MOUNT_MANAGE`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_PREVIEW`, `FILES_WRITE`이며 같은 권한을 두 배열에 넣으면 400이다. `ARCHIVED` Mount도 덮어쓰기를 변경할 수 있다.
 
 ```json
 {
@@ -156,13 +156,13 @@ Role은 `PUT M/permissions/roles/{rolePublicId}`, 사용자는 `PUT M/permission
   "items": [
     {
       "userPublicId": "01977b5d-4a3d-7a82-bde0-f930d562fe00",
-      "currentPermissions": ["MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD"],
+      "currentPermissions": ["MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD", "FILES_PREVIEW"],
       "previewPermissions": [],
       "currentSources": [
-        {"sourceType": "BASE", "allow": ["MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD"], "deny": [], "rolePublicId": null}
+        {"sourceType": "BASE", "allow": ["MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD", "FILES_PREVIEW"], "deny": [], "rolePublicId": null}
       ],
       "previewSources": [
-        {"sourceType": "BASE", "allow": ["MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD"], "deny": [], "rolePublicId": null},
+        {"sourceType": "BASE", "allow": ["MOUNT_VIEW", "FILES_READ", "FILES_DOWNLOAD", "FILES_PREVIEW"], "deny": [], "rolePublicId": null},
         {"sourceType": "VISIBILITY", "allow": [], "deny": ["MOUNT_VIEW"], "rolePublicId": null}
       ]
     }

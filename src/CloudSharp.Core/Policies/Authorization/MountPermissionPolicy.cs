@@ -14,7 +14,7 @@ namespace CloudSharp.Core.Policies.Authorization;
 /// <item>현재 Role들의 덮어쓰기를 함께 적용한다. 거부 합집합을 먼저 빼고 허용 합집합을 더한다.</item>
 /// <item>사용자 덮어쓰기를 마지막에 적용한다. 거부를 빼고 허용을 더한다.</item>
 /// <item>암묵적 권한: 최종 <see cref="SpacePermission.MountView"/>가 없으면 모두 비우고,
-/// <see cref="SpacePermission.FilesRead"/>가 없으면 다운로드·쓰기를 뺀다.</item>
+/// <see cref="SpacePermission.FilesRead"/>가 없으면 다운로드·미리보기·쓰기를 뺀다.</item>
 /// </list>
 /// Space·Mount 상태는 권한에서 빼지 않는다. endpoint가 허용 상태를 선언하고 <see cref="MountAuthorizationPolicy"/>가
 /// 요구 권한보다 먼저 검사한다. 응답에 표시할 권한은 <see cref="ExercisablePermissions"/>로 상태를 반영한다.
@@ -145,6 +145,7 @@ public static class MountPermissionPolicy
         if (!permissions.Contains(SpacePermission.FilesRead))
         {
             permissions.Remove(SpacePermission.FilesDownload);
+            permissions.Remove(SpacePermission.FilesPreview);
             permissions.Remove(SpacePermission.FilesWrite);
         }
     }

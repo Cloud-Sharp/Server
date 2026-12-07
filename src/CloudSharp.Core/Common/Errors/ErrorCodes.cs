@@ -16,6 +16,37 @@ public static class ErrorCodes
         public const string ResourceNotFound = "RESOURCE_NOT_FOUND";
     }
 
+    public static class ShareLink
+    {
+        public const string PublicIdInvalid = "SHARE_PUBLIC_ID_INVALID";
+        public const string StatusInvalid = "SHARE_STATUS_INVALID";
+        public const string TargetTypeInvalid = "SHARE_TARGET_TYPE_INVALID";
+        public const string TitleInvalid = "SHARE_TITLE_INVALID";
+        public const string ExpiresAtInvalid = "SHARE_EXPIRES_AT_INVALID";
+        public const string MaxDownloadCountInvalid = "SHARE_MAX_DOWNLOAD_COUNT_INVALID";
+        public const string PurposeInvalid = "SHARE_PURPOSE_INVALID";
+        public const string BatchSizeInvalid = "SHARE_BATCH_SIZE_INVALID";
+        public const string ChangesRequired = "SHARE_CHANGES_REQUIRED";
+        public const string InvalidState = "SHARE_INVALID_STATE";
+        public const string InvalidTarget = "SHARE_INVALID_TARGET";
+        public const string Revoked = "SHARE_REVOKED";
+        public const string Expired = "SHARE_EXPIRED";
+        public const string DownloadLimitTooSmall = "SHARE_DOWNLOAD_LIMIT_TOO_SMALL";
+        public const string NotFound = "SHARE_NOT_FOUND";
+        public const string ItemNotFound = "SHARE_ITEM_NOT_FOUND";
+        public const string PasswordRequired = "SHARE_PASSWORD_REQUIRED";
+        public const string PasswordInvalid = "SHARE_PASSWORD_INVALID";
+        public const string DownloadDisabled = "SHARE_DOWNLOAD_DISABLED";
+        public const string PreviewDisabled = "SHARE_PREVIEW_DISABLED";
+        public const string LimitExceeded = "SHARE_LIMIT_EXCEEDED";
+    }
+
+    public static class Download
+    {
+        public const string FileUnavailable = "DOWNLOAD_FILE_UNAVAILABLE";
+        public const string PreviewUnsupported = "PREVIEW_UNSUPPORTED";
+    }
+
     public static class Idempotency
     {
         public const string ScopeInvalid = "INVALID_IDEMPOTENCY_SCOPE";

@@ -115,9 +115,9 @@ public sealed class SpaceEntityMappingTests
         });
     }
 
-    [TestCase(SpaceRoleSystemKey.Admin, 32767L)]
-    [TestCase(SpaceRoleSystemKey.Member, 17149L)]
-    [TestCase(SpaceRoleSystemKey.Viewer, 16405L)]
+    [TestCase(SpaceRoleSystemKey.Admin, 65535L)]
+    [TestCase(SpaceRoleSystemKey.Member, 49917L)]
+    [TestCase(SpaceRoleSystemKey.Viewer, 49173L)]
     public void SpaceRoleEntity_ShouldEncodeManagedRolePermissions(SpaceRoleSystemKey systemKey, long expectedMask)
     {
         var role = SpaceRole.CreateManaged(21, systemKey, CreatedAt).Value;
@@ -192,7 +192,7 @@ public sealed class SpaceEntityMappingTests
     }
 
     [TestCase(-1L)]
-    [TestCase(32768L)]
+    [TestCase(65536L)]
     public void SpaceRoleEntity_ToDomain_ShouldRejectInvalidStoredPermissionMask(long mask)
     {
         var role = SpaceRole.CreateManaged(21, SpaceRoleSystemKey.Viewer, CreatedAt).Value;

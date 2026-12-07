@@ -3,6 +3,7 @@ using CloudSharp.Core.Abstractions.Persistence;
 using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Tests.TestSupport.Builders;
@@ -392,6 +393,91 @@ public class ProcessTrashOperationUseCaseTests
     }
 
     [Test]
+    public async Task ExecuteAsync_ShouldRevokeShareLinksInEachPurgeTransaction()
+    {
+        // Arrange
+        var harness = new TrashWriteHarness();
+        var root = Snapshot(101, status: ContentLifecycleStatus.Purging);
+        var child = StoredFile(parent: root, status: ContentLifecycleStatus.Trashed);
+        harness.SeedFolders(root);
+        var operation = TrashTestData.Operation(TrashTestData.Target(root), root.Folder.Id, TrashOperationType.Purge);
+        harness.Operations.Seed(operation);
+        var ports = new WorkerPorts(harness, new TrashTreeBatch([], [child.File], null));
+        ports.Spaces.Seed(TestSpaceAuthorizationSnapshots.Space(usedBytes: child.File.SizeBytes));
+        var revoker = new RecordingShareLinkRevoker(harness.Session);
+        var targetsAtSave = new List<(int Purged, int Revoked)>();
+        harness.UnitOfWork.BeforeSaveChanges += _ => targetsAtSave.Add((
+            harness.FileUpdates.Count(update => update.Entry.LifecycleStatus == ContentLifecycleStatus.Purged)
+                + harness.FolderUpdates.Count(update => update.Entry.Status == ContentLifecycleStatus.Purged),
+            revoker.Calls.Sum(call => call.Targets.Length)));
+        var useCase = UseCase(harness, ports, revoker);
+
+        // Act
+        var result = await useCase.ExecuteAsync(new(operation.PublicId, WorkerId));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.Status, Is.EqualTo(TrashOperationStatus.Completed));
+        Assert.That(revoker.Calls.SelectMany(call => call.Targets), Is.EqualTo(new[]
+        {
+            ShareLinkTarget.File(SpaceId, MountId, child.File.Id),
+            ShareLinkTarget.Folder(SpaceId, MountId, root.Folder.Id),
+        }));
+        Assert.That(revoker.Calls.Select(call => call.Now), Is.All.EqualTo(Now));
+        Assert.That(targetsAtSave, Has.Some.EqualTo((1, 1)).And.Some.EqualTo((2, 2)));
+        Assert.That(targetsAtSave.Where(call => call.Purged != call.Revoked), Is.Empty);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRollbackPurgeWhenShareLinkRevocationFails()
+    {
+        // Arrange
+        var harness = new TrashWriteHarness();
+        var root = Snapshot(101, status: ContentLifecycleStatus.Purging);
+        harness.SeedFolders(root);
+        var operation = TrashTestData.Operation(TrashTestData.Target(root), root.Folder.Id, TrashOperationType.Purge);
+        harness.Operations.Seed(operation);
+        var revoker = new RecordingShareLinkRevoker(harness.Session) { Failure = CommonError.DependencyUnavailable() };
+        var useCase = UseCase(harness, new WorkerPorts(harness), revoker);
+
+        // Act
+        var result = await useCase.ExecuteAsync(new(operation.PublicId, WorkerId));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.Status, Is.EqualTo(TrashOperationStatus.Failed));
+        Assert.That(result.Value.LastErrorCode, Is.EqualTo(ErrorCodes.Common.DependencyUnavailable));
+        Assert.That(revoker.Calls.Single().Targets,
+            Is.EqualTo(new[] { ShareLinkTarget.Folder(SpaceId, MountId, root.Folder.Id) }));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.Effects.Events,
+            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationFailed, operation.PublicId) }));
+    }
+
+    [TestCase(TrashOperationType.Trash, ContentLifecycleStatus.Trashing)]
+    [TestCase(TrashOperationType.Restore, ContentLifecycleStatus.Restoring)]
+    public async Task ExecuteAsync_ShouldKeepShareLinksDuringReversibleChange(
+        TrashOperationType type, ContentLifecycleStatus status)
+    {
+        // Arrange
+        var harness = new TrashWriteHarness();
+        var root = Snapshot(101, status: status);
+        harness.SeedFolders(root);
+        var operation = TrashTestData.Operation(TrashTestData.Target(root), root.Folder.Id, type);
+        harness.Operations.Seed(operation);
+        var revoker = new RecordingShareLinkRevoker(harness.Session);
+        var useCase = UseCase(harness, new WorkerPorts(harness), revoker);
+
+        // Act
+        var result = await useCase.ExecuteAsync(new(operation.PublicId, WorkerId));
+
+        // Assert
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.Status, Is.EqualTo(TrashOperationStatus.Completed));
+        Assert.That(revoker.Calls, Is.Empty);
+    }
+
+    [Test]
     public async Task ExecuteAsync_ShouldRedeliverOperationsWaitingOnTheCompletedRoot()
     {
         // Arrange
@@ -441,13 +527,32 @@ public class ProcessTrashOperationUseCaseTests
         harness.AssertNoDependencyCalls();
     }
 
-    private static ProcessTrashOperationUseCase UseCase(TrashWriteHarness harness, WorkerPorts ports) => new(
+    private static ProcessTrashOperationUseCase UseCase(
+        TrashWriteHarness harness, WorkerPorts ports, IShareLinkRevoker? shareLinkRevoker = null) => new(
         harness.Operations, harness.Operations, ports, harness.Folders, harness.Files, harness, harness,
         ports, ports.Spaces, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock, LeaseDuration,
-        MaxAttempts);
+        MaxAttempts, shareLinkRevoker ?? new RecordingShareLinkRevoker(harness.Session));
 
     private static TrashOperationSnapshot WaitingOperation(FolderReadSnapshot ancestor) =>
         TrashTestData.Operation(TrashTestData.Target(ancestor), ancestor.Folder.Id, id: 905);
+
+    private sealed class RecordingShareLinkRevoker(FakePersistenceSession session) : IShareLinkRevoker
+    {
+        public List<(ShareLinkTarget[] Targets, DateTimeOffset Now)> Calls { get; } = [];
+        public IError? Failure { get; init; }
+
+        public Task<Result> RevokeForPurgedTargetsAsync(
+            IReadOnlyCollection<ShareLinkTarget> targets, DateTimeOffset now, CancellationToken cancellationToken = default)
+        {
+            if (!session.IsTransactionActive)
+            {
+                throw new InvalidOperationException("Share links are revoked in the purge transaction.");
+            }
+
+            Calls.Add((targets.ToArray(), now));
+            return Task.FromResult(Failure is { } failure ? Result.Fail(failure) : Result.Ok());
+        }
+    }
 
     private sealed class WorkerPorts(TrashWriteHarness harness, params TrashTreeBatch[] batches)
         : ITrashTreeReader, ITrashFileStorageDeleter

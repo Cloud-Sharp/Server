@@ -4,17 +4,18 @@ Space 권한은 소유권과 활성 멤버십의 Role을 기준으로 계산한�
 
 ## Space 권한 코드와 기본 부여
 
-Space 소유자와 활성 `ADMIN`은 현재 정의된 Space 권한 15개를 모두 가진다. 아래 표의 `MEMBER`와 `VIEWER` 열은 기본 Role을 만들 때 부여되는 권한이다. 실제 인가는 활성 멤버십에 연결된 같은 Space의 삭제되지 않은 Role들이 가진 권한을 합산해 판단한다. **Mount 범위** 열의 권한은 모든 Mount의 기본값이 되며 Mount마다 덮어쓸 수 있다. [Space Role 기본값](../../src/CloudSharp.Core/Domain/Memberships/SpaceRole.cs) · [Space 권한 정책](../../src/CloudSharp.Core/Policies/Authorization/SpacePermissionPolicy.cs)
+Space 소유자와 활성 `ADMIN`은 정의된 모든 Space 권한을 가진다. 아래 표의 `MEMBER`와 `VIEWER` 열은 기본 Role을 만들 때 부여되는 권한이다. 실제 인가는 활성 멤버십에 연결된 같은 Space의 삭제되지 않은 Role들이 가진 권한을 합산해 판단한다. **Mount 범위** 열의 권한은 모든 Mount의 기본값이 되며 Mount마다 덮어쓸 수 있다. [Space Role 기본값](../../src/CloudSharp.Core/Domain/Memberships/SpaceRole.cs) · [Space 권한 정책](../../src/CloudSharp.Core/Policies/Authorization/SpacePermissionPolicy.cs)
 
 | 코드                  | 허용 작업                                           | 기본 `MEMBER` | 기본 `VIEWER` | Mount 범위 |
 | ------------------- | ----------------------------------------------- | :---------: | :---------: | :------: |
 | `SPACE_VIEW`        | Space 정보·quota·태그 조회                            |      예      |      예      |    —     |
 | `SPACE_UPDATE`      | Space 정보 수정, Space 보관·재활성화                      |      —      |      —      |    —     |
-| `FILES_READ`        | 파일·폴더·검색·휴지통 조회, 미리보기·썸네일 조회                    |      예      |      예      |    예     |
+| `FILES_READ`        | 파일·폴더·검색·휴지통 조회, 미리보기 상태·썸네일 조회                 |      예      |      예      |    예     |
 | `FILES_WRITE`       | 파일·폴더 생성·수정, 업로드와 휴지통 작업 생성                     |      예      |      —      |    예     |
 | `FILES_DOWNLOAD`    | 파일 원문 다운로드용 권한 발급                               |      예      |      예      |    예     |
+| `FILES_PREVIEW`     | 파일 원문 인라인 미리보기용 권한 발급                         |      예      |      예      |    예     |
 | `SHARES_VIEW`       | 공유 링크 목록·상세 조회                                  |      예      |      —      |    —     |
-| `SHARES_MANAGE`     | 공유 링크 생성·변경·폐기                                  |      예      |      —      |    —     |
+| `SHARES_MANAGE`     | 공유 링크 생성·변경·비활성화·폐기. 다운로드·미리보기를 허용하는 링크의 생성·변경·재활성화에는 그 Mount의 `FILES_DOWNLOAD`·`FILES_PREVIEW`도 필요 |      예      |      —      |    —     |
 | `TAGS_MANAGE`       | 태그 생성·변경·삭제·병합, 파일의 태그 전체 교체                    |      예      |      —      |    —     |
 | `INVITES_MANAGE`    | Space 초대 목록·관리 상세 조회, 초대 생성·폐기                  |      —      |      —      |    —     |
 | `MEMBERS_VIEW`      | Space Role 목록과 멤버 목록·상세 조회                      |      예      |      —      |    —     |
@@ -34,15 +35,15 @@ quota 변경, Space 삭제, 소유권 이전에는 해당 Space의 소유권이 
 4. `PRIVATE` Mount는 기본값에서 `MOUNT_VIEW`를 뺀다(Discord 비공개 채널의 `@everyone` 보기 거부).
 5. 현재 Role들의 덮어쓰기를 한 번에 적용한다. 거부 합집합을 빼고 허용 합집합을 더하므로 Role 간에는 허용이 이긴다.
 6. 사용자 덮어쓰기를 마지막에 적용한다. 거부를 빼고 허용을 더하므로 Role 덮어쓰기보다 우선한다.
-7. **암묵적 권한.** 최종 `MOUNT_VIEW`가 없으면 그 Mount의 권한을 모두 비운다. `FILES_READ`가 없으면 `FILES_DOWNLOAD`·`FILES_WRITE`도 뺀다.
+7. **암묵적 권한.** 최종 `MOUNT_VIEW`가 없으면 그 Mount의 권한을 모두 비운다. `FILES_READ`가 없으면 `FILES_DOWNLOAD`·`FILES_PREVIEW`·`FILES_WRITE`도 뺀다.
 8. Space·Mount 상태는 유효 권한에서 빼지 않는다. endpoint의 허용 상태를 요구 권한보다 먼저 검사하므로 보관된 Space에서도 `MOUNT_MANAGE`로 관리 조회를 할 수 있다. 응답의 `myAccess`와 미리보기는 Space나 Mount가 보관 상태이면 `FILES_WRITE`를 표시하지 않는다. [Mount 권한 정책](../../src/CloudSharp.Core/Policies/Authorization/MountPermissionPolicy.cs)
 
 | 상황 | 유효 권한 | 결과 |
 |---|---|---|
-| 기본 `VIEWER`, `PUBLIC` Mount, 덮어쓰기 없음 | `MOUNT_VIEW`, `FILES_READ`, `FILES_DOWNLOAD` | 목록·상세·파일 조회와 다운로드 |
-| 기본 `MEMBER`, `PUBLIC` Mount, 사용자 거부 `FILES_WRITE` | `MOUNT_VIEW`, `FILES_READ`, `FILES_DOWNLOAD` | 이 Mount에서만 쓰기 불가 |
+| 기본 `VIEWER`, `PUBLIC` Mount, 덮어쓰기 없음 | `MOUNT_VIEW`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_PREVIEW` | 목록·상세·파일 조회, 다운로드, 미리보기 |
+| 기본 `MEMBER`, `PUBLIC` Mount, 사용자 거부 `FILES_WRITE` | `MOUNT_VIEW`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_PREVIEW` | 이 Mount에서만 쓰기 불가 |
 | 기본 `MEMBER`, `PRIVATE` Mount, 덮어쓰기 없음 | 없음 | 목록에서 제외, 단건 요청은 404 |
-| 기본 `VIEWER`, `PRIVATE` Mount, Role 허용 `MOUNT_VIEW`·`FILES_WRITE` | `MOUNT_VIEW`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_WRITE` | 이 Mount에서만 편집 가능 |
+| 기본 `VIEWER`, `PRIVATE` Mount, Role 허용 `MOUNT_VIEW`·`FILES_WRITE` | `MOUNT_VIEW`, `FILES_READ`, `FILES_DOWNLOAD`, `FILES_PREVIEW`, `FILES_WRITE` | 이 Mount에서만 편집 가능 |
 | 기본 `MEMBER`, Role 허용 `MOUNT_MANAGE`, 사용자 거부 `MOUNT_VIEW` | 없음 | 관리 권한도 무효, 404 |
 | 활성 `ADMIN`, 사용자 거부 `MOUNT_VIEW` | Mount 범위 권한 전체 | 덮어쓰기 우회 |
 
@@ -73,7 +74,7 @@ mount.MapPatch("", UpdateMountAsync)
 | Mount 설정 변경·보관·재활성화 | `MOUNT_MANAGE` | `ACTIVE` |
 | 덮어쓰기 목록·유효 권한 미리보기 | `MOUNT_MANAGE` | `ACTIVE`, `ARCHIVED` |
 | Role·사용자 덮어쓰기 교체·제거 | `MOUNT_MANAGE`와 바뀌는 권한 보유 | `ACTIVE` |
-| 파일 조회·다운로드·쓰기 | `FILES_READ`·`FILES_DOWNLOAD`·`FILES_WRITE` | 조회·다운로드는 `ACTIVE`·`ARCHIVED`, 쓰기는 `ACTIVE` |
+| 파일 조회·다운로드·미리보기·쓰기 | `FILES_READ`·`FILES_DOWNLOAD`·`FILES_PREVIEW`·`FILES_WRITE` | 조회·다운로드·미리보기는 `ACTIVE`·`ARCHIVED`, 쓰기는 `ACTIVE` |
 
 보관된 Mount도 상위 Space가 활성 상태이면 `MOUNT_MANAGE`로 설정을 변경하거나 재활성화할 수 있다. `DELETING`·`DELETED` Space는 404로 처리한다. [Mount 오류 계약](../use-cases/mount-use-cases.md#오류-계약)
 
