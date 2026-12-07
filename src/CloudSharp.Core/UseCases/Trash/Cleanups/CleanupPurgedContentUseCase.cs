@@ -50,7 +50,8 @@ public sealed class CleanupPurgedContentUseCase : IUseCase<CleanupPurgedContentC
             return validation.ToFailureResult<CleanupPurgedContentResultDto>();
         }
 
-        if (Cleaner is null || UnitOfWork is null || TransactionExecutor is null || Clock is null)
+        if (Cleaner is null || ShareLinkCleaner is null || UnitOfWork is null || TransactionExecutor is null
+            || Clock is null)
         {
             return Result.Fail<CleanupPurgedContentResultDto>(CommonError.DependencyUnavailable());
         }
@@ -61,19 +62,26 @@ public sealed class CleanupPurgedContentUseCase : IUseCase<CleanupPurgedContentC
     }
 
     /// <summary>
-    /// 두 기준 시각을 한 번의 시계 읽기로 계산하고, 항목을 참조하는 작업 행이 남아 있으면 항목을 지울 수 없으므로
-    /// 작업 행을 먼저 정리한다. 어느 쪽이 실패해도 모두 롤백한다.
+    /// 두 기준 시각을 한 번의 시계 읽기로 계산한다. 작업 행과 공유 링크 행이 항목을 RESTRICT로 참조하므로
+    /// 작업 행, 같은 기준 시각의 영구 삭제 항목을 대상으로 한 링크, 항목 순서로 지운다. 어느 쪽이 실패해도 모두 롤백한다.
     /// </summary>
     private async Task<Result<CleanupPurgedContentResultDto>> ExecuteInTransactionAsync(CancellationToken cancellationToken)
     {
         var now = Clock!.UtcNow;
+        var contentCutoff = now - ContentRetentionPeriod;
         var operationsResult = await Cleaner!.DeleteCompletedOperationsAsync(now - OperationRetentionPeriod, cancellationToken);
         if (operationsResult.IsFailed)
         {
             return Result.Fail<CleanupPurgedContentResultDto>(operationsResult.Errors);
         }
 
-        var contentResult = await Cleaner.DeleteExpiredContentAsync(now - ContentRetentionPeriod, cancellationToken);
+        var shareLinksResult = await ShareLinkCleaner!.DeleteForPurgedContentAsync(contentCutoff, cancellationToken);
+        if (shareLinksResult.IsFailed)
+        {
+            return Result.Fail<CleanupPurgedContentResultDto>(shareLinksResult.Errors);
+        }
+
+        var contentResult = await Cleaner.DeleteExpiredContentAsync(contentCutoff, cancellationToken);
         if (contentResult.IsFailed)
         {
             return Result.Fail<CleanupPurgedContentResultDto>(contentResult.Errors);

@@ -6,6 +6,7 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using FluentResults;
@@ -101,8 +102,8 @@ public sealed class ProcessTrashOperationUseCase
 
         if (OperationReader is null || OperationWriter is null || TreeReader is null || FolderReader is null
             || FileReader is null || FolderWriter is null || FileWriter is null || StorageDeleter is null
-            || SpaceRepository is null || EventWriter is null || UnitOfWork is null || TransactionExecutor is null
-            || Clock is null)
+            || SpaceRepository is null || EventWriter is null || ShareLinkRevoker is null || UnitOfWork is null
+            || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(CommonError.DependencyUnavailable());
         }
@@ -457,6 +458,7 @@ public sealed class ProcessTrashOperationUseCase
 
         var now = Clock!.UtcNow;
         long processed = 0;
+        var purgedFolders = new List<ShareLinkTarget>();
         foreach (var folder in batch.Folders)
         {
             var observedVersion = folder.Version;
@@ -477,6 +479,7 @@ public sealed class ProcessTrashOperationUseCase
                         return Result.Fail<PurgeBatch?>(purgeResult.Errors);
                     }
 
+                    purgedFolders.Add(ShareLinkTarget.Folder(folder.SpaceId, folder.MountId, folder.Id));
                     processed++;
                     break;
                 case ContentLifecycleStatus.Purged:
@@ -523,6 +526,12 @@ public sealed class ProcessTrashOperationUseCase
             }
         }
 
+        var revokeResult = await RevokeShareLinksAsync(purgedFolders, now, cancellationToken);
+        if (revokeResult.IsFailed)
+        {
+            return Result.Fail<PurgeBatch?>(revokeResult.Errors);
+        }
+
         var advanceResult = await AdvanceAsync(current, batch.NextCursor, current.ProcessedCount + processed, now, cancellationToken);
         if (advanceResult.IsFailed)
         {
@@ -535,7 +544,10 @@ public sealed class ProcessTrashOperationUseCase
             : Result.Ok<PurgeBatch?>(new PurgeBatch(advanceResult.Value, files));
     }
 
-    /// <summary>저장소를 지운 파일을 PURGED로 확정하고 크기 합계만큼 Space 사용량을 줄인다.</summary>
+    /// <summary>
+    /// 저장소를 지운 파일을 PURGED로 확정하고, 그 파일을 대상으로 한 공유 링크를 폐기하며, 크기 합계만큼 Space 사용량을
+    /// 줄인다. 확정은 이 트랜잭션의 저장으로 끝난다.
+    /// </summary>
     private async Task<Result<TrashOperationSnapshot>> FinalizePurgedBatchAsync(
         TrashOperationSnapshot current,
         IReadOnlyList<File> files,
@@ -561,6 +573,13 @@ public sealed class ProcessTrashOperationUseCase
             releasedBytes += file.SizeBytes;
         }
 
+        var revokeResult = await RevokeShareLinksAsync(
+            files.Select(file => ShareLinkTarget.File(file.SpaceId, file.MountId, file.Id)).ToArray(), now, cancellationToken);
+        if (revokeResult.IsFailed)
+        {
+            return Result.Fail<TrashOperationSnapshot>(revokeResult.Errors);
+        }
+
         if (releasedBytes > 0)
         {
             var releaseResult = await ReleaseUsageAsync(current.SpaceId, releasedBytes, now, cancellationToken);
@@ -570,7 +589,14 @@ public sealed class ProcessTrashOperationUseCase
             }
         }
 
-        return await AdvanceAsync(current, current.Cursor, current.ProcessedCount + files.Count, now, cancellationToken);
+        var advanceResult = await AdvanceAsync(current, current.Cursor, current.ProcessedCount + files.Count, now, cancellationToken);
+        if (advanceResult.IsFailed)
+        {
+            return advanceResult;
+        }
+
+        var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);
+        return saveResult.IsFailed ? Result.Fail<TrashOperationSnapshot>(saveResult.Errors) : advanceResult;
     }
 
     /// <summary>루트를 최종 상태로 바꾸고 작업을 완료한다. 루트를 품고 기다리던 작업을 같은 트랜잭션에서 다시 전달한다.</summary>
@@ -622,6 +648,15 @@ public sealed class ProcessTrashOperationUseCase
         if (writeResult.IsFailed)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(writeResult.Errors);
+        }
+
+        if (current.OperationType == TrashOperationType.Purge)
+        {
+            var revokeResult = await RevokeShareLinksAsync([ShareLinkTargetOf(root)], now, cancellationToken);
+            if (revokeResult.IsFailed)
+            {
+                return Result.Fail<ProcessTrashOperationResultDto>(revokeResult.Errors);
+            }
         }
 
         if (releasedBytes is > 0)
@@ -726,6 +761,23 @@ public sealed class ProcessTrashOperationUseCase
         TrashUseCaseSupport.IsLeaseLost(errors)
             ? Task.FromResult(Result.Ok(Stopped(current)))
             : FailAsync(current, FailureCodeOf(errors), cancellationToken);
+
+    /// <summary>
+    /// PURGED로 확정한 항목을 대상으로 하는 공유 링크의 폐기를 같은 트랜잭션에 등록한다(SH-13). 확정한 항목이 없으면
+    /// 부르지 않는다.
+    /// </summary>
+    private Task<Result> RevokeShareLinksAsync(
+        IReadOnlyCollection<ShareLinkTarget> purgedTargets,
+        DateTimeOffset now,
+        CancellationToken cancellationToken) =>
+        purgedTargets.Count == 0
+            ? Task.FromResult(Result.Ok())
+            : ShareLinkRevoker!.RevokeForPurgedTargetsAsync(purgedTargets, now, cancellationToken);
+
+    private static ShareLinkTarget ShareLinkTargetOf(TrashRootEntry root) =>
+        root.Folder is { } folder
+            ? ShareLinkTarget.Folder(folder.SpaceId, folder.MountId, folder.Id)
+            : ShareLinkTarget.File(root.File!.SpaceId, root.File.MountId, root.File.Id);
 
     private async Task<Result<TrashOperationSnapshot>> AdvanceAsync(
         TrashOperationSnapshot current,
