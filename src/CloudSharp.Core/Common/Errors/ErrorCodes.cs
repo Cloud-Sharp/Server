@@ -32,6 +32,19 @@ public static class ErrorCodes
         public const string Revoked = "SHARE_REVOKED";
         public const string Expired = "SHARE_EXPIRED";
         public const string DownloadLimitTooSmall = "SHARE_DOWNLOAD_LIMIT_TOO_SMALL";
+        public const string NotFound = "SHARE_NOT_FOUND";
+        public const string ItemNotFound = "SHARE_ITEM_NOT_FOUND";
+        public const string PasswordRequired = "SHARE_PASSWORD_REQUIRED";
+        public const string PasswordInvalid = "SHARE_PASSWORD_INVALID";
+        public const string DownloadDisabled = "SHARE_DOWNLOAD_DISABLED";
+        public const string PreviewDisabled = "SHARE_PREVIEW_DISABLED";
+        public const string LimitExceeded = "SHARE_LIMIT_EXCEEDED";
+    }
+
+    public static class Download
+    {
+        public const string FileUnavailable = "DOWNLOAD_FILE_UNAVAILABLE";
+        public const string PreviewUnsupported = "PREVIEW_UNSUPPORTED";
     }
 
     public static class Idempotency

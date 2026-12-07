@@ -1,0 +1,24 @@
+using CloudSharp.Core.Abstractions.Persistence;
+using FluentResults;
+
+namespace CloudSharp.Core.Tests.UseCases.Shares;
+
+internal sealed class RecordingFileAccessReader : IFileAccessReader
+{
+    public FileAccessReadSnapshot? Snapshot { get; set; }
+    public List<(long MountId, Guid FilePublicId)> PublicReads { get; } = [];
+    public List<long> InternalReads { get; } = [];
+
+    public Task<Result<FileAccessReadSnapshot?>> FindByPublicIdAsync(
+        long mountId, Guid filePublicId, CancellationToken cancellationToken = default)
+    {
+        PublicReads.Add((mountId, filePublicId));
+        return Task.FromResult(Result.Ok(Snapshot));
+    }
+
+    public Task<Result<FileAccessReadSnapshot?>> FindByIdAsync(long fileId, CancellationToken cancellationToken = default)
+    {
+        InternalReads.Add(fileId);
+        return Task.FromResult(Result.Ok(Snapshot));
+    }
+}

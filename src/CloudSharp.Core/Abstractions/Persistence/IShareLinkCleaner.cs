@@ -1,4 +1,3 @@
-using CloudSharp.Core.Domain.ShareLinks;
 using FluentResults;
 
 namespace CloudSharp.Core.Abstractions.Persistence;
@@ -11,8 +10,11 @@ public interface IShareLinkCleaner
         int batchSize,
         CancellationToken cancellationToken = default);
 
-    /// <summary>PURGED 메타데이터를 지우는 트랜잭션에서 해당 대상을 참조하는 링크를 먼저 삭제한다.</summary>
-    Task<Result<int>> DeleteForPurgedTargetsAsync(
-        IReadOnlyCollection<ShareLinkTarget> targets,
+    /// <summary>
+    /// 영구 삭제 항목 정리(TR-09)의 트랜잭션에서, <c>purged_at</c>이 기준 시각 이전인 PURGED 항목을 대상으로 하는
+    /// 링크를 메타데이터보다 먼저 삭제한다. 링크 행이 파일·폴더 행을 RESTRICT로 참조하기 때문이다.
+    /// </summary>
+    Task<Result> DeleteForPurgedContentAsync(
+        DateTimeOffset purgedAtCutoff,
         CancellationToken cancellationToken = default);
 }

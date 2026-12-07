@@ -441,10 +441,10 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | `IShareLinkDownloadCounter` | 시도 수 증가, 조건부 완료 수 증가, 접근 시각의 조건부 갱신을 버전 밖에서 한다(기본값 6·13). |
 | `IShareLinkRevoker` | 현재 트랜잭션에서 지정 항목들을 대상으로 하는 `ACTIVE`·`DISABLED` 링크를 읽어 폐기를 등록한다(SH-13). |
 | `IShareLinkMaintenanceReader` | 만료 시각이 지난 `ACTIVE`·`DISABLED` 링크를 batch로 읽는다(SH-12). |
-| `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크와, 지정한 `PURGED` 항목을 참조하는 링크를 집합 단위로 지운다(SH-14). TR-09가 메타데이터 정리보다 먼저 호출한다. |
+| `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크를 batch로 지운다(SH-14). TR-09에는 `purgedAt`이 기준 시각 이전인 `PURGED` 항목을 참조하는 링크를 집합 단위로 지우는 메서드를 따로 두며, TR-09가 같은 기준 시각으로 메타데이터 정리보다 먼저 호출한다. |
 | grant 저장 포트 | Download 설계의 grant 저장소에 subject `SHARE_LINK`, 용도, 정책 버전과 집계 표시를 담는다(기본값 6·12). |
 
-`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, FL-03의 `IFileAccessReader`·`FileAccessPolicy`, `IMalwareScanPolicyReader`, `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
+`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, FL-03의 `IFileAccessReader`·`FileAccessPolicy`, `IMalwareScanPolicyReader`, `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 
@@ -496,6 +496,8 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 - **미리보기 종류.** 공개 미리보기로 열 수 있는 종류와 active content의 처리는 미리보기 설계를 따른다.
 - **Worker 설정.** SH-12·14의 실행 주기와 batch 크기는 Worker 설계에서 정한다.
 - **Space 삭제 순서.** Space 삭제 완료 흐름에서 링크 행을 지우는 시점과 순서를 그 설계에서 정한다.
+- **(제안) 생성자 표시명이 없을 때.** `users.display_name`은 null일 수 있는데 `createdBy`에는 `userPublicId`와 `displayName`만 있다. Core의 `ShareLinkCreatorDto.DisplayName`과 `ShareLinkReadSnapshot.CreatedByDisplayName`은 저장 값을 그대로 담도록 null을 허용해 두었다. (a) null로 내보내고 화면이 대체 문구를 쓴다(Membership 응답과 같다). (b) `userName`으로 대신한다. (c) `createdBy`에 `userName`을 더한다.
+- **(제안) SH-12 batch의 장애 처리.** 문서는 버전 충돌만 건너뛴다고 정한다. 테스트는 TR-07처럼 그 밖의 실패(저장소 장애 등)에서 batch를 멈추고 실패를 반환해 다음 실행에서 다시 보도록 기대한다. (a) 이대로 멈춘다. (b) 그 링크만 건너뛰고 나머지를 계속 처리한 뒤 실패 수를 로그로 남긴다.
 
 ## 검증 기준
 

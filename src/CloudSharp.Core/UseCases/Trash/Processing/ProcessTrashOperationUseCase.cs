@@ -40,6 +40,7 @@ public sealed class ProcessTrashOperationUseCase
     private ITrashFileStorageDeleter StorageDeleter { get; } = null!;
     private ISpaceRepository SpaceRepository { get; } = null!;
     private ITrashOperationEventWriter EventWriter { get; } = null!;
+    private IShareLinkRevoker ShareLinkRevoker { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -63,7 +64,8 @@ public sealed class ProcessTrashOperationUseCase
         ITransactionExecutor transactionExecutor,
         IClock clock,
         TimeSpan leaseDuration,
-        int maxAttempts)
+        int maxAttempts,
+        IShareLinkRevoker shareLinkRevoker)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
 
@@ -77,6 +79,7 @@ public sealed class ProcessTrashOperationUseCase
         StorageDeleter = storageDeleter;
         SpaceRepository = spaceRepository;
         EventWriter = eventWriter;
+        ShareLinkRevoker = shareLinkRevoker;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;

@@ -25,4 +25,4 @@ public sealed record ShareLinkTargetDto(
     string Name,
     ContentLifecycleStatus LifecycleStatus);
 
-public sealed record ShareLinkCreatorDto(Guid UserPublicId, string DisplayName);
+public sealed record ShareLinkCreatorDto(Guid UserPublicId, string? DisplayName);

@@ -11,6 +11,7 @@ namespace CloudSharp.Core.UseCases.Trash.Cleanups;
 public sealed class CleanupPurgedContentUseCase : IUseCase<CleanupPurgedContentCommand, CleanupPurgedContentResultDto>
 {
     private IPurgedContentCleaner Cleaner { get; } = null!;
+    private IShareLinkCleaner ShareLinkCleaner { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -21,6 +22,7 @@ public sealed class CleanupPurgedContentUseCase : IUseCase<CleanupPurgedContentC
 
     internal CleanupPurgedContentUseCase(
         IPurgedContentCleaner cleaner,
+        IShareLinkCleaner shareLinkCleaner,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
@@ -28,6 +30,7 @@ public sealed class CleanupPurgedContentUseCase : IUseCase<CleanupPurgedContentC
         TimeSpan operationRetentionPeriod)
     {
         Cleaner = cleaner;
+        ShareLinkCleaner = shareLinkCleaner;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
