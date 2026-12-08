@@ -204,7 +204,7 @@ public sealed class FileAccessReaderIntegrationTests
             await competitor.ExecuteAsync("""
                 UPDATE directory_entries
                 SET lifecycle_status = 'TRASHING'::content_lifecycle_status_t,
-                    trashed_at = @CommittedAt, version = version + 1, updated_at = @CommittedAt
+                    version = version + 1, updated_at = @CommittedAt
                 WHERE id = @ParentId
                 """, new { ParentId = parent.Id, CommittedAt = committedAt }, transaction);
             await competitor.ExecuteAsync("""

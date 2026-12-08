@@ -2,7 +2,7 @@
 
 File 유즈케이스(FL-01~08)에 필요한 PostgreSQL 저장소 계약이다. 파일 조회와 변경 등록, 분석·태그 일괄 조회, 접근 판정 조회, 스캔 설정 조회, Worker·관리자용 파일 조회를 다룬다. Content·Share·Tag·Trash 유즈케이스도 이 문서의 포트를 같은 계약으로 쓰며, 유즈케이스별 호출 경로는 [저장소 계약](#저장소-계약) 표에 있다. 잠금·폴더 조회·조상 사슬·이름 확인(RP-29~31·34)은 [Folder Repository](folder-repositories.md#저장소-계약)의 포트를 그대로 쓴다. [File 유즈케이스](../use-cases/file-use-cases.md#core-구현-계약) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [공통 Repository 계약](persistence-repositories.md#공통-계약)
 
-RP-36~40은 Core 포트가 있고, FL-01·02와 Content·Share·Tag·Trash 유즈케이스가 이미 쓴다. RP-37의 `UpdateAsync`는 Infrastructure 구현과 scoped DI 등록을 마쳤고, 나머지 RP-36·38~40은 `NotImplementedException`을 던지는 클래스만 있으며 DI에 등록하지 않았다. FL-04~08이 쓸 RP-41~44는 Core 포트가 아직 없다. 그래서 그 행은 File 유즈케이스의 책임을 옮긴 초안이며, 포트를 정의할 때 확정한다. `files`의 EF 모델과 `file_scan_status_t` enum을 등록했다. 기존 DB에 적용할 migration은 후속 작업이다. [FileEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/FileEntity.cs) · [FileConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileConfiguration.cs)
+RP-36~40은 Core 포트가 있고, FL-01·02와 Content·Share·Tag·Trash 유즈케이스가 이미 쓴다. RP-36·39는 PostgreSQL 조회를, RP-38은 현재 스키마의 빈 사전 반환을, RP-40은 `MalwareScanPolicy.Default` 반환을 구현했고, RP-37의 `UpdateAsync`와 함께 모두 scoped DI에 등록했다. 분석·태그 테이블과 시스템 설정 저장소·TTL이 생기면 RP-38·40의 나머지 계약을 구현한다. FL-04~08이 쓸 RP-41~44는 Core 포트가 아직 없다. 그래서 그 행은 File 유즈케이스의 책임을 옮긴 초안이며, 포트를 정의할 때 확정한다. `files`의 EF 모델과 `file_scan_status_t` enum을 등록했다. 기존 DB에 적용할 migration은 후속 작업이다. [FileEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/FileEntity.cs) · [FileConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileConfiguration.cs)
 
 ## 유즈케이스별 포트
 
@@ -23,11 +23,11 @@ FL-01·02의 순서는 Core 구현을, FL-03~08의 순서는 [File 유즈케이�
 
 | ID | 작업·Core 포트 | 주요 호출 경로·입력 | 결과와 계약 | 현황 |
 |---|---|---|---|---|
-| RP-36 | 파일 조회 · [IFileReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileReader.cs) | FL-01·02, TG-07, TR-02~04·06·07 · Mount 내부 ID, 파일 PublicId | 같은 Mount의 `directory_entries`(`FILE`)와 `files`를 읽는다. `File`과 부모 PublicId(최상위는 `null`)를 `FileReadSnapshot`으로 반환한다. 없는 PublicId, 다른 Mount의 파일, 폴더 PublicId는 `null`이다. `PURGING`·`PURGED` 파일도 반환하며, 공개 여부는 UseCase가 판단한다. | 후속 |
+| RP-36 | 파일 조회 · [IFileReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileReader.cs) | FL-01·02, TG-07, TR-02~04·06·07 · Mount 내부 ID, 파일 PublicId | 같은 Mount의 `directory_entries`(`FILE`)와 `files`를 읽는다. `File`과 부모 PublicId(최상위는 `null`)를 `FileReadSnapshot`으로 반환한다. 없는 PublicId, 다른 Mount의 파일, 폴더 PublicId는 `null`이다. `PURGING`·`PURGED` 파일도 반환하며, 공개 여부는 UseCase가 판단한다. | 구현 |
 | RP-37 | 파일 변경 등록 · [IFileWriter](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileWriter.cs) | FL-02, TG-07, TR-02~04·06·07(`UpdateAsync`). 후속으로 FL-04·05·07·08, TG-08(`UpdateAsync`)과 Upload finalize(`AddAsync`) · 변경한 `File`과 조회 때 관찰한 버전 | `UpdateAsync`는 `directory_entries`와 `files`의 변경을 등록하며, 관찰한 버전을 EF 동시성 원본 값으로 둔다. 버전 열은 `directory_entries`에만 있으므로, 검사 상태만 바뀌어도 그 행의 버전으로 충돌을 검사한다. `AddAsync`는 Upload finalize를 구현할 때 더한다. 저장은 UseCase가 Unit of Work에 요청한다. | UpdateAsync 구현 · AddAsync 후속 |
-| RP-38 | 분석·태그 일괄 조회 · [IFileAnnotationReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAnnotationReader.cs) | FL-01·02, CT-01~04, SH-08~10, TG-07. 후속으로 FL-06·07 · 파일 내부 ID 집합 | 요청한 ID별로 반영된 `METADATA` 결과의 미리보기 종류, 반영된 `THUMBNAIL` 결과 유무, 최신 `METADATA` 분석 상태, 삭제되지 않은 연결이 가리키는 `ACTIVE` Tag를 `FileAnnotationSnapshot`으로 반환한다. 결과에서 빠진 ID에는 UseCase가 빈 값을 적용한다. FileAnalysis와 Tag를 구현하기 전에는 빈 값을 반환한다. | 후속 |
-| RP-39 | 접근 판정 조회 · [IFileAccessReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAccessReader.cs) | SH-02·10(`FindByPublicIdAsync`), SH-11(`FindByIdAsync`). 후속으로 다운로드·미리보기·썸네일 · Mount 내부 ID와 파일 PublicId, 또는 파일 내부 ID | 파일, 부모부터 최상위까지의 조상 사슬, Space·Mount 상태를 한 SQL 문장으로 읽어 `FileAccessReadSnapshot`으로 반환한다. 사슬은 RP-31과 같은 순서와 필드이며, 최상위 파일은 빈 목록이다. 지정 Mount 밖의 파일, 없는 ID, 폴더는 `null`이다. 파일·조상·Space·Mount의 상태로 거르지 않으며, 판정은 UseCase가 한다. | 후속 |
-| RP-40 | 스캔 설정 조회 · [IMalwareScanPolicyReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IMalwareScanPolicyReader.cs) | FL-01·02, CT-01~04, SH-02·08~11. 후속으로 FL-05~07과 Upload finalize · 없음 | 시스템 설정의 스캔 사용 여부와 대응 단계를 `MalwareScanPolicy`로 반환한다. 저장된 설정이 없으면 `MalwareScanPolicy.Default`(스캔 꺼짐, `WARN`)다. Infrastructure가 짧게 캐시하며, 설정 저장소와 TTL은 시스템 설정 설계에서 정한다. | 후속 |
+| RP-38 | 분석·태그 일괄 조회 · [IFileAnnotationReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAnnotationReader.cs) | FL-01·02, CT-01~04, SH-08~10, TG-07. 후속으로 FL-06·07 · 파일 내부 ID 집합 | 요청한 ID별로 반영된 `METADATA` 결과의 미리보기 종류, 반영된 `THUMBNAIL` 결과 유무, 최신 `METADATA` 분석 상태, 삭제되지 않은 연결이 가리키는 `ACTIVE` Tag를 `FileAnnotationSnapshot`으로 반환한다. 결과에서 빠진 ID에는 UseCase가 빈 값을 적용한다. FileAnalysis와 Tag를 구현하기 전에는 빈 값을 반환한다. | 현재 스키마: 빈 사전 반환 · 분석·태그 projection 후속 |
+| RP-39 | 접근 판정 조회 · [IFileAccessReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAccessReader.cs) | SH-02·10(`FindByPublicIdAsync`), SH-11(`FindByIdAsync`). 후속으로 다운로드·미리보기·썸네일 · Mount 내부 ID와 파일 PublicId, 또는 파일 내부 ID | 파일, 부모부터 최상위까지의 조상 사슬, Space·Mount 상태를 한 SQL 문장으로 읽어 `FileAccessReadSnapshot`으로 반환한다. 사슬은 RP-31과 같은 순서와 필드이며, 최상위 파일은 빈 목록이다. 지정 Mount 밖의 파일, 없는 ID, 폴더는 `null`이다. 파일·조상·Space·Mount의 상태로 거르지 않으며, 판정은 UseCase가 한다. | 구현 |
+| RP-40 | 스캔 설정 조회 · [IMalwareScanPolicyReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IMalwareScanPolicyReader.cs) | FL-01·02, CT-01~04, SH-02·08~11. 후속으로 FL-05~07과 Upload finalize · 없음 | 시스템 설정의 스캔 사용 여부와 대응 단계를 `MalwareScanPolicy`로 반환한다. 저장된 설정이 없으면 `MalwareScanPolicy.Default`(스캔 꺼짐, `WARN`)다. Infrastructure가 짧게 캐시하며, 설정 저장소와 TTL은 시스템 설정 설계에서 정한다. | 설정 저장소 부재: Default 반환 · 저장소·TTL 후속 |
 | RP-41 | 내부 ID 파일 조회 · `IFileReader`에 추가 | FL-04·05, TG-08 · 파일 내부 ID | Mount 범위 없이 파일을 읽는다. 행이 없으면 `null`이다. RP-36처럼 상태로 거르지 않으므로 `PURGED` 파일도 반환하며, FL-04는 이때 파일을 바꾸지 않고 분석만 종료한다. | Core 포트 없음 · FL-04 구현 때 |
 | RP-42 | 관리자 파일 조회 · `IFileReader`에 추가 | FL-06 상세, FL-07 · 파일 PublicId | Mount 범위 없이 파일을 읽는다. 관리자 상세 응답에 필요한 부모·Space·Mount PublicId를 함께 반환한다(제안). 없는 PublicId와 폴더 PublicId는 `null`이며, `PURGING`·`PURGED`의 404는 UseCase가 판단한다. | Core 포트 없음 · FL-06 구현 때 |
 | RP-43 | 탐지 파일 목록 조회 · `IAdminFileReader` | FL-06 목록 · 검사 상태(기본 `MALICIOUS`), 해제 여부, cursor, 한도 | Space 구분 없이 검사 상태와 해제 여부로 거른 파일을 생성 시각 내림차순, PublicId 순의 cursor 페이지로 반환한다. 항목은 파일·Space·Mount PublicId, 이름, 크기, 수명 주기, 검사 상태, 해제 시각, 생성 시각이다. | Core 포트 없음 · FL-06 구현 때 |
@@ -51,8 +51,8 @@ FL-01·02의 순서는 Core 구현을, FL-03~08의 순서는 [File 유즈케이�
   - 태그는 `file_tags`의 삭제되지 않은 연결을 `ACTIVE` Tag와 조인해 읽으며, 파일 기준 부분 유일 인덱스 `(file_id, tag_id)`를 쓴다. 정렬과 중복 제거는 Core(`FileUseCaseSupport.ProjectTags`)가 하므로 저장소는 정렬하지 않는다.
   - `file_analyses`나 `tags`·`file_tags`가 없는 동안에는 해당 필드를 비워 둔다. 둘 다 없으면 빈 사전을 반환하며, 모든 파일이 분석 전이고 태그가 없는 것과 같은 결과가 된다.
 - **접근 판정.** RP-39는 `FindByPublicIdAsync`이면 `ux_directory_entries_public_id`로, `FindByIdAsync`이면 PK로 파일 행을 찾는다. 그다음 부모부터 RP-31과 같은 재귀 조회로 사슬을 읽고, `mounts`·`spaces`의 상태를 같은 문장에서 조인한다. 사슬의 100개 상한과, 그 안에서 최상위에 닿지 못하면 `InvalidOperationException`을 던지는 규칙도 RP-31과 같다.
-- **스캔 설정.** RP-40은 목록 페이지와 Range 요청마다 호출되므로 Infrastructure가 짧게 캐시한다. 설정을 바꾼 직후 캐시 TTL 동안은 이전 값이 쓰일 수 있으며, File 유즈케이스는 이 지연을 허용한다. [악성 코드 대응](../use-cases/file-use-cases.md#악성-코드-대응)
-  - 시스템 설정 저장소가 생기기 전에는 저장된 설정이 없는 것과 같으므로 `Default`를 반환한다(제안). 설치 직후의 값과 같다.
+- **스캔 설정.** RP-40은 목록 페이지와 Range 요청마다 호출되므로 설정 저장소가 생기면 Infrastructure가 짧게 캐시한다. 설정을 바꾼 직후 캐시 TTL 동안은 이전 값이 쓰일 수 있으며, File 유즈케이스는 이 지연을 허용한다. [악성 코드 대응](../use-cases/file-use-cases.md#악성-코드-대응)
+  - 시스템 설정 저장소가 없는 현재는 DB 조회나 캐시 없이 `Default`를 반환한다. 설치 직후의 값과 같다.
 - **관리자 목록.** RP-43의 정렬(`created_at DESC`, PublicId)은 `directory_entries`의 열이다. 그런데 설계된 `idx_files_scan_status`는 `files(scan_status, id)`라서 이 정렬을 돕지 않는다. `MALICIOUS`는 적어 문제가 작지만, `PASSED`처럼 많은 상태로 거르면 페이지마다 정렬 비용이 커진다. 구현할 때 [SQL 벤치마크](../../benchmarks/sql/README.md)로 실행 계획을 확인하고 인덱스를 정한다.
 
 ## 저장
@@ -71,7 +71,7 @@ FL-01·02의 순서는 Core 구현을, FL-03~08의 순서는 [File 유즈케이�
   - TG-07: RP-36·37·38과 Tag 포트
   - TR-02~04·06·07: RP-36·37과 Trash 포트
   - SH-02·11은 RP-39·40, SH-08·09는 RP-38·40, SH-10은 RP-38·39·40이 필요하다. 모두 ShareLink 포트도 함께 필요하다.
-  - RP-38(빈 값)과 RP-40(`Default`)을 먼저 구현하면, `files` 스키마와 RP-36·37만으로 FL-01·02를 연결할 수 있다(제안).
+  - RP-38(빈 값)과 RP-40(`Default`)이 구현되어, `files` 스키마와 RP-36·37만으로 FL-01·02를 연결할 수 있다.
 
 ## 이 문서 밖의 포트
 

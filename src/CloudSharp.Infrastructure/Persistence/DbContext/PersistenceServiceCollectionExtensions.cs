@@ -106,7 +106,11 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFolderHeightReader, FolderHeightReader>();
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
         services.AddScoped<IFolderWriter, FolderWriter>();
+        services.AddScoped<IFileReader, FileReader>();
         services.AddScoped<IFileWriter, FileWriter>();
+        services.AddScoped<IFileAnnotationReader, FileAnnotationReader>();
+        services.AddScoped<IFileAccessReader, FileAccessReader>();
+        services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
