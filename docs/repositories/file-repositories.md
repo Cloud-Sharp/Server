@@ -2,7 +2,7 @@
 
 File 유즈케이스(FL-01~08)에 필요한 PostgreSQL 저장소 계약이다. 파일 조회와 변경 등록, 분석·태그 일괄 조회, 접근 판정 조회, 스캔 설정 조회, Worker·관리자용 파일 조회를 다룬다. Content·Share·Tag·Trash 유즈케이스도 이 문서의 포트를 같은 계약으로 쓰며, 유즈케이스별 호출 경로는 [저장소 계약](#저장소-계약) 표에 있다. 잠금·폴더 조회·조상 사슬·이름 확인(RP-29~31·34)은 [Folder Repository](folder-repositories.md#저장소-계약)의 포트를 그대로 쓴다. [File 유즈케이스](../use-cases/file-use-cases.md#core-구현-계약) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [공통 Repository 계약](persistence-repositories.md#공통-계약)
 
-RP-36~40은 Core 포트가 있고, FL-01·02와 Content·Share·Tag·Trash 유즈케이스가 이미 쓴다. Infrastructure에는 `NotImplementedException`을 던지는 클래스만 있으며 DI에 등록하지 않았다. FL-04~08이 쓸 RP-41~44는 Core 포트가 아직 없다. 그래서 그 행은 File 유즈케이스의 책임을 옮긴 초안이며, 포트를 정의할 때 확정한다. `files` 테이블의 EF 엔티티와 migration도 아직 없다.
+RP-36~40은 Core 포트가 있고, FL-01·02와 Content·Share·Tag·Trash 유즈케이스가 이미 쓴다. Infrastructure에는 `NotImplementedException`을 던지는 클래스만 있으며 DI에 등록하지 않았다. FL-04~08이 쓸 RP-41~44는 Core 포트가 아직 없다. 그래서 그 행은 File 유즈케이스의 책임을 옮긴 초안이며, 포트를 정의할 때 확정한다. `files`의 EF 모델과 `file_scan_status_t` enum을 등록했다. 기존 DB에 적용할 migration은 후속 작업이다. [FileEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/FileEntity.cs) · [FileConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileConfiguration.cs)
 
 ## 유즈케이스별 포트
 
