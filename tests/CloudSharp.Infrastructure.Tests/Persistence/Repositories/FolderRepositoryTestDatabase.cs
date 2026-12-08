@@ -4,7 +4,6 @@ using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Infrastructure.Persistence.DbContext;
-using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
@@ -283,13 +282,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
                     ["ConnectionStrings:PostgreSql"] = connectionString,
                 })
                 .Build())
-            // Temporary: skeletons satisfy the ports until real scoped registrations are added to
-            // AddPostgreSqlPersistence. Remove these fallbacks with the [Explicit] attributes.
-            .AddFallback<IContentNameConflictReader, ContentNameConflictReader>()
-            .AddFallback<IFolderReader, FolderReader>()
-            .AddFallback<IFolderAncestryReader, FolderAncestryReader>()
-            .AddFallback<IFolderAncestryBatchReader, FolderAncestryBatchReader>()
-            .AddFallback<IFolderHeightReader, FolderHeightReader>()
+            // RP-35 remains a fallback until the writer and name-conflict mapping are implemented.
             .AddFallback<IFolderWriter, FolderWriter>()
             .BuildServiceProvider();
 
