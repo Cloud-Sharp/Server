@@ -9,7 +9,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Folders;
 [Category("Integration")]
 [Category("FolderRepositoryContract")]
 [NonParallelizable]
-[Explicit]
 public sealed class FolderAncestryBatchReaderIntegrationTests
 {
     private FolderRepositoryTestDatabase? database;

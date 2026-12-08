@@ -16,7 +16,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Contents;
 [Category("Integration")]
 [Category("FolderRepositoryContract")]
 [NonParallelizable]
-[Explicit]
 public sealed class ContentTreeLockIntegrationTests
 {
     private const string UnknownEnumDatabase = "cloudsharp_folder_lock_unknown_enum";

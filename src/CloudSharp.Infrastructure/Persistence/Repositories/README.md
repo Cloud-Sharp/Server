@@ -9,8 +9,9 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | Folder | State |
 |---|---|
 | `Users/`, `Spaces/`, `Memberships/`, `Invites/`, `Mounts/` | Implemented and registered in `AddPostgreSqlPersistence` |
-| `Contents/` | `ContentTreeLock` implemented and registered; the rest are skeletons |
-| `Files/`, `Folders/`, `Tags/`, `ShareLinks/`, `Trash/` | Skeletons |
+| `Contents/` | `ContentTreeLock` and `ContentNameConflictReader` implemented and registered; the rest are skeletons |
+| `Folders/` | Implemented and registered in `AddPostgreSqlPersistence` |
+| `Files/`, `Tags/`, `ShareLinks/`, `Trash/` | Skeletons |
 
 ## Skeletons
 

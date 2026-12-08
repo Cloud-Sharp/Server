@@ -54,27 +54,30 @@ public sealed class FolderEntity
     }
 
     /// <summary>Copies domain state into the existing directory entry and retains the shared keys.</summary>
-    public void UpdateFrom(Folder folder)
+    public void UpdateFrom(Folder folder) => UpdateEntryFrom(Entry, folder);
+
+    internal static void UpdateEntryFrom(DirectoryEntryEntity entry, Folder folder)
     {
+        ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(folder);
 
-        if (folder.MountId != MountId)
+        if (folder.MountId != entry.MountId)
         {
             throw new ArgumentException("The folder belongs to a different Mount.", nameof(folder));
         }
 
-        Entry.PublicId = folder.PublicId;
-        Entry.SpaceId = folder.SpaceId;
-        Entry.ParentFolderId = folder.ParentFolderId;
-        Entry.CreatedByUserId = folder.CreatedByUserId;
-        Entry.Name = folder.Name;
-        Entry.NormalizedName = folder.NormalizedName;
-        Entry.Status = folder.Status;
-        Entry.TrashOperationId = folder.TrashOperationId;
-        Entry.Version = folder.Version;
-        Entry.CreatedAt = folder.CreatedAt;
-        Entry.UpdatedAt = folder.UpdatedAt;
-        Entry.TrashedAt = folder.TrashedAt;
-        Entry.PurgedAt = folder.PurgedAt;
+        entry.PublicId = folder.PublicId;
+        entry.SpaceId = folder.SpaceId;
+        entry.ParentFolderId = folder.ParentFolderId;
+        entry.CreatedByUserId = folder.CreatedByUserId;
+        entry.Name = folder.Name;
+        entry.NormalizedName = folder.NormalizedName;
+        entry.Status = folder.Status;
+        entry.TrashOperationId = folder.TrashOperationId;
+        entry.Version = folder.Version;
+        entry.CreatedAt = folder.CreatedAt;
+        entry.UpdatedAt = folder.UpdatedAt;
+        entry.TrashedAt = folder.TrashedAt;
+        entry.PurgedAt = folder.PurgedAt;
     }
 }

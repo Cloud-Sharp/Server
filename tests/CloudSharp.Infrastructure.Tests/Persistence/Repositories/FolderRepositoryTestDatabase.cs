@@ -4,7 +4,6 @@ using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Infrastructure.Persistence.DbContext;
-using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
@@ -282,8 +281,6 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
                     ["ConnectionStrings:PostgreSql"] = connectionString,
                 })
                 .Build())
-            // RP-35 remains a fallback until the writer and name-conflict mapping are implemented.
-            .AddFallback<IFolderWriter, FolderWriter>()
             .BuildServiceProvider();
 
     public async ValueTask DisposeAsync()
@@ -339,22 +336,6 @@ public enum BrokenChainShape
 {
     Cycle,
     HundredAndOne,
-}
-
-internal static class FolderRepositoryServiceCollectionExtensions
-{
-    /// <summary>포트가 아직 등록되지 않았을 때만 스켈레톤을 등록한다. 실제 등록이 있으면 우선한다.</summary>
-    public static IServiceCollection AddFallback<TService, TImplementation>(this IServiceCollection services)
-        where TService : class
-        where TImplementation : class, TService
-    {
-        if (services.All(descriptor => descriptor.ServiceType != typeof(TService)))
-        {
-            services.AddScoped<TService, TImplementation>();
-        }
-
-        return services;
-    }
 }
 
 /// <summary>저장소와 트랜잭션 구성 요소를 하나의 요청 scope로 묶는다.</summary>

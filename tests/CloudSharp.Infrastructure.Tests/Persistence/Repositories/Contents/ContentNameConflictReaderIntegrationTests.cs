@@ -8,7 +8,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Contents;
 [Category("Integration")]
 [Category("FolderRepositoryContract")]
 [NonParallelizable]
-[Explicit]
 public sealed class ContentNameConflictReaderIntegrationTests
 {
     private FolderRepositoryTestDatabase? database;

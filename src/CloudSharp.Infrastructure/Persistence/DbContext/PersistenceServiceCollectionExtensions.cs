@@ -101,6 +101,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFolderAncestryBatchReader, FolderAncestryBatchReader>();
         services.AddScoped<IFolderHeightReader, FolderHeightReader>();
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
+        services.AddScoped<IFolderWriter, FolderWriter>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
