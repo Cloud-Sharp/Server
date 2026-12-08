@@ -1,15 +1,19 @@
 using System.Data;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.Files;
 using CloudSharp.Infrastructure.Persistence.DbContext;
+using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using NUnit.Framework;
 using Testcontainers.PostgreSql;
@@ -87,8 +91,13 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     public async Task ResetAsync()
     {
         await using var sql = await OpenConnectionAsync();
+        await sql.ExecuteAsync("""
+            UPDATE spaces
+            SET status = 'ACTIVE'::space_status_t, version = 1, updated_at = @CreatedAt, archived_at = NULL
+            WHERE id = ANY(@SpaceIds);
+            """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
-            "TRUNCATE TABLE mount_user_grants, directory_entries, folders, mounts RESTART IDENTITY CASCADE");
+            "TRUNCATE TABLE mount_user_grants, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
         var ids = (await sql.QueryAsync<(long Id, long SpaceId)>("""
             INSERT INTO mounts (public_id, space_id, name, visibility, created_at, updated_at)
             VALUES (@MountPublicId, @SpaceId, 'Mount M', 'PRIVATE', @CreatedAt, @CreatedAt),
@@ -161,10 +170,25 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         string name,
         string? normalizedName = null,
         ContentLifecycleStatus status = ContentLifecycleStatus.Active,
-        DateTimeOffset? trashedAt = null)
+        long version = 1,
+        FileScanStatus scanStatus = FileScanStatus.Pending,
+        string storageProvider = "local",
+        string? storageObjectKey = null,
+        long sizeBytes = 128,
+        string? mimeType = "application/octet-stream",
+        string? sha256Checksum = null,
+        DateTimeOffset? malwareReleasedAt = null,
+        long? trashOperationId = null,
+        long? latestMetadataAnalysisId = null,
+        long? latestThumbnailAnalysisId = null,
+        DateTimeOffset? createdAt = null,
+        DateTimeOffset? updatedAt = null,
+        DateTimeOffset? trashedAt = null,
+        DateTimeOffset? purgedAt = null)
     {
         var publicId = Guid.CreateVersion7();
         DateTimeOffset? trashed = RequiresTrashedAt(status) ? trashedAt ?? TrashedAt : null;
+        DateTimeOffset? purged = status == ContentLifecycleStatus.Purged ? purgedAt ?? PurgedAt : null;
         await using var sql = await OpenConnectionAsync();
         var id = await sql.QuerySingleAsync<long>(FileInsertSql, new
         {
@@ -175,9 +199,21 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             NormalizedName = normalizedName ?? name.ToUpperInvariant(),
             Status = ToLabel(status),
             UserId,
-            CreatedAt = CreatedAt,
-            UpdatedAt = UpdatedAt,
+            Version = version,
+            CreatedAt = createdAt ?? CreatedAt,
+            UpdatedAt = updatedAt ?? UpdatedAt,
             TrashedAt = trashed,
+            PurgedAt = purged,
+            TrashOperationId = trashOperationId,
+            StorageProvider = storageProvider,
+            StorageObjectKey = storageObjectKey ?? $"files/{publicId:N}",
+            SizeBytes = sizeBytes,
+            MimeType = mimeType,
+            Sha256Checksum = sha256Checksum,
+            ScanStatus = ToLabel(scanStatus),
+            MalwareReleasedAt = malwareReleasedAt,
+            LatestMetadataAnalysisId = latestMetadataAnalysisId,
+            LatestThumbnailAnalysisId = latestThumbnailAnalysisId,
         });
         return new SeededEntry(id, publicId);
     }
@@ -273,15 +309,22 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     };
 
     /// <summary>연결 문자열마다 저장소를 갖춘 컨테이너를 만든다. 케이스 전용 데이터베이스도 같은 구성을 쓴다.</summary>
-    internal static ServiceProvider CreateServices(string connectionString) =>
-        new ServiceCollection()
-            .AddPostgreSqlPersistence(new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:PostgreSql"] = connectionString,
-                })
-                .Build())
-            .BuildServiceProvider();
+    internal static ServiceProvider CreateServices(string connectionString)
+    {
+        var services = new ServiceCollection();
+        services.AddPostgreSqlPersistence(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:PostgreSql"] = connectionString,
+            })
+            .Build());
+        services.TryAddScoped<IFileReader, FileReader>();
+        services.TryAddScoped<IFileWriter, FileWriter>();
+        services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
+        services.TryAddScoped<IFileAccessReader, FileAccessReader>();
+        services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
+        return services.BuildServiceProvider();
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -298,6 +341,9 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
 
     /// <summary>저장 로직과 같은 변역기로 lifecycle 상태의 PostgreSQL 라벨을 만든다.</summary>
     internal static string ToLabel(ContentLifecycleStatus status) =>
+        new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
+
+    internal static string ToLabel(FileScanStatus status) =>
         new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
 
     internal static bool RequiresTrashedAt(ContentLifecycleStatus status) =>
@@ -320,11 +366,21 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         """;
 
     private const string FileInsertSql = """
-        INSERT INTO directory_entries
-            (public_id, space_id, mount_id, parent_folder_id, entry_type, name, normalized_name, lifecycle_status,
-             created_by_user_id, created_at, updated_at, trashed_at)
-        VALUES (@PublicId, (SELECT space_id FROM mounts WHERE id = @MountId), @MountId, @ParentFolderId, 'FILE',
-                @Name, @NormalizedName, @Status::content_lifecycle_status_t, @UserId, @CreatedAt, @UpdatedAt, @TrashedAt)
+        WITH entry AS (
+            INSERT INTO directory_entries
+                (public_id, space_id, mount_id, parent_folder_id, entry_type, name, normalized_name, lifecycle_status,
+                 created_by_user_id, version, created_at, updated_at, trashed_at, purged_at, trash_operation_id)
+            VALUES (@PublicId, (SELECT space_id FROM mounts WHERE id = @MountId), @MountId, @ParentFolderId, 'FILE',
+                    @Name, @NormalizedName, @Status::content_lifecycle_status_t, @UserId, @Version, @CreatedAt, @UpdatedAt,
+                    @TrashedAt, @PurgedAt, @TrashOperationId)
+            RETURNING id
+        )
+        INSERT INTO files
+            (id, mount_id, storage_provider, storage_object_key, size_bytes, mime_type, checksum_sha256,
+             scan_status, malware_released_at, latest_metadata_analysis_id, latest_thumbnail_analysis_id)
+        SELECT entry.id, @MountId, @StorageProvider, @StorageObjectKey, @SizeBytes, @MimeType, @Sha256Checksum,
+               @ScanStatus::file_scan_status_t, @MalwareReleasedAt, @LatestMetadataAnalysisId, @LatestThumbnailAnalysisId
+        FROM entry
         RETURNING id;
         """;
 }
@@ -354,6 +410,11 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
 
     public IFolderHeightReader Heights => scope.ServiceProvider.GetRequiredService<IFolderHeightReader>();
     public IFolderWriter Writer => scope.ServiceProvider.GetRequiredService<IFolderWriter>();
+    public IFileReader FileReader => scope.ServiceProvider.GetRequiredService<IFileReader>();
+    public IFileWriter FileWriter => scope.ServiceProvider.GetRequiredService<IFileWriter>();
+    public IFileAnnotationReader FileAnnotations => scope.ServiceProvider.GetRequiredService<IFileAnnotationReader>();
+    public IFileAccessReader FileAccess => scope.ServiceProvider.GetRequiredService<IFileAccessReader>();
+    public IMalwareScanPolicyReader MalwareScanPolicies => scope.ServiceProvider.GetRequiredService<IMalwareScanPolicyReader>();
     public IUnitOfWork UnitOfWork => scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
     public ITransactionExecutor Executor => scope.ServiceProvider.GetRequiredService<ITransactionExecutor>();
 

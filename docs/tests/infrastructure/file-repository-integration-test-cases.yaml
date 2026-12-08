@@ -1,0 +1,442 @@
+# 유즈케이스 근거는 docs/use-cases/file-use-cases.md다.
+# 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. A와 B는 독립 scope와 연결을 사용한다.
+# 참조 행(FK)을 함께 시드한다. 시드 시각은 UTC이고, trashed_at·purged_at은 수명 주기 상태에 맞게 둔다.
+# File 복원 조건인 created_at ≤ trashed_at ≤ purged_at ≤ updated_at과 created_at ≤ malware_released_at ≤ updated_at을 지키며,
+# malware_released_at은 scan_status가 MALICIOUS인 행에만 둔다. 복원 조건을 일부러 어기는 케이스는 given에 그렇게 적는다.
+# 스키마는 현재 EF 모델로 만든다. 분석 행이나 태그 연결을 시드하는 케이스는 그 테이블이 EF 모델에 들어온 뒤 실행한다.
+# SQL 명령 수는 포트 호출 구간의 Npgsql ActivitySource("Npgsql") 추적으로 관찰한다.
+contracts:
+  - repository_id: RP-36
+    entrypoint: IFileReader.ReadAsync
+    provider: PostgreSQL
+    use_case: [FL-01, FL-02, TG-07, TR-02, TR-03, TR-04, TR-06, TR-07]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileReader.cs
+    cases:
+      - id: RP-36-DB-01
+        given: >-
+          Mount M의 폴더 P 아래에 MALICIOUS 판정과 해제 시각이 있는 파일 F를 저장한다.
+          PURGING과 PURGED를 각각 준비하고, 표시 이름과 비교 이름, 시각, MIME, checksum과 버전에 구분 가능한 값을 넣는다.
+        when: 트랜잭션 없이 M의 내부 ID와 F의 PublicId로 ReadAsync를 호출한다.
+        then:
+          - 두 상태 모두 성공한 FileReadSnapshot을 반환한다. File.ParentFolderId와 ParentFolderPublicId는 각각 P의 내부 ID와 PublicId다.
+          - File의 식별자, 생성자, 두 이름, 수명 주기, 휴지통 작업 참조, 버전과 모든 시각이 directory_entries 값과 일치한다.
+          - storage provider와 key, 크기, MIME, checksum, 검사 상태와 해제 시각이 files 값과 일치한다.
+      - id: RP-36-DB-02
+        given: Mount M 최상위에 MIME과 checksum이 null인 SKIPPED 파일 F가 있다.
+        when: M의 내부 ID와 F의 PublicId로 ReadAsync를 호출한다.
+        then:
+          - File.ParentFolderId, ParentFolderPublicId, MimeType, Sha256Checksum, MalwareReleasedAt이 null이다.
+          - File.ScanStatus는 SKIPPED다.
+      - id: RP-36-DB-03
+        given: Mount M에 폴더 P가 있고 같은 Space의 다른 Mount N에 파일 F가 있다.
+        when: M 범위에서 없는 PublicId, F의 PublicId, P의 PublicId로 각각 ReadAsync를 호출한다.
+        then:
+          - 세 호출 모두 성공 값 null을 반환한다.
+      - id: RP-36-DB-04
+        given: Mount M에 버전 5의 ACTIVE 파일 F가 저장되어 있다.
+        when: >-
+          A가 F를 읽는다. B가 독립 연결에서 이름, 비교 이름, 수정 시각과 버전 6을 커밋한다.
+          A가 같은 scope에서 F를 다시 읽는다.
+        then:
+          - 첫 스냅샷은 버전 5와 초기 이름을 유지한다. 두 번째 스냅샷에는 B가 커밋한 이름과 버전 6이 담긴다.
+          - 두 File은 별개 인스턴스다. A의 ChangeTracker에 F의 두 행이 등록되지 않는다.
+      - id: RP-36-DB-05
+        given: 빈 storage_object_key를 SQL로 저장한 파일 F가 있다. 다른 필드는 도메인 복원 조건을 만족한다.
+        when: F의 Mount 내부 ID와 PublicId로 ReadAsync를 호출한다.
+        then:
+          - File.Reconstitute의 ArgumentException이 호출자에게 전파된다.
+
+  - repository_id: RP-37
+    entrypoint: IFileWriter.UpdateAsync
+    provider: PostgreSQL
+    use_case: [FL-02, FL-04, FL-05, FL-07, FL-08, TG-07, TG-08, TR-02, TR-03, TR-04, TR-06, TR-07]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileWriter.cs
+    notes:
+      - >-
+        FL-02는 변경 없는 요청에서 쓰기를 생략한다. 포트를 직접 호출하는 케이스는 명시적으로 등록된 갱신의 버전 검사 계약을 검증한다.
+      - >-
+        ux_entries_parent_name_live 위반의 저장 결과는 CONTENT_NAME_CONFLICT다. FILE_NAME_CONFLICT로의 변환은 FL-02의 책임이다.
+    cases:
+      - id: RP-37-DB-01
+        given: 버전 5의 기존 파일 F에서 이름을 바꾼 스냅샷이 있고 A에 활성 트랜잭션이 없다.
+        when: expectedVersion 5로 UpdateAsync를 호출한다.
+        then:
+          - InvalidOperationException이 호출자에게 전파된다.
+          - 독립 연결에서 두 행의 저장값이 호출 전과 일치한다.
+      - id: RP-37-DB-02
+        given: Mount M에 버전 5인 최상위 ACTIVE 파일 F와 이동할 폴더 P가 있다.
+        when: >-
+          A가 공유 잠금을 얻고 F를 읽어 이름과 부모를 바꾼다. expectedVersion 5로 등록하고 저장 전 SQL을 조회한다.
+          IUnitOfWork.SaveChangesAsync 뒤 A는 같은 트랜잭션에서 RP-36으로, B는 독립 연결에서 SQL로 다시 읽는다.
+          A가 이름을 한 번 더 변경해 expectedVersion 6으로 등록·저장하고 커밋한다.
+        then:
+          - 첫 저장 전 같은 트랜잭션의 SQL에 기존 이름, null 부모, 버전 5가 유지된다.
+          - 첫 저장 직후 같은 트랜잭션의 RP-36은 바뀐 이름, P의 PublicId, 버전 6을 반환한다. 독립 연결은 커밋 전까지 기존 값을 읽는다.
+          - 두 등록과 저장은 성공한다. 커밋 후 독립 연결에서 기존 공유 ID와 Mount, P의 내부 ID, 두 번째 이름과 비교 이름, 버전 7, 최종 수정 시각을 확인한다.
+      - id: RP-37-DB-03
+        given: >-
+          버전 5의 ACTIVE·MALICIOUS 미해제 파일 F에 storage 메타데이터를 저장하고, latest_metadata_analysis_id와
+          latest_thumbnail_analysis_id에 서로 다른 null이 아닌 값을 넣는다. file_analyses가 EF 모델에 없으면 FK가 없으므로
+          임의의 양수를 넣고, 생긴 뒤에는 F의 완료된 METADATA·THUMBNAIL 분석 ID를 넣는다.
+          A에서 F의 두 행이 모두 추적된 경우, 한 행씩만 추적된 경우, 둘 다 추적되지 않은 경우를 준비한다.
+        when: >-
+          A가 F의 도메인 스냅샷에 ReleaseMalware를 적용하고 활성 트랜잭션에서 expectedVersion 5로 등록·저장한 뒤 커밋한다.
+        then:
+          - 모든 변형에서 등록과 저장이 성공하고, 해당 ID로 이미 추적 중인 행의 인스턴스가 재사용된다.
+          - files UPDATE의 SET 절에는 scan_status와 malware_released_at 범위의 열만 사용한다.
+          - 독립 연결에서 MALICIOUS 판정, 해제 시각, 버전 6과 수정 시각을 확인한다. storage 열과 두 분석 참조는 시드와 일치한다.
+      - id: RP-37-DB-04
+        given: >-
+          A가 F의 버전 5 스냅샷을 읽은 뒤 B가 이름을 바꾸어 버전 6으로 커밋한다.
+          A는 자신이 읽은 스냅샷에 두 번 이름 변경을 적용해 버전 7을 만든다.
+        when: A가 공유 잠금을 얻고 expectedVersion 5로 UpdateAsync를 등록·저장한 뒤 실패 결과로 롤백한다.
+        then:
+          - 등록은 성공하고 IUnitOfWork.SaveChangesAsync는 PRECONDITION_FAILED를 반환한다.
+          - 독립 연결에서 B의 이름, 비교 이름, 버전 6과 수정 시각이 유지된다.
+      - id: RP-37-DB-05
+        given: >-
+          A가 버전 5의 F를 읽고 두 행을 변경 없이 추적한다. 한 변형은 DB가 버전 5를 유지하고,
+          다른 변형은 B가 F의 이름을 바꾸고 버전 6으로 커밋한다.
+        when: A가 활성 트랜잭션에서 변경 없는 스냅샷과 expectedVersion 5로 등록·저장한다. 실패 시 롤백한다.
+        then:
+          - 두 변형의 등록은 성공한다. DB 버전이 5이면 저장은 성공하며 커밋 후에도 버전과 수정 시각이 유지된다.
+          - DB 버전이 6이면 저장은 PRECONDITION_FAILED다. 롤백 후 독립 연결에서 B의 이름과 버전 6을 확인한다.
+      - id: RP-37-DB-06
+        given: A와 B가 독립 scope에서 동일한 PENDING 파일 F의 버전 5를 읽는다.
+        when: >-
+          B가 Mount 잠금 없이 쓰기 트랜잭션에서 MarkScanMalicious 결과를 expectedVersion 5로 등록·저장하고 커밋한다.
+          A는 공유 잠금을 얻고 처음 스냅샷의 이름 변경을 expectedVersion 5로 등록·저장한 뒤 실패하면 롤백한다.
+        then:
+          - B의 저장은 성공한다. A의 등록은 성공하고 저장은 PRECONDITION_FAILED다.
+          - 독립 연결에서 기존 이름과 부모, MALICIOUS 검사 상태, 버전 6과 B의 수정 시각을 확인한다.
+      - id: RP-37-DB-07
+        given: M에 서로 다른 파일 F1·F2와 목적지 폴더 P가 있고 P 아래에 비교 이름 REPORT를 점유한 항목이 없다.
+        when: >-
+          A와 B가 각 트랜잭션에서 M의 공유 잠금을 얻고, 모두 RP-34에서 이름 점유가 없음을 확인한다.
+          각자 파일을 P로 옮겨 대소문자가 다른 표시 이름과 동일한 비교 이름 REPORT로 바꾸고 관찰한 버전으로 등록한다.
+          A가 저장·커밋한 뒤 B가 저장하고 실패 결과로 롤백한다.
+        then:
+          - 두 등록과 A의 저장은 성공한다. B의 저장은 CONTENT_NAME_CONFLICT다.
+          - 독립 연결에서 P 아래의 REPORT는 F1 한 건이며 F2의 이름, 부모, 버전이 기존 값과 일치한다.
+      - id: RP-37-DB-08
+        given: 버전 5의 ACTIVE·PENDING 파일 F가 저장되어 있고 이름과 검사 판정을 함께 바꾼 스냅샷이 있다.
+        when: >-
+          A가 공유 잠금을 얻은 ITransactionExecutor 안에서 expectedVersion 5로 등록·저장한다.
+          같은 트랜잭션에서 SQL로 두 행을 확인하고, 이후 실패 결과를 반환해 실행기가 롤백하도록 한다.
+        then:
+          - 저장은 성공하고 같은 트랜잭션의 SQL은 바뀐 이름과 검사 상태, 도메인 버전을 읽는다.
+          - 롤백 뒤 독립 연결에서 두 행의 기존 이름, 검사 상태, 버전 5와 수정 시각을 확인한다.
+      - id: RP-37-DB-11
+        given: >-
+          Mount M에 버전 5의 ACTIVE 파일 F가 있다. 한 변형은 F가 PENDING이고, 다른 변형은 해제되지 않은 MALICIOUS다.
+          A와 B가 독립 scope에서 F의 버전 5를 읽은 뒤, B가 공유 잠금을 얻고 이름을 바꿔 버전 6으로 커밋한다.
+        when: >-
+          A가 Mount 잠금 없이 쓰기 트랜잭션에서 처음 스냅샷에 PENDING 변형은 MarkScanMalicious를, MALICIOUS 변형은
+          ReleaseMalware를 적용한다. 두 행위는 files 열과 버전·수정 시각만 바꾼다.
+          expectedVersion 5로 등록·저장하고 실패 결과로 롤백한다.
+        then:
+          - A의 등록은 성공하고 저장은 PRECONDITION_FAILED다.
+          - 독립 연결에서 B의 이름, 버전 6과 수정 시각을 확인한다. scan_status와 malware_released_at은 시드 값과 일치한다.
+
+  - repository_id: RP-37
+    entrypoint: IFileWriter.AddAsync
+    provider: PostgreSQL
+    use_case: Upload finalize
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileWriter.cs
+    notes:
+      - .llm/pipeline/upload.md의 finalize에 맞춰 추가할 메서드의 명세다. 현행 인터페이스의 쓰기 진입점은 UpdateAsync다.
+    open_questions:
+      - Upload finalize에서 사용할 AddAsync의 시그니처와 생성 ID 확보 경로.
+    cases:
+      - id: RP-37-DB-09
+        given: 유효한 Mount·부모·사용자로 만든 새 파일 F의 내부 ID가 0이고 A에 활성 트랜잭션이 없다.
+        when: AddAsync로 F의 추가를 요청한다.
+        then:
+          - InvalidOperationException이 호출자에게 전파된다.
+          - 독립 연결에서 F의 PublicId에 해당하는 directory_entries 행이 조회되지 않는다.
+      - id: RP-37-DB-10
+        given: >-
+          M의 부모 P 아래에 쓸 새 File의 내부 ID가 0이다. 스캔을 켜서 만든 PENDING과 꺼서 만든 SKIPPED를 각각 준비한다.
+        when: >-
+          A가 M의 공유 잠금을 얻은 트랜잭션에서 AddAsync를 호출한다. 같은 트랜잭션에서 등록 직후와
+          IUnitOfWork.SaveChangesAsync 직후를 SQL로 조회한 뒤 커밋한다.
+        then:
+          - 등록은 성공하고 저장 전에는 새 PublicId의 공통 행이 없다.
+          - 저장 후 directory_entries와 files가 같은 양수 ID 및 Mount ID를 공유한다. 입력 File.Id는 0을 유지한다.
+          - 커밋 뒤 독립 연결에서 FILE 유형, P의 내부 ID, ACTIVE, 버전 1, storage 메타데이터와 해당 검사 상태를 확인한다. 해제 시각과 두 분석 참조는 null이다.
+
+  - repository_id: RP-38
+    entrypoint: IFileAnnotationReader.ReadAsync
+    provider: PostgreSQL
+    use_case: [FL-01, FL-02, FL-06, FL-07, CT-01, CT-02, CT-03, CT-04, SH-08, SH-09, SH-10, TG-07]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAnnotationReader.cs
+    notes:
+      - >-
+        분석 행과 태그 연결이 모두 없는 파일은 결과에서 빠지거나 빈 snapshot으로 담길 수 있으며, Core는 둘을 같게 다룬다.
+        분석·태그 테이블이 EF 모델에 없는 단계의 빈 사전은 모두 빠진 경우다.
+    open_questions:
+      - schema_version이 다른 METADATA 실행을 포함한 최신 상태의 선택 기준.
+      - FileMetadataReadSnapshot.PreviewKind를 복원할 METADATA 결과 JSON 필드 및 schema별 위치.
+    cases:
+      - id: RP-38-DB-01
+        given: >-
+          파일 F1·F2가 저장되어 있고 두 파일에는 분석 행과 태그 연결이 없다.
+          분석·태그 테이블이 아직 EF 모델에 없으면 그 상태가 곧 이 조건이다.
+        when: F1·F2의 내부 ID와 없는 내부 ID를 한 번의 ReadAsync에 넘긴다.
+        then:
+          - 성공하며 없는 내부 ID의 키는 없다.
+          - F1·F2는 키가 없거나, 있으면 LatestMetadataStatus와 AppliedMetadata가 null, HasAppliedThumbnail이 false, Tags가 빈 목록이다.
+      - id: RP-38-DB-02
+        given: >-
+          같은 DB에 분석만 있는 파일 Fa와 태그 연결만 있는 파일 Ft를 저장한다.
+          Fa의 최신 참조는 미리보기 종류가 있는 완료된 METADATA 결과와 완료된 THUMBNAIL 결과를 가리키고, Fa에는 태그 연결이 없다.
+          Ft에는 활성 태그 연결만 있고 분석 행이 없으며 두 최신 참조는 null이다.
+        when: Fa와 Ft의 내부 ID를 한 번의 ReadAsync에 넘긴다.
+        then:
+          - Fa는 저장된 PreviewKind와 최신 상태 COMPLETED를 담고 HasAppliedThumbnail은 true다. Tags는 빈 목록이다.
+          - Ft는 활성 태그를 담고 LatestMetadataStatus와 AppliedMetadata는 null이며 HasAppliedThumbnail은 false다.
+      - id: RP-38-DB-03
+        given: >-
+          F1의 최신 참조는 같은 schema의 METADATA 실행 1의 결과와 완료된 THUMBNAIL을 가리킨다.
+          F1의 METADATA 실행 2와 F2의 유일한 METADATA 실행은 FAILED다.
+          F2에는 완료된 THUMBNAIL 실행도 저장하지만 두 반영 참조는 null로 둔다.
+          F3의 최신 METADATA 참조는 결과 JSON에 미리보기 종류가 없는 완료 실행을 가리키며, F3에는 다른 METADATA 실행이 없다.
+        when: F1·F2·F3의 내부 ID를 한 번에 ReadAsync에 넘긴다.
+        then:
+          - F1의 AppliedMetadata.PreviewKind는 실행 1의 저장 결과 값이며 HasAppliedThumbnail은 true다. LatestMetadataStatus는 실행 2의 FAILED다.
+          - F2의 LatestMetadataStatus는 FAILED이고 AppliedMetadata는 null, HasAppliedThumbnail은 false다.
+          - F3의 AppliedMetadata는 null이 아니고 PreviewKind만 null이다. LatestMetadataStatus는 COMPLETED다.
+      - id: RP-38-DB-04
+        given: >-
+          요청할 F1·F2 및 요청하지 않을 F3에 태그 연결이 있다. F1에는 활성 태그의 정상 연결, 삭제된 연결,
+          DELETED 태그를 가리키는 삭제되지 않은 연결을 각각 저장한다. F2에는 자동 태그의 정상 연결을 저장한다.
+        when: F1과 F2의 내부 ID 및 없는 내부 ID를 한 번의 ReadAsync에 넘긴다.
+        then:
+          - F1과 F2에는 삭제되지 않은 연결이 가리키는 ACTIVE 태그만 담긴다. 사용자 연결과 자동 연결에 같은 필터를 적용한다.
+          - 태그 PublicId, 이름, 비교 이름과 색상이 tags의 값과 일치한다. F3와 없는 ID의 항목은 없다.
+      - id: RP-38-DB-05
+        given: 파일 다섯 개에 각각 반영된 분석과 활성 태그 연결이 저장되어 있다.
+        when: 파일 1개와 다섯 개를 각각 ReadAsync로 조회하고 포트 호출 구간의 SQL 명령을 기록한다.
+        then:
+          - 두 호출이 보낸 SQL 명령 수가 같다.
+          - 다섯 개 호출의 결과는 다섯 파일의 분석과 태그를 모두 담는다.
+      - id: RP-38-DB-06
+        given: F에 활성 태그 T1의 연결이 커밋되어 있고 같은 Space에 활성 태그 T2가 있다.
+        when: >-
+          A가 활성 트랜잭션에서 T1 연결을 삭제 표시하고 T2 연결을 추가해 저장한다. 커밋 전 A와 B가 각각
+          F의 내부 ID로 ReadAsync를 호출한다. A를 커밋한 뒤 B의 독립 연결에서 file_tags를 조회한다.
+        then:
+          - 커밋 전 A의 결과에는 T2만, B의 결과에는 T1만 있다.
+          - 커밋 뒤 T1의 deleted_at에 값이 있고 T2 연결의 deleted_at은 null이다.
+
+  - repository_id: RP-39
+    entrypoint: [IFileAccessReader.FindByPublicIdAsync, IFileAccessReader.FindByIdAsync]
+    provider: PostgreSQL
+    use_case: [FL-03, SH-02, SH-10, SH-11]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAccessReader.cs
+    cases:
+      - id: RP-39-DB-01
+        given: >-
+          ARCHIVED Space·Mount에 최상위 폴더 R, R 아래의 TRASHING 폴더 P, P 아래의 PURGED 파일 F를 저장한다.
+        when: 활성 트랜잭션 없이 두 조회 메서드를 F에 대해 각각 호출하고 SQL 명령을 기록한다.
+        then:
+          - 두 메서드 모두 성공한 FileAccessReadSnapshot을 반환한다. 파일 수명 주기는 PURGED이며 검사 상태, storage 참조와 버전은 저장값이다.
+          - SpaceStatus와 MountStatus는 ARCHIVED다. Ancestors는 P, R 순서이며 각 Id, PublicId, Name, Status가 저장값과 일치한다.
+          - 각 호출이 보낸 SQL 명령은 하나이고 그 문장이 파일, 조상, Space·Mount 상태를 함께 읽는다.
+      - id: RP-39-DB-02
+        given: M의 최상위에 파일 F가 있고 parent_folder_id는 null이다.
+        when: F를 두 조회 메서드로 각각 읽는다.
+        then:
+          - 두 스냅샷의 Ancestors는 빈 목록이다.
+      - id: RP-39-DB-03
+        given: M에 폴더 P가 있고 같은 Space의 다른 Mount N에 파일 F가 있다.
+        when: >-
+          FindByPublicIdAsync에 M의 내부 ID와 없는 PublicId, F의 PublicId, P의 PublicId를 각각 넘긴다.
+          FindByIdAsync에 없는 내부 ID와 P의 내부 ID를 각각 넘긴다.
+        then:
+          - 모든 호출이 성공 값 null을 반환한다.
+      - id: RP-39-DB-04
+        given: >-
+          F의 바로 위 부모부터 parent_folder_id가 null인 최상위까지 같은 Mount에 정확히 100개 폴더가 연결되어 있다.
+        when: F를 두 조회 메서드로 각각 읽는다.
+        then:
+          - 두 호출이 성공하고 부모부터 최상위까지 100개가 빠짐없이 순서대로 반환된다.
+      - id: RP-39-DB-05
+        given: >-
+          F의 부모 사슬을 SQL로 준비한다. 첫 변형에서는 101번째 폴더가 최상위이고,
+          두 번째 변형에서는 같은 Mount의 폴더 두 개가 서로를 부모로 가리킨다.
+        when: 각 변형에서 F를 두 조회 메서드로 각각 읽는다.
+        then:
+          - 모든 호출이 조회 제한 시간 안에 InvalidOperationException을 던진다.
+      - id: RP-39-DB-06
+        given: ACTIVE 폴더 P 아래에 ACTIVE·PENDING 파일 F가 있고 A가 트랜잭션 없이 F를 읽었다.
+        when: >-
+          B가 같은 트랜잭션에서 P를 TRASHING, F의 검사 상태를 MALICIOUS로 바꾸고 두 항목의 버전과 시각도 갱신해 커밋한다.
+          A가 같은 scope에서 F를 다시 읽는다. 두 메서드를 케이스별로 검증한다.
+        then:
+          - 첫 스냅샷에는 ACTIVE 조상과 PENDING 판정이 유지된다.
+          - 재조회한 스냅샷에는 같은 커밋에서 바뀐 조상 상태와 검사 상태가 함께 담긴다.
+
+  - repository_id: RP-40
+    entrypoint: IMalwareScanPolicyReader.ReadAsync
+    provider: 시스템 설정 저장소 (미정)
+    use_case: [FL-01, FL-02, FL-03, FL-05, FL-06, FL-07, CT-01, CT-02, CT-03, CT-04, SH-02, SH-08, SH-09, SH-10, SH-11]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IMalwareScanPolicyReader.cs
+    notes:
+      - >-
+        docs/decisions/virus-scan-policy.md의 설치 기본값을 적용한다. 캐시는 Core 포트에서 허용하며,
+        TTL 케이스는 파일 저장소 문서에 따라 시스템 설정 저장소를 도입한 단계에서 검증한다.
+    open_questions:
+      - 두 스캔 설정을 저장할 공급자, 저장 형식과 읽기 경로.
+      - 캐시 TTL 값과 적용 범위, 만료를 관찰할 시계.
+    cases:
+      - id: RP-40-DB-01
+        given: 스캔 설정이 저장되어 있지 않다. 시스템 설정 저장소가 아직 없으면 그 상태가 곧 이 조건이다.
+        when: 캐시에 앞선 결과가 없는 상태에서 ReadAsync를 호출한다.
+        then:
+          - 성공 값 MalwareScanPolicy.Default를 반환한다. Enabled는 false, ResponseLevel은 WARN이다.
+      - id: RP-40-DB-02
+        given: 시스템 설정 저장소에 스캔 켜짐·RESTRICT 또는 스캔 꺼짐·QUARANTINE을 저장한다.
+        when: 변형마다 캐시가 비어 있는 상태에서 활성 파일 트랜잭션 없이 ReadAsync를 호출한다.
+        then:
+          - 두 설정의 조합을 그대로 반환한다. 스캔이 꺼진 변형의 ResponseLevel도 저장된 QUARANTINE이다.
+      - id: RP-40-DB-03
+        given: >-
+          scope A에서 ReadAsync로 설정 저장소의 켜짐·RESTRICT를 읽어 캐시를 채우고 A를 닫는다.
+          별도 설정 쓰기 경로에서 꺼짐·QUARANTINE을 저장하고 원본 저장소에서 새 값을 확인한다.
+        when: >-
+          A와 다른 새 scope B에서 TTL 이내에, 또 다른 새 scope C에서 만료 뒤에 ReadAsync를 호출한다.
+          두 호출 시점은 만료 경계와 충분히 띄운다.
+        then:
+          - B는 A와 다른 scope이지만 A가 채운 켜짐·RESTRICT를 반환한다.
+          - 만료 뒤인 C는 저장된 꺼짐·QUARANTINE을 반환한다.
+
+  - repository_id: RP-41
+    entrypoint: IFileReader (내부 ID 조회 후보)
+    provider: PostgreSQL
+    use_case: [FL-04, FL-05, TG-08]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileReader.cs
+    open_questions:
+      - 내부 ID 조회를 IFileReader에 추가할지와 메서드 이름 및 반환 타입.
+    cases:
+      - id: RP-41-DB-01
+        given: 서로 다른 Space·Mount에 파일을 저장한다. 하나는 보관된 Space·Mount에 속한 PURGED 파일이다.
+        when: Mount 범위를 넘기지 않고 각 파일의 내부 ID로 조회한다.
+        then:
+          - 각 파일을 성공으로 반환한다. 내부 ID, PublicId, Space·Mount 내부 ID, 수명 주기, 검사 상태, 버전이 각 저장 행과 일치한다.
+      - id: RP-41-DB-02
+        given: 폴더 P가 있고 다른 내부 ID에 해당하는 파일 행은 없다.
+        when: 없는 내부 ID와 P의 내부 ID로 각각 파일을 조회한다.
+        then:
+          - 두 조회 모두 성공 값 null을 반환한다.
+
+  - repository_id: RP-42
+    entrypoint: IFileReader (관리자 PublicId 조회 후보)
+    provider: PostgreSQL
+    use_case: [FL-06, FL-07]
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileReader.cs
+    notes:
+      - 부모·Space·Mount PublicId의 반환을 채택하면 파일 저장소 문서의 제안에 따라 해당 값을 검증한다.
+    open_questions:
+      - IFileReader 확장과 전용 관리자 조회 포트 중 어느 쪽에 둘지 및 메서드 이름.
+      - 관리자 상세를 조립할 부모·Space·Mount PublicId를 반환 스냅샷에 담는 형태.
+    cases:
+      - id: RP-42-DB-01
+        given: >-
+          별개의 Space·Mount에 MALICIOUS 파일 두 개를 저장한다. 한 파일은 폴더 아래에 있고 격리 해제 시각이 있으며,
+          다른 파일은 Mount 최상위의 미해제 파일이다. 한 쌍의 Space·Mount는 ARCHIVED 상태다.
+        when: Mount 범위를 넘기지 않고 각 파일의 PublicId로 관리자 상세용 조회를 호출한다.
+        then:
+          - 두 파일을 성공으로 반환하며 저장된 검사 상태, 해제 시각과 버전을 복원한다.
+          - 스냅샷에 PublicId를 함께 반환하는 형태가 확정되면, Space·Mount PublicId는 대응 저장 행의 값이며 부모 PublicId는 부모의 값 또는 최상위의 경우 null이다.
+      - id: RP-42-DB-02
+        given: PURGING과 PURGED 파일을 각각 상태에 맞는 휴지통·삭제 시각과 함께 저장한다.
+        when: 각 PublicId로 관리자 상세용 조회를 호출한다.
+        then:
+          - 두 파일을 성공으로 반환하며 수명 주기와 휴지통·삭제 시각을 그대로 보존한다.
+      - id: RP-42-DB-03
+        given: 폴더 P가 저장되어 있고 별도의 PublicId에는 대응 행이 없다.
+        when: 없는 PublicId와 P의 PublicId로 관리자 상세용 조회를 각각 호출한다.
+        then:
+          - 두 조회 모두 성공 값 null을 반환한다.
+
+  - repository_id: RP-43
+    entrypoint: IAdminFileReader (탐지 파일 목록 조회)
+    provider: PostgreSQL
+    use_case: [FL-06]
+    source: docs/repositories/file-repositories.md
+    interface: null
+    notes:
+      - FL-06 기본 필터에 해당하는 MALICIOUS를 저장소 호출에 직접 넘긴다. 위치 토큰은 .llm/api/common-contract.md의 keyset 계약을 따른다.
+    open_questions:
+      - 포트의 메서드 이름과 목록·위치 토큰의 타입.
+      - 관리자 목록에 PURGING·PURGED 파일을 포함할지.
+      - 생성 시각 동률을 해소할 PublicId 정렬 방향.
+    cases:
+      - id: RP-43-DB-01
+        given: >-
+          여러 Space·Mount에 해제된 MALICIOUS, 미해제 MALICIOUS, PASSED 파일을 각각 저장한다.
+          목록 대상 행의 이름, 크기, 수명 주기와 시각을 서로 구분할 수 있게 준비한다.
+        when: >-
+          MALICIOUS와 해제 필터 생략·true·false를 각각 조회하고, PASSED와 해제 필터 생략도 조회한다.
+        then:
+          - MALICIOUS 전체, 해제된 MALICIOUS, 미해제 MALICIOUS, PASSED 집합이 각 필터에 대응한다. 같은 검사 상태의 다른 Space 파일도 포함된다.
+          - 각 항목의 파일·Space·Mount PublicId, 이름, 크기, 수명 주기, 검사 상태, 해제 시각과 생성 시각이 저장 행과 일치한다.
+      - id: RP-43-DB-02
+        given: >-
+          같은 필터에 맞는 파일 다섯 개를 저장한다. 생성 시각이 동일한 파일 세 개가 첫 페이지 경계를 가로지른다.
+          동률 파일의 PublicId를 작은 것부터 F1·F2·F3로 두고 내부 ID는 F2·F1·F3 순으로 배정한다.
+        when: 한도 2로 첫 페이지를 읽고 반환된 위치 토큰을 그대로 사용해 마지막 페이지까지 조회한다.
+        then:
+          - 전체 결과는 생성 시각 내림차순이고 동률은 확정된 방향의 PublicId 순서다.
+          - 각 페이지는 한도 이내이며 전체 순회에서 누락·중복이 없다. 마지막 페이지에는 다음 위치가 없다.
+      - id: RP-43-DB-03
+        given: 같은 필터에 맞는 파일 F1·F2가 서로 다른 생성 시각으로 저장되어 있고 F1이 더 최근이다.
+        when: 한도 1로 첫 페이지를 읽고 독립 연결에서 F1의 두 행을 삭제·커밋한 뒤 앞서 받은 위치로 다음 페이지를 읽는다.
+        then:
+          - 다음 페이지는 F2를 반환하고 다음 위치는 없다. 기준 행이 삭제되어도 저장된 정렬 위치부터 이어 읽는다.
+
+  - repository_id: RP-44
+    entrypoint: IScanPendingFileReader (기준 시각과 배치 크기 조회)
+    provider: PostgreSQL
+    use_case: [FL-08]
+    source: docs/repositories/file-repositories.md
+    interface: null
+    notes:
+      - 계획 시각은 .llm/database/content.md의 file_analyses.created_at을 사용한다.
+    open_questions:
+      - 메서드 이름, 취소 대상 분석을 식별하는 반환 형태와 배치 정렬 기준.
+      - 스캔을 끈 기준 시각을 보존하고 배치 호출에 전달하는 위치.
+      - 취소한 분석의 저장 상태와 동일 파일의 여러 대상 분석을 묶는 방식.
+    cases:
+      - id: RP-44-DB-01
+        given: >-
+          스캔을 끈 시각 T 전, T와 같은 시각, T 이후에 각각 계획된 MALWARE_SCAN PENDING·PROCESSING을 저장한다.
+          T 이전에 계획된 PROCESSING 중 하나는 T 이후에 시작한다. T 이전의 METADATA PENDING과 종료된
+          MALWARE_SCAN도 저장하며 각 파일의 생성 시각은 T 이전이다.
+        when: 충분한 배치 크기와 T를 넘겨 활성 트랜잭션에서 조회한다.
+        then:
+          - file_analyses.created_at이 T보다 이른 MALWARE_SCAN PENDING·PROCESSING과 대응 파일만 담긴다.
+          - 대응 파일의 내부 ID, Mount, 검사 상태와 버전이 저장값과 일치한다. 파일과 분석 행은 읽기 전 상태를 유지한다.
+      - id: RP-44-DB-02
+        given: T 이전 계획된 적격 분석과 파일 세 쌍이 있다.
+        when: >-
+          A가 T와 배치 크기 2로 조회하고 첫 트랜잭션을 닫는다. B가 첫 배치의 분석을 유효한 종료 상태로 저장하고,
+          스캔 재활성화 이후의 새 MALWARE_SCAN을 T보다 늦은 시각으로 계획해 커밋한다.
+          A가 다음 배치 트랜잭션에서 같은 T와 크기로 조회한다.
+        then:
+          - 첫 배치는 적격 분석 두 건이다. 두 번째 배치에는 기존 적격 분석 중 남은 한 건과 해당 파일만 있다.
+          - B가 추가한 분석은 PENDING이고 같은 T의 다음 배치에 포함되지 않는다.
+      - id: RP-44-DB-03
+        given: T 이후에 계획한 분석과 T 이전의 종료된 분석만 저장되어 있다.
+        when: T와 양수 배치 크기로 조회한다.
+        then:
+          - 성공한 빈 배치를 반환한다.
