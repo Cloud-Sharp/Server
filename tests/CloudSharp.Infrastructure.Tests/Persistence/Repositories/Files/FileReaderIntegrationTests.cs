@@ -178,4 +178,71 @@ public sealed class FileReaderIntegrationTests
         Assert.ThrowsAsync<ArgumentException>(
             () => scope.FileReader.ReadAsync(database.MountId, seeded.PublicId!.Value));
     }
+
+    [Test]
+    public async Task FindByIdAsync_RP_41_DB_01_AcrossMounts_ShouldRestoreStoredLifecycleState()
+    {
+        var active = await database!.InsertFileAsync(
+            database.MountId,
+            null,
+            "Active file",
+            version: 5,
+            scanStatus: FileScanStatus.Passed);
+        await using (var sql = await database.OpenConnectionAsync())
+        {
+            await sql.ExecuteAsync("""
+                UPDATE spaces
+                SET status = 'ARCHIVED', archived_at = @ArchivedAt
+                WHERE id = @SpaceId;
+                UPDATE mounts
+                SET status = 'ARCHIVED', archived_at = @ArchivedAt
+                WHERE id = @MountId;
+                """, new
+                {
+                    SpaceId = FolderRepositoryTestDatabase.OtherSpaceId,
+                    MountId = database.ForeignMountId,
+                    ArchivedAt = FolderRepositoryTestDatabase.UpdatedAt,
+                });
+        }
+
+        var purged = await database.InsertFileAsync(
+            database.ForeignMountId,
+            null,
+            "Purged file",
+            status: ContentLifecycleStatus.Purged,
+            version: 9,
+            scanStatus: FileScanStatus.Malicious);
+        await using var scope = database.CreateScope();
+
+        var activeResult = await scope.FileReader.FindByIdAsync(active.Id);
+        var purgedResult = await scope.FileReader.FindByIdAsync(purged.Id);
+
+        var activeFile = FolderRepositoryAssertions.RequireSuccess(activeResult);
+        var purgedFile = FolderRepositoryAssertions.RequireSuccess(purgedResult);
+        Assert.Multiple(() =>
+        {
+            Assert.That(activeFile, Is.Not.Null);
+            Assert.That(purgedFile, Is.Not.Null);
+            Assert.That(scope.Context.ChangeTracker.Entries(), Is.Empty);
+        });
+        await using var independent = await database.OpenConnectionAsync();
+        FileRepositoryAssertions.AssertMatchesRow(activeFile!, await FileRepositoryAssertions.ReadRowsAsync(independent, active.Id));
+        FileRepositoryAssertions.AssertMatchesRow(purgedFile!, await FileRepositoryAssertions.ReadRowsAsync(independent, purged.Id));
+    }
+
+    [Test]
+    public async Task FindByIdAsync_RP_41_DB_02_WithMissingOrFolderId_ShouldReturnSuccessNull()
+    {
+        var folder = await database!.InsertFolderAsync(database.MountId, null, "Folder");
+        await using var scope = database.CreateScope();
+
+        var missing = await scope.FileReader.FindByIdAsync(long.MaxValue);
+        var folderResult = await scope.FileReader.FindByIdAsync(folder.Id);
+
+        foreach (var result in new[] { missing, folderResult })
+        {
+            FolderRepositoryAssertions.AssertSuccess(result);
+            Assert.That(result.Value, Is.Null);
+        }
+    }
 }

@@ -9,6 +9,7 @@ using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
@@ -73,7 +74,9 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<MountStatus>(MountStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<DirectoryEntryType>(DirectoryEntryTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
-                    .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)));
+                    .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
         services.AddScoped<IdempotencyTransactionContext>();
         services.AddScoped<IIdempotencyTransactionContext>(provider =>
@@ -107,6 +110,8 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
         services.AddScoped<IFolderWriter, FolderWriter>();
         services.AddScoped<IFileReader, FileReader>();
+        services.AddScoped<IAdminFileReader, AdminFileReader>();
+        services.AddScoped<IScanPendingFileReader, ScanPendingFileReader>();
         services.AddScoped<IFileWriter, FileWriter>();
         services.AddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.AddScoped<IFileAccessReader, FileAccessReader>();
@@ -130,4 +135,6 @@ public static class PersistenceServiceCollectionExtensions
     internal const string DirectoryEntryTypeEnumName = "directory_entry_type_t";
     internal const string ContentLifecycleStatusEnumName = "content_lifecycle_status_t";
     internal const string FileScanStatusEnumName = "file_scan_status_t";
+    internal const string AnalysisTypeEnumName = "analysis_type_t";
+    internal const string AnalysisStatusEnumName = "analysis_status_t";
 }

@@ -84,6 +84,17 @@ internal sealed class RecordingFileReader(params FileReadSnapshot[] snapshots) :
         var snapshot = _snapshots.GetValueOrDefault((mountId, filePublicId));
         return Task.FromResult(Result.Ok(snapshot is null ? null : snapshot with { File = FileTestData.Copy(snapshot.File) }));
     }
+
+    public Task<Result<File?>> FindByIdAsync(long fileId, CancellationToken cancellationToken = default)
+    {
+        if (Failure is { } failure)
+        {
+            return Task.FromResult(Result.Fail<File?>(failure));
+        }
+
+        var snapshot = _snapshots.Values.FirstOrDefault(candidate => candidate.File.Id == fileId);
+        return Task.FromResult(Result.Ok(snapshot is null ? null : FileTestData.Copy(snapshot.File)));
+    }
 }
 
 internal sealed class RecordingFileAnnotationReader(FakePersistenceSession? session = null) : IFileAnnotationReader

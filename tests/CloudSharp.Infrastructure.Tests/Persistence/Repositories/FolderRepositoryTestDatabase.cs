@@ -4,6 +4,7 @@ using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
@@ -97,7 +98,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             WHERE id = ANY(@SpaceIds);
             """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
-            "TRUNCATE TABLE mount_user_grants, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
+            "TRUNCATE TABLE mount_user_grants, file_analyses, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
         var ids = (await sql.QueryAsync<(long Id, long SpaceId)>("""
             INSERT INTO mounts (public_id, space_id, name, visibility, created_at, updated_at)
             VALUES (@MountPublicId, @SpaceId, 'Mount M', 'PRIVATE', @CreatedAt, @CreatedAt),
@@ -184,15 +185,16 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         DateTimeOffset? createdAt = null,
         DateTimeOffset? updatedAt = null,
         DateTimeOffset? trashedAt = null,
-        DateTimeOffset? purgedAt = null)
+        DateTimeOffset? purgedAt = null,
+        Guid? publicId = null)
     {
-        var publicId = Guid.CreateVersion7();
+        var filePublicId = publicId ?? Guid.CreateVersion7();
         DateTimeOffset? trashed = RequiresTrashedAt(status) ? trashedAt ?? TrashedAt : null;
         DateTimeOffset? purged = status == ContentLifecycleStatus.Purged ? purgedAt ?? PurgedAt : null;
         await using var sql = await OpenConnectionAsync();
         var id = await sql.QuerySingleAsync<long>(FileInsertSql, new
         {
-            PublicId = publicId,
+            PublicId = filePublicId,
             MountId = mountId,
             ParentFolderId = parentFolderId,
             Name = name,
@@ -206,7 +208,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             PurgedAt = purged,
             TrashOperationId = trashOperationId,
             StorageProvider = storageProvider,
-            StorageObjectKey = storageObjectKey ?? $"files/{publicId:N}",
+            StorageObjectKey = storageObjectKey ?? $"files/{filePublicId:N}",
             SizeBytes = sizeBytes,
             MimeType = mimeType,
             Sha256Checksum = sha256Checksum,
@@ -215,7 +217,54 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             LatestMetadataAnalysisId = latestMetadataAnalysisId,
             LatestThumbnailAnalysisId = latestThumbnailAnalysisId,
         });
-        return new SeededEntry(id, publicId);
+        return new SeededEntry(id, filePublicId);
+    }
+
+    public async Task<long> InsertFileAnalysisAsync(
+        long fileId,
+        FileAnalysisType analysisType = FileAnalysisType.MalwareScan,
+        FileAnalysisStatus status = FileAnalysisStatus.Pending,
+        DateTimeOffset? createdAt = null,
+        int schemaVersion = 1,
+        int executionSequence = 1,
+        string? provider = null,
+        string? modelVersion = null,
+        Guid? jobId = null,
+        string? resultJson = null,
+        string? errorCode = null,
+        int attempt = 0,
+        DateTimeOffset? startedAt = null,
+        DateTimeOffset? completedAt = null)
+    {
+        await using var sql = await OpenConnectionAsync();
+        return await sql.QuerySingleAsync<long>("""
+            INSERT INTO file_analyses
+                (public_id, file_id, mount_id, analysis_type, status, schema_version, provider, model_version,
+                 execution_sequence, job_id, result_json, error_code, attempt, created_at, started_at, completed_at)
+            SELECT @PublicId, file.id, file.mount_id, @AnalysisType::analysis_type_t, @Status::analysis_status_t,
+                   @SchemaVersion, @Provider, @ModelVersion, @ExecutionSequence, @JobId, @ResultJson::jsonb,
+                   @ErrorCode, @Attempt, @CreatedAt, @StartedAt, @CompletedAt
+            FROM files AS file
+            WHERE file.id = @FileId
+            RETURNING id;
+            """, new
+            {
+                PublicId = Guid.CreateVersion7(),
+                FileId = fileId,
+                AnalysisType = ToLabel(analysisType),
+                Status = ToLabel(status),
+                SchemaVersion = schemaVersion,
+                Provider = provider,
+                ModelVersion = modelVersion,
+                ExecutionSequence = executionSequence,
+                JobId = jobId,
+                ResultJson = resultJson,
+                ErrorCode = errorCode,
+                Attempt = attempt,
+                CreatedAt = createdAt ?? CreatedAt,
+                StartedAt = startedAt,
+                CompletedAt = completedAt,
+            });
     }
 
     /// <summary>
@@ -319,6 +368,8 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             })
             .Build());
         services.TryAddScoped<IFileReader, FileReader>();
+        services.TryAddScoped<IAdminFileReader, AdminFileReader>();
+        services.TryAddScoped<IScanPendingFileReader, ScanPendingFileReader>();
         services.TryAddScoped<IFileWriter, FileWriter>();
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
@@ -344,6 +395,12 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
 
     internal static string ToLabel(FileScanStatus status) =>
+        new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
+
+    internal static string ToLabel(FileAnalysisType analysisType) =>
+        new PostgresEnumNameTranslator().TranslateMemberName(analysisType.ToString());
+
+    internal static string ToLabel(FileAnalysisStatus status) =>
         new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
 
     internal static bool RequiresTrashedAt(ContentLifecycleStatus status) =>
@@ -411,6 +468,8 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFolderHeightReader Heights => scope.ServiceProvider.GetRequiredService<IFolderHeightReader>();
     public IFolderWriter Writer => scope.ServiceProvider.GetRequiredService<IFolderWriter>();
     public IFileReader FileReader => scope.ServiceProvider.GetRequiredService<IFileReader>();
+    public IAdminFileReader AdminFiles => scope.ServiceProvider.GetRequiredService<IAdminFileReader>();
+    public IScanPendingFileReader ScanPendingFiles => scope.ServiceProvider.GetRequiredService<IScanPendingFileReader>();
     public IFileWriter FileWriter => scope.ServiceProvider.GetRequiredService<IFileWriter>();
     public IFileAnnotationReader FileAnnotations => scope.ServiceProvider.GetRequiredService<IFileAnnotationReader>();
     public IFileAccessReader FileAccess => scope.ServiceProvider.GetRequiredService<IFileAccessReader>();

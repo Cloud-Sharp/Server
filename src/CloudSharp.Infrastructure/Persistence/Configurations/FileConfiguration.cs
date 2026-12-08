@@ -48,6 +48,18 @@ public sealed class FileConfiguration : IEntityTypeConfiguration<FileEntity>
             .HasPrincipalKey<DirectoryEntryEntity>(entry => new { entry.Id, entry.MountId })
             .OnDelete(DeleteBehavior.Cascade)
             .HasConstraintName("fk_files_entry");
+        builder.HasOne<FileAnalysisEntity>()
+            .WithMany()
+            .HasForeignKey(file => new { file.LatestMetadataAnalysisId, file.Id })
+            .HasPrincipalKey(analysis => new { analysis.Id, analysis.FileId })
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_files_latest_metadata_analysis");
+        builder.HasOne<FileAnalysisEntity>()
+            .WithMany()
+            .HasForeignKey(file => new { file.LatestThumbnailAnalysisId, file.Id })
+            .HasPrincipalKey(analysis => new { analysis.Id, analysis.FileId })
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_files_latest_thumbnail_analysis");
 
         builder.HasIndex(file => new { file.StorageProvider, file.StorageObjectKey })
             .IsUnique()

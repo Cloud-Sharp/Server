@@ -13,4 +13,7 @@ public interface IFileReader
         long mountId,
         Guid filePublicId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Mount 범위 없이 내부 ID로 파일을 읽는다. 파일이나 폴더가 아니면 성공한 null이다.</summary>
+    Task<Result<File?>> FindByIdAsync(long fileId, CancellationToken cancellationToken = default);
 }

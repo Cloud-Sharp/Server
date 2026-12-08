@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
+using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using Dapper;
@@ -143,10 +144,29 @@ public sealed class FileWriterIntegrationTests
             storageProvider: "s3",
             sizeBytes: 4096,
             mimeType: "application/pdf",
-            sha256Checksum: new string('b', 64),
-            latestMetadataAnalysisId: 101,
-            latestThumbnailAnalysisId: 202);
+            sha256Checksum: new string('b', 64));
+        var completedAt = FolderRepositoryTestDatabase.UpdatedAt;
+        var metadataAnalysisId = await database.InsertFileAnalysisAsync(
+            seeded.Id,
+            FileAnalysisType.Metadata,
+            FileAnalysisStatus.Completed,
+            resultJson: "{}",
+            startedAt: completedAt.AddMinutes(-1),
+            completedAt: completedAt);
+        var thumbnailAnalysisId = await database.InsertFileAnalysisAsync(
+            seeded.Id,
+            FileAnalysisType.Thumbnail,
+            FileAnalysisStatus.Completed,
+            resultJson: "{}",
+            startedAt: completedAt.AddMinutes(-1),
+            completedAt: completedAt);
         await using var independent = await database.OpenConnectionAsync();
+        await independent.ExecuteAsync("""
+            UPDATE files
+            SET latest_metadata_analysis_id = @MetadataAnalysisId,
+                latest_thumbnail_analysis_id = @ThumbnailAnalysisId
+            WHERE id = @Id
+            """, new { Id = seeded.Id, MetadataAnalysisId = metadataAnalysisId, ThumbnailAnalysisId = thumbnailAnalysisId });
         var before = await FileRepositoryAssertions.ReadRowsAsync(independent, seeded.Id);
         await using var scope = database.CreateScope();
         var (trackedEntry, trackedFile) = await TrackRowsAsync(scope, seeded.Id, trackedRows);
@@ -187,8 +207,8 @@ public sealed class FileWriterIntegrationTests
             Assert.That(after.Storage with { MalwareReleasedAt = before.Storage.MalwareReleasedAt }, Is.EqualTo(before.Storage));
             Assert.That(after.Storage.ScanStatus, Is.EqualTo("MALICIOUS"));
             Assert.That(after.Storage.MalwareReleasedAt, Is.EqualTo(releasedAt));
-            Assert.That(after.Storage.LatestMetadataAnalysisId, Is.EqualTo(101));
-            Assert.That(after.Storage.LatestThumbnailAnalysisId, Is.EqualTo(202));
+            Assert.That(after.Storage.LatestMetadataAnalysisId, Is.EqualTo(metadataAnalysisId));
+            Assert.That(after.Storage.LatestThumbnailAnalysisId, Is.EqualTo(thumbnailAnalysisId));
         });
     }
 

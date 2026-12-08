@@ -10,7 +10,7 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Configurations;
 public sealed class FileConfigurationTests
 {
     [Test]
-    public void GenerateCreateScript_ShouldDeclareTheFileSubtypeConstraintsAndScanEnum()
+    public void GenerateCreateScript_ShouldDeclareFileAndAnalysisSchema()
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -43,6 +43,44 @@ public sealed class FileConfigurationTests
             Assert.That(script, Does.Contain(
                 "CREATE INDEX idx_files_checksum_sha256 ON files (checksum_sha256) WHERE checksum_sha256 IS NOT NULL"));
             Assert.That(script, Does.Contain("CREATE INDEX idx_files_scan_status ON files (scan_status, id)"));
+            Assert.That(script, Does.Contain(
+                "CREATE TYPE analysis_type_t AS ENUM ('MALWARE_SCAN', 'METADATA', 'THUMBNAIL')"));
+            Assert.That(script, Does.Contain(
+                "CREATE TYPE analysis_status_t AS ENUM ('COMPLETED', 'FAILED', 'PARTIAL', 'PENDING', 'PROCESSING')"));
+            Assert.That(script, Does.Contain("status analysis_status_t NOT NULL DEFAULT 'PENDING'"));
+            Assert.That(script, Does.Contain("execution_sequence integer NOT NULL DEFAULT 1"));
+            Assert.That(script, Does.Contain("attempt integer NOT NULL DEFAULT 0"));
+            Assert.That(script, Does.Contain("result_json jsonb"));
+            Assert.That(script, Does.Contain("CONSTRAINT pk_file_analyses PRIMARY KEY (id)"));
+            Assert.That(script, Does.Contain("CONSTRAINT ak_file_analyses_id_file UNIQUE (id, file_id)"));
+            Assert.That(script, Does.Contain(
+                "CONSTRAINT fk_file_analyses_file FOREIGN KEY (file_id, mount_id) REFERENCES files (id, mount_id) ON DELETE RESTRICT"));
+            Assert.That(script, Does.Contain(
+                "CONSTRAINT fk_files_latest_metadata_analysis FOREIGN KEY (latest_metadata_analysis_id, id) REFERENCES file_analyses (id, file_id) ON DELETE RESTRICT"));
+            Assert.That(script, Does.Contain(
+                "CONSTRAINT fk_files_latest_thumbnail_analysis FOREIGN KEY (latest_thumbnail_analysis_id, id) REFERENCES file_analyses (id, file_id) ON DELETE RESTRICT"));
+            Assert.That(script, Does.Contain("CHECK (schema_version > 0)"));
+            Assert.That(script, Does.Contain("CHECK (execution_sequence > 0)"));
+            Assert.That(script, Does.Contain("CHECK (attempt >= 0)"));
+            Assert.That(script, Does.Contain("CHECK (status <> 'PROCESSING' OR started_at IS NOT NULL)"));
+            Assert.That(script, Does.Contain(
+                "CHECK (status NOT IN ('COMPLETED', 'PARTIAL') OR (result_json IS NOT NULL AND completed_at IS NOT NULL))"));
+            Assert.That(script, Does.Contain(
+                "CHECK (status <> 'FAILED' OR (error_code IS NOT NULL AND completed_at IS NOT NULL))"));
+            Assert.That(script, Does.Contain(
+                "CHECK (status <> 'PENDING' OR (started_at IS NULL AND completed_at IS NULL))"));
+            Assert.That(script, Does.Contain(
+                "CREATE UNIQUE INDEX ux_file_analyses_public_id ON file_analyses (public_id)"));
+            Assert.That(script, Does.Contain(
+                "CREATE UNIQUE INDEX ux_file_analyses_execution ON file_analyses (file_id, analysis_type, schema_version, execution_sequence)"));
+            Assert.That(script, Does.Contain(
+                "CREATE UNIQUE INDEX ux_file_analyses_job_id ON file_analyses (job_id) WHERE job_id IS NOT NULL"));
+            Assert.That(script, Does.Contain(
+                "CREATE INDEX idx_file_analyses_latest ON file_analyses (file_id, analysis_type, status, execution_sequence DESC)"));
+            Assert.That(script, Does.Contain(
+                "CREATE INDEX idx_file_analyses_pending ON file_analyses (status, created_at, id)"));
+            Assert.That(script, Does.Contain(
+                "CREATE INDEX idx_file_analyses_mount_type_status ON file_analyses (mount_id, analysis_type, status)"));
         });
     }
 }
