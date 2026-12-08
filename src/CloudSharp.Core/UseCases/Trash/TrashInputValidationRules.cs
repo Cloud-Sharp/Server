@@ -1,5 +1,4 @@
 using CloudSharp.Core.Common.Errors;
-using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Core.UseCases.Mounts;
 using FluentValidation;
 
@@ -21,11 +20,4 @@ internal static class TrashInputValidationRules
             .Must(MountInputValidationRules.IsPublicId)
             .WithErrorCode(ErrorCodes.Trash.OperationPublicIdInvalid)
             .WithMessage("Operation public ID must be an RFC-variant UUIDv7.");
-
-    public static IRuleBuilderOptions<TInput, AuthorizedAdminContext> RequireAuthorizedAdminContext<TInput>(
-        this IRuleBuilder<TInput, AuthorizedAdminContext> ruleBuilder) =>
-        ruleBuilder
-            .NotNull()
-            .WithErrorCode(ErrorCodes.Admin.AuthorizationContextRequired)
-            .WithMessage("Authorized admin context is required.");
 }

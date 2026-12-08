@@ -207,6 +207,7 @@ public static class ErrorCodes
         public const string MetadataInvalid = "FILE_METADATA_INVALID";
         public const string NameConflict = "FILE_NAME_CONFLICT";
         public const string Quarantined = "FILE_QUARANTINED";
+        public const string ScanStatusInvalid = "FILE_SCAN_STATUS_INVALID";
         public const string StorageInvalid = "FILE_STORAGE_INVALID";
     }
 

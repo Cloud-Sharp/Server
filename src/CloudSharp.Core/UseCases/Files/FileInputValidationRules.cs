@@ -12,4 +12,11 @@ internal static class FileInputValidationRules
             .Must(MountInputValidationRules.IsPublicId)
             .WithErrorCode(ErrorCodes.Content.InvalidReference)
             .WithMessage("File public ID must be an RFC-variant UUIDv7.");
+
+    public static IRuleBuilderOptions<TInput, long> RequireFileExpectedVersion<TInput>(
+        this IRuleBuilder<TInput, long> ruleBuilder) =>
+        ruleBuilder
+            .GreaterThanOrEqualTo(1)
+            .WithErrorCode(ErrorCodes.File.ExpectedVersionInvalid)
+            .WithMessage("Expected version must be at least 1.");
 }

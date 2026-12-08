@@ -28,10 +28,7 @@ internal sealed class UpdateFileCommandValidator : AbstractValidator<UpdateFileC
         RuleFor(command => command.Mount).RequireAuthorizedMountContext();
         RuleFor(command => command.FilePublicId).RequireFilePublicId();
 
-        RuleFor(command => command.ExpectedVersion)
-            .GreaterThanOrEqualTo(1)
-            .WithErrorCode(ErrorCodes.File.ExpectedVersionInvalid)
-            .WithMessage("Expected version must be at least 1.");
+        RuleFor(command => command.ExpectedVersion).RequireFileExpectedVersion();
 
         RuleFor(command => command)
             .Must(command => command.Name is not null || command.ParentFolderPublicId is not null)

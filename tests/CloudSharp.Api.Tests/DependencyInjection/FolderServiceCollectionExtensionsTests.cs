@@ -16,8 +16,11 @@ using CloudSharp.Core.UseCases.Contents;
 using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Contents.Listings;
 using CloudSharp.Core.UseCases.Contents.Searches;
+using CloudSharp.Core.UseCases.Files.AdminDetails;
+using CloudSharp.Core.UseCases.Files.AdminListings;
 using CloudSharp.Core.UseCases.Files.Details;
 using CloudSharp.Core.UseCases.Files.Dtos;
+using CloudSharp.Core.UseCases.Files.MalwareReleases;
 using CloudSharp.Core.UseCases.Files.MetadataUpdates;
 using CloudSharp.Core.UseCases.Folders.Creations;
 using CloudSharp.Core.UseCases.Folders.Details;
@@ -61,6 +64,40 @@ public class FolderServiceCollectionExtensionsTests
         AssertRegistration<UpdateFolderCommand, FolderResultDto, UpdateFolderUseCase>(firstScope, secondScope);
         AssertRegistration<GetFileQuery, FileResultDto, GetFileUseCase>(firstScope, secondScope);
         AssertRegistration<UpdateFileCommand, FileResultDto, UpdateFileUseCase>(firstScope, secondScope);
+        AssertRegistration<ListAdminFilesQuery, AdminFilePageDto, ListAdminFilesUseCase>(firstScope, secondScope);
+        AssertRegistration<GetAdminFileQuery, AdminFileResultDto, GetAdminFileUseCase>(firstScope, secondScope);
+        AssertRegistration<ReleaseFileMalwareCommand, AdminFileResultDto, ReleaseFileMalwareUseCase>(firstScope, secondScope);
+    }
+
+    [Test]
+    public async Task AdminFileUseCases_ShouldReturnFieldErrorsBeforeExecutingBusinessLogic()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddFileServices();
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        var admin = new AuthorizedAdminContext(
+            CurrentActor.ForSession(1, Guid.CreateVersion7(), SystemRole.SystemAdmin, Guid.NewGuid()));
+
+        var list = scope.ServiceProvider.GetRequiredService<IUseCase<ListAdminFilesQuery, AdminFilePageDto>>();
+        var detail = scope.ServiceProvider.GetRequiredService<IUseCase<GetAdminFileQuery, AdminFileResultDto>>();
+        var release = scope.ServiceProvider.GetRequiredService<IUseCase<ReleaseFileMalwareCommand, AdminFileResultDto>>();
+
+        var invalidList = await list.ExecuteAsync(new ListAdminFilesQuery(admin, (FileScanStatus)0));
+        var invalidDetail = await detail.ExecuteAsync(new GetAdminFileQuery(admin, Guid.Empty));
+        var invalidRelease = await release.ExecuteAsync(
+            new ReleaseFileMalwareCommand(admin, Guid.CreateVersion7(), 1, " "));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(invalidList.Errors.Single().Metadata["PropertyName"],
+                Is.EqualTo(nameof(ListAdminFilesQuery.ScanStatus)));
+            Assert.That(invalidDetail.Errors.Single().Metadata["PropertyName"],
+                Is.EqualTo(nameof(GetAdminFileQuery.FilePublicId)));
+            Assert.That(invalidRelease.Errors.Single().Metadata["PropertyName"],
+                Is.EqualTo(nameof(ReleaseFileMalwareCommand.Reason)));
+        });
     }
 
     [Test]

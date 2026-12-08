@@ -1,4 +1,3 @@
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Policies.Authorization;
 using FluentValidation;
 
@@ -17,9 +16,6 @@ internal sealed class RetryTrashOperationCommandValidator : AbstractValidator<Re
         RuleFor(command => command.Admin).RequireAuthorizedAdminContext();
         RuleFor(command => command.OperationPublicId).RequireTrashOperationPublicId();
 
-        RuleFor(command => command.Reason)
-            .NotEmpty()
-            .WithErrorCode(ErrorCodes.Admin.ReasonRequired)
-            .WithMessage("Reason is required.");
+        RuleFor(command => command.Reason).RequireAdminReason();
     }
 }
