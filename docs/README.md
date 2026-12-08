@@ -54,6 +54,7 @@
 - [Space Invite Repository](repositories/space-invite-repositories.md)
 - [Mount Repository](repositories/mount-repositories.md) — Mount 저장·조회와 후속 전용 사용량 집계
 - [Folder Repository](repositories/folder-repositories.md) — 콘텐츠 트리 잠금, 폴더 조회·조상 사슬·하위 높이, 이름 점유 확인과 폴더 변경 등록
+- [File Repository](repositories/file-repositories.md) — 파일 조회·변경 등록, 분석·태그 일괄 조회, 접근 판정·스캔 설정 조회와 후속 Worker·관리자 조회
 
 ## 설계·운영 문서
 
