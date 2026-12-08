@@ -1,5 +1,8 @@
 using CloudSharp.Core.Abstractions.Messaging;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;

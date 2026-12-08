@@ -1,4 +1,6 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Abstractions.Auth;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Tokens;

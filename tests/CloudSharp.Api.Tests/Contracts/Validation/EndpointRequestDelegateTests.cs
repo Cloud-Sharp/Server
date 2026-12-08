@@ -9,7 +9,7 @@ using CloudSharp.Api.Middleware;
 using CloudSharp.Api.Tests.TestSupport;
 using CloudSharp.Core.Abstractions.Auth;
 using CloudSharp.Core.Abstractions.Idempotency;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Actors;
 using CloudSharp.Core.Common.Time;

@@ -2,6 +2,27 @@
 
 Repository implementations of Core persistence ports.
 
+## Layout
+
+Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistence`, and each folder is its own namespace, `CloudSharp.Infrastructure.Persistence.Repositories.<Folder>`. A helper used by one domain stays with its repositories (`Mounts/MountSnapshotQuery`); a helper shared across domains stays at this root (`KeysetCursor`). Integration tests use the same folders under `tests/CloudSharp.Infrastructure.Tests/Persistence/Repositories`.
+
+| Folder | State |
+|---|---|
+| `Users/`, `Spaces/`, `Memberships/`, `Invites/`, `Mounts/` | Implemented and registered in `AddPostgreSqlPersistence` |
+| `Contents/` | `ContentTreeLock` and `ContentNameConflictReader` implemented and registered; the rest are skeletons |
+| `Folders/` | Implemented and registered in `AddPostgreSqlPersistence` |
+| `Files/`, `Tags/`, `ShareLinks/`, `Trash/` | Skeletons |
+
+## Skeletons
+
+A skeleton implements its port, and every method throws `NotImplementedException`. Skeletons are not registered in DI. While a port is unregistered, the use cases that need it are built through their parameterless constructor and return `DEPENDENCY_UNAVAILABLE`; registering a skeleton would replace that result with an exception.
+
+To implement one, inject `AppDbContext` (or `DapperDbSession` for Dapper commands), replace the method bodies, register the class as scoped for its port in `PersistenceServiceCollectionExtensions`, and add PostgreSQL integration tests.
+
+`IShareDownloadGrantStore` has no skeleton here. Download grants are Redis-only ([transfer and sharing schema](../../../../.llm/database/transfer-sharing.md)), so its adapter belongs in [Downloads/Grants](../../Downloads/Grants/README.md).
+
+## Contracts
+
 - Queries return independent Core domain snapshots, not EF entities.
 - Use `dbContext.ExecuteReadAsync((context, ct) => ..., cancellationToken)` from `DbContextReadExtensions` for shared read error handling. Known PostgreSQL outages become `DEPENDENCY_UNAVAILABLE`; cancellation and unexpected exceptions propagate. Materialize with `AsNoTracking` before calling the entity's `ToDomain()` method.
 - Keep field-by-field domain mapping in the persistence entity's `ToDomain`, `FromDomain`, and `UpdateFrom` methods.

@@ -36,7 +36,7 @@ IN-02·IN-05는 `Idempotency-Key`를 필수로 받는다.
 
 ## IN-01 초대 목록 조회
 
-- 같은 Space에서 저장 상태가 `ACTIVE`인 초대만 조회한다. 만료 시각이 지났어도 저장 상태가 `ACTIVE`면 목록에 포함한다. 실제 가입 가능 여부는 현재 시각과 사용 한도를 적용해 공개 조회·수락 시 판정한다. [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/SpaceInviteReader.cs)
+- 같은 Space에서 저장 상태가 `ACTIVE`인 초대만 조회한다. 만료 시각이 지났어도 저장 상태가 `ACTIVE`면 목록에 포함한다. 실제 가입 가능 여부는 현재 시각과 사용 한도를 적용해 공개 조회·수락 시 판정한다. [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Invites/SpaceInviteReader.cs)
 - `limit`은 1~100, 기본 50이다. 유일한 `sort`는 대소문자를 구분하지 않는 `createdAt`이며 생략 시 기본값으로 적용한다. 생성 시각이 같으면 Invite PublicId를 비교한다. `direction`은 두 정렬 키에 같은 방향을 적용하며 `ASC` 또는 `DESC`를 받는다. 기본은 `DESC`다.
 - 첫 페이지는 `cursor`를 생략한다. 후속 요청은 직전 응답의 서명된 base64url `nextCursor`를 그대로 사용한다. 응답은 `items`와 `nextCursor`를 담으며, 빈 페이지는 `items: []`, 마지막 페이지는 `nextCursor: null`을 반환한다. 다른 Space, 행위자, 조회 범위 또는 정렬에 발급된 cursor와 위조·빈 cursor는 400 `CURSOR_INVALID`다. [Cursor 검증 기준](../../.llm/api/validation.md#3-cursor)
 - 각 항목은 `invitePublicId`, `status`, `expiresAt`, `maxUses`, `useCount`, `createdAt`, `updatedAt`, `revokedAt`을 담는다. `maxUses: null`은 무제한이며 이 목록의 `revokedAt`은 항상 `null`이다. 폐기 전에는 관리용 상세를 조회해 해당 초대의 ETag를 받는다. [관리 응답 DTO](../../src/CloudSharp.Core/UseCases/Invites/Dtos/SpaceInviteDto.cs)
@@ -75,7 +75,7 @@ IN-02·IN-05는 `Idempotency-Key`를 필수로 받는다.
 ## IN-06 관리용 초대 상세 조회
 
 - IN-03과 같은 경로를 `GET`으로 호출한다. 요청한 Space에 속한 초대의 현재 저장 상태와 IN-01의 항목 필드, 같은 스냅샷의 `ETag`를 반환한다. `ACTIVE`·`REVOKED`·`EXPIRED` 초대를 모두 조회할 수 있으며 `revokedAt`은 폐기된 초대에만 시각 값을 가진다.
-- 초대가 없거나 다른 Space에 속하면 404 `RESOURCE_NOT_FOUND`다. 관리용 조회는 기존 Space 범위 `FindByPublicIdAsync`를 사용한다. [Invite Repository 계약](../../src/CloudSharp.Core/Abstractions/Persistence/ISpaceInviteRepository.cs)
+- 초대가 없거나 다른 Space에 속하면 404 `RESOURCE_NOT_FOUND`다. 관리용 조회는 기존 Space 범위 `FindByPublicIdAsync`를 사용한다. [Invite Repository 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Invites/ISpaceInviteRepository.cs)
 
 ## 생성·수락의 멱등 키
 
@@ -87,5 +87,5 @@ IN-02·IN-05는 `Idempotency-Key`를 필수로 받는다.
 ## 엔드포인트 구현 시 연결할 계약
 
 - IN-01~IN-03·IN-06은 `ISpaceAuthorizationService`에서 관리 권한을 확인한다. IN-04에는 익명 정책을 적용하고 IN-05에는 세션 인증을 적용한다. IN-05에서 사용할 수 없는 토큰이 보관 상태를 드러내지 않도록 초대 유효성을 확인한 뒤 `SPACE_ARCHIVED`를 매핑한다. 수락 저장에서 발생한 초대 버전·활성 Membership 등록 경합은 롤백 후 새 트랜잭션에서 최신 상태를 평가한다. [인가 필터 설계](../../.llm/auth/aspnet-filters.md)
-- IN-01 유즈케이스는 cursor가 현재 행위자에게 발급됐는지 확인한다. Invite 목록 저장소는 전달받은 저장소 cursor의 Space·조회 상태·정렬·방향을 검증한다. IN-06은 저장소의 단건 조회 결과에서 별도 관리 응답과 ETag를 생성한다. [목록 유즈케이스](../../src/CloudSharp.Core/UseCases/Invites/Listings/ListSpaceInvitesUseCase.cs) · [Invite 목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/SpaceInviteReader.cs)
+- IN-01 유즈케이스는 cursor가 현재 행위자에게 발급됐는지 확인한다. Invite 목록 저장소는 전달받은 저장소 cursor의 Space·조회 상태·정렬·방향을 검증한다. IN-06은 저장소의 단건 조회 결과에서 별도 관리 응답과 ETag를 생성한다. [목록 유즈케이스](../../src/CloudSharp.Core/UseCases/Invites/Listings/ListSpaceInvitesUseCase.cs) · [Invite 목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Invites/SpaceInviteReader.cs)
 - IN-01~IN-04는 포트를 받는 생성자가 `internal`이다. 라우트를 연결할 때 DI가 필요한 포트를 공급하는 생성자를 사용하도록 등록을 맞춘다. [Invite DI 등록](../../src/CloudSharp.Api/DependencyInjection/InviteServiceCollectionExtensions.cs) · [Invite 테스트 케이스](../tests/core/space-invite-test-cases.md)

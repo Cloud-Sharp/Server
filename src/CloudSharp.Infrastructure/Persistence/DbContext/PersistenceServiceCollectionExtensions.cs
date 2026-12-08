@@ -1,13 +1,27 @@
 using CloudSharp.Core.Abstractions.Idempotency;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Invites;
+using CloudSharp.Core.Abstractions.Persistence.Memberships;
+using CloudSharp.Core.Abstractions.Persistence.Mounts;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
+using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
+using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Users;
+using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
-using CloudSharp.Infrastructure.Persistence.Repositories;
+using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
+using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
+using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
+using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
+using CloudSharp.Infrastructure.Persistence.Repositories.Mounts;
+using CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
+using CloudSharp.Infrastructure.Persistence.Repositories.Users;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -53,7 +67,9 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<SpaceMembershipStatus>(MembershipStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<SpaceInviteStatus>(InviteStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<MountVisibility>(MountVisibilityEnumName, nameTranslator: EnumNameTranslator)
-                    .MapEnum<MountStatus>(MountStatusEnumName, nameTranslator: EnumNameTranslator)));
+                    .MapEnum<MountStatus>(MountStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<DirectoryEntryType>(DirectoryEntryTypeEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
         services.AddScoped<IdempotencyTransactionContext>();
         services.AddScoped<IIdempotencyTransactionContext>(provider =>
@@ -79,6 +95,13 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IMountMutationWriter, MountMutationWriter>();
         services.AddScoped<IMountOverwriteReader, MountOverwriteReader>();
         services.AddScoped<IMountPreviewUserReader, MountPreviewUserReader>();
+        services.AddScoped<IContentTreeLock, ContentTreeLock>();
+        services.AddScoped<IFolderReader, FolderReader>();
+        services.AddScoped<IFolderAncestryReader, FolderAncestryReader>();
+        services.AddScoped<IFolderAncestryBatchReader, FolderAncestryBatchReader>();
+        services.AddScoped<IFolderHeightReader, FolderHeightReader>();
+        services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
+        services.AddScoped<IFolderWriter, FolderWriter>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
@@ -95,4 +118,6 @@ public static class PersistenceServiceCollectionExtensions
     internal const string InviteStatusEnumName = "invite_status_t";
     internal const string MountVisibilityEnumName = "mount_visibility_t";
     internal const string MountStatusEnumName = "mount_status_t";
+    internal const string DirectoryEntryTypeEnumName = "directory_entry_type_t";
+    internal const string ContentLifecycleStatusEnumName = "content_lifecycle_status_t";
 }

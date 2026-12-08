@@ -53,6 +53,7 @@
 - [Space Membership Repository](repositories/space-membership-repositories.md)
 - [Space Invite Repository](repositories/space-invite-repositories.md)
 - [Mount Repository](repositories/mount-repositories.md) — Mount 저장·조회와 후속 전용 사용량 집계
+- [Folder Repository](repositories/folder-repositories.md) — 콘텐츠 트리 잠금, 폴더 조회·조상 사슬·하위 높이, 이름 점유 확인과 폴더 변경 등록
 
 ## 설계·운영 문서
 

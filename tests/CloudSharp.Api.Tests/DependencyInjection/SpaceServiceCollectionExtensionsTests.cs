@@ -1,6 +1,7 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Core.Abstractions.Auth;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Spaces;
+using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Actors;
 using CloudSharp.Core.Common.Errors;

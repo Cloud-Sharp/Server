@@ -1,0 +1,131 @@
+# sqlbench: SQL 실행 계획 벤치마크
+
+CloudSharp 저장소 포트가 실제로 보내는 SQL을 PostgreSQL에서 측정한다. 스키마는 EF 모델로 만들고 데이터는 시나리오의 seed로 채운다. 쿼리 성능 검토, 인덱스 필요 여부 판단, 수정 전후 비교에 쓴다. 기능의 정확성은 통합 테스트가 맡고, 이 도구는 실행 계획과 비용만 본다. 하네스의 사용 절차는 [cloudsharp-sql-benchmark 스킬](../../.claude/skills/cloudsharp-sql-benchmark/SKILL.md)에 있다.
+
+## 요구 사항
+
+- Docker. 컨테이너 이름은 `cloudsharp-sqlbench`, 이미지는 테스트와 같은 `postgres:17-alpine`이다. 이미지는 `SQLBENCH_IMAGE`로 바꿀 수 있다.
+- .NET 10 SDK
+
+## 빠른 시작
+
+```powershell
+dotnet run --project benchmarks/sql -- list
+dotnet run --project benchmarks/sql -- run folder-ports
+dotnet run --project benchmarks/sql -- run folder-ports --case rp-33 --variant no-child-folder-index
+dotnet run --project benchmarks/sql -- compare folder-ports
+dotnet run --project benchmarks/sql -- sql folder-ports -c "EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM folders"
+dotnet run --project benchmarks/sql -- db down
+```
+
+코드를 바꾸지 않았으면 `dotnet run`에 `--no-build`를 붙여 빌드를 건너뛴다. 전체 옵션은 `-- --help`로 본다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `list` | 시나리오의 케이스, 변형, 매개변수, 기대 조건을 보여 준다. |
+| `run <scenario>` | 시나리오 DB를 준비(재사용)하고 케이스를 잰다. `--case`, `--variant`, `--all-variants`, `--runs`, `--warmup`, `--param`, `--reseed`, `--out`을 받는다. |
+| `compare <scenario>` | 그 시나리오의 최근 두 실행을 비교한다. `compare <before> <after>`는 두 결과 폴더나 report.json을 비교한다. |
+| `sql <scenario>` | 시나리오 DB에서 psql을 실행한다(`-c`, `-f`). EXPLAIN 탐색, 인덱스 시험, `pg_stats` 확인에 쓴다. |
+| `schema` | EF 모델이 만드는 DDL을 출력한다. DB가 필요 없다. |
+| `db status` / `db down` / `db prune` | 컨테이너와 DB 상태를 본다. 컨테이너를 지운다. 현재 지문에 맞지 않는 DB를 지운다. |
+
+종료 코드는 0 성공, 1 오류(케이스·변형 오류 포함), 2 기대 조건 실패다. 진행 상황은 stderr, 요약은 stdout에 쓴다.
+
+## 동작 방식
+
+1. **컨테이너.** 처음 실행할 때 만들고, 실행 사이에 남겨 둔다.
+   - `auto_explain`과 `pg_stat_statements`를 적재하고, 로그를 jsonlog로 쓴다.
+   - 버리는 DB라서 `fsync`와 `full_page_writes`를 끈다. `jit`도 끈다. `synchronous_commit`은 켜 둔다. 비동기 커밋 직후에는 VACUUM이 visibility map을 채우지 못해, index-only scan이 heap을 읽는 것처럼 측정되기 때문이다.
+   - 이미지나 설정이 바뀌면 컨테이너를 다시 만든다.
+2. **시나리오 DB.** 이름은 `sb_<시나리오>_<지문>`이다. 지문은 EF DDL, seed 파일, 매개변수, 서버 설정으로 만든다.
+   - 지문이 같으면 DB를 재사용하므로 몇 초면 된다.
+   - 하나라도 바뀌면 DB를 새로 만든다. EF `EnsureCreated`, psql seed, `VACUUM (ANALYZE)` 순서로 진행하고, visibility map이 95% 미만인 테이블이 있으면 한 번 더 VACUUM한다.
+   - 그래서 EF 설정에 인덱스를 추가하면, 다음 실행은 그 인덱스가 있는 새 DB에서 잰다.
+3. **측정.** 측정 연결에서만 `auto_explain`이 켜져, 모든 문장의 실제 계획·파라미터·버퍼를 서버 로그에 남긴다.
+   - 케이스는 워밍업 뒤 N번 반복하고, 반복마다 표시 문장으로 감싼다.
+   - 서버 로그에서 표시 사이의 문장을 모아, 문장별 실행 시간 중앙값과 그 실행의 계획을 보고한다.
+   - 계획 시간은 `pg_stat_statements`에서 Query Identifier로 찾는다.
+   - EF, Dapper, 트리거 안의 문장(FK 확인 등)을 모두 잡고, 같은 문장을 두 번 실행하지 않는다.
+4. **변형.** 기준선을 잰 뒤, DDL을 적용해 같은 케이스를 다시 재고 되돌린다. 되돌리지 못하면 다음 실행에서 DB를 다시 seed하도록 표시한다.
+5. **결과.** `artifacts/sqlbench/<scenario>/<UTC 시각>/`에 남긴다. 이 폴더는 git이 무시한다.
+   - `report.json`: 모든 수치와 스캔 목록
+   - `summary.md`: stdout과 같은 요약
+   - `schema.sql`: 측정한 DB의 DDL
+   - `plans/<variant>/<case>.<n>.txt|json`: 문장별 텍스트 트리와 원본 계획
+
+## 결과 읽기
+
+| 항목 | 뜻 |
+|---|---|
+| exec ms | 서버 실행 시간 중앙값이다. `auto_explain`의 계측 비용이 들어 있다. |
+| plan ms | 계획 시간 평균이다. Npgsql은 기본적으로 문장을 준비하지 않아서, 호출마다 계획 시간이 든다. |
+| client ms | 도구에서 잰 호출 전체 시간이다. DI, EF, Docker 네트워크가 포함되므로 같은 실행의 변형끼리만 비교한다. |
+| buffers hit/read | 중앙값 실행의 공유 버퍼 접근이다. 같은 데이터면 결정적이라 시간보다 믿을 만하다. 시간만 바뀌고 버퍼가 같으면 잡음이다. |
+| indexes | 계획에 쓰인 인덱스다. |
+| relations | 계획에 나온 테이블의 행 수, 크기, 모든 인덱스와 크기다(정의는 report.json에 있다). 쓰이지 않거나 겹치는 인덱스를 찾을 때 본다. |
+| expectations | 시나리오가 고정한 조건이다. 하나라도 실패하면 종료 코드가 2다. |
+
+플래그는 판단의 출발점이다. 계획 파일에서 어느 노드가 버퍼를 썼는지 확인한 뒤 결론을 낸다.
+
+| 플래그 | 신호 | 흔한 대응 |
+|---|---|---|
+| `SEQ_SCAN_LARGE` | 1만 행 이상인 테이블을 순차 스캔한다. | 조건에 맞는 인덱스를 둔다. |
+| `FILTER_WASTE` | 인덱스로 찾은 행 대부분을 필터에서 버린다. | 필터 열을 인덱스 키나 부분 인덱스 조건에 넣는다. |
+| `LOOP_FANOUT` | 안쪽 스캔이 1,000번 넘게 반복된다. | 바깥 행 수를 줄이거나 조인 방식을 바꾼다. |
+| `HEAP_FETCHES` | index-only scan이 heap을 읽는다. | seed 뒤 VACUUM 상태를 확인한다. 운영에서는 autovacuum 주기를 본다. |
+| `TEMP_SPILL` | 정렬이나 해시가 디스크로 넘친다. | 정렬할 행을 줄이거나 `work_mem`을 검토한다. |
+| `DUPLICATE_SUBPLAN` | 같은 서브쿼리가 여러 곳에서 각각 실행된다. | SELECT와 WHERE에 같은 식을 반복하지 않는다. |
+
+## 시나리오 작성
+
+`Scenarios/<Name>/`에 `<Name>Scenario.cs`와 `seed.sql`을 둔다. `SqlBenchScenario`를 상속하고 매개변수 없는 생성자를 두면 자동으로 등록된다. [FolderPortsScenario](Scenarios/FolderPorts/FolderPortsScenario.cs)가 예시다.
+
+```csharp
+internal sealed class TagPortsScenario : SqlBenchScenario
+{
+    public override string Name => "tag-ports";
+    public override string Description => "Tag ports on a Space with 500 tags and 200k tagged files.";
+    public override string SeedFile => "Scenarios/TagPorts/seed.sql";
+    public override IReadOnlyDictionary<string, string> DefaultParameters { get; } =
+        new Dictionary<string, string> { ["tags"] = "500" };
+
+    public override void Define(ScenarioBuilder builder, ScenarioParameters parameters)
+    {
+        // 실제 포트 호출. FluentResults 실패는 케이스 오류가 된다.
+        builder.Port("tg-01-list", "TG-01 tag list, first page",
+                (services, ct) => services.GetRequiredService<ITagListReader>().ReadAsync(/* ... */, ct))
+            .ExpectIndex("ux_tags_space_name")
+            .ExpectMaxSharedBuffers(5_000);
+
+        // 활성 트랜잭션이 필요한 잠금·쓰기 포트. 측정 뒤 롤백하므로 반복 사이에 데이터가 바뀌지 않는다.
+        builder.PortInRollbackTransaction("tg-07-replace", "TG-07 replace file tags",
+            (services, ct) => /* ... */ Task.CompletedTask);
+
+        // 대안 SQL. 쿼리 재작성의 효과를 운영 코드를 바꾸기 전에 잰다.
+        builder.Sql("tg-01-alternative", "TG-01 rewritten with a lateral join",
+            "SELECT ... WHERE space_id = @space", new Dictionary<string, object?> { ["space"] = 1L });
+
+        // 인덱스 실험. revert는 seed 직후 상태로 되돌려야 한다.
+        builder.Variant("with-tag-name-index", "add a (space_id, normalized_name) index on tags",
+            apply: "CREATE INDEX tmp_tags_name ON tags USING btree (space_id, normalized_name);",
+            revert: "DROP INDEX tmp_tags_name;");
+    }
+}
+```
+
+기대 조건은 `ExpectIndex`, `ExpectNoSeqScan`, `ExpectMaxSharedBuffers`, `ExpectStatementCount`, `ExpectMaxExecutionMs`가 있다. 시간은 흔들리므로 버퍼 상한을 먼저 쓴다. 측정용 서비스가 더 필요하면 `ConfigureServices`를 재정의한다.
+
+seed 규칙은 다음과 같다.
+
+- psql로 실행하며, 오류가 나면 멈춘다(`ON_ERROR_STOP`). 매개변수는 `:name`으로 참조한다. 따옴표와 `$$` 안에서는 치환되지 않는다.
+- 스키마는 EF가 만들므로 seed는 데이터만 넣는다. VACUUM ANALYZE는 도구가 한다.
+- 케이스가 참조하는 ID는 고정값으로 넣고, PublicId는 결정적으로 만든다. 예: `('00000000-0000-7000-8000-' || lpad(to_hex(id), 12, '0'))::uuid`
+- identity 열에 ID를 직접 넣었다면, 이후 생성 ID와 겹치지 않게 `setval`로 시퀀스를 옮긴다.
+- 운영에서 예상하는 분포를 흉내 낸다. 큰 폴더, 깊은 트리, 여러 상태, 다른 Mount·Space를 섞는다. 테이블이 작으면 플래너가 순차 스캔을 고르므로 수십만 행 규모로 만든다.
+
+## 주의
+
+- `fsync` 등 측정용 설정 때문에 쓰기 시간은 운영보다 짧다. 쓰기 포트는 버퍼와 계획으로 판단한다.
+- 부분 인덱스를 쓰려면 쿼리에 같은 조건이 리터럴로 있어야 한다.
+- 이 도구는 자체 컨테이너에만 접속한다. 운영 DB나 공유 DB에 연결하는 기능은 없다.
+- 컨테이너를 남겨 두면 다음 실행이 seed 없이 바로 시작한다. 검토가 끝나면 `db down`으로 지운다.

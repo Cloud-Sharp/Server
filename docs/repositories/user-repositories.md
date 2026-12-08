@@ -1,6 +1,6 @@
 # User Repository
 
-[IUserRepository](../../src/CloudSharp.Core/Abstractions/Persistence/IUserRepository.cs)를 [UserRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/UserRepository.cs)가 EF Core로 구현한다. 포트는 모든 메서드를 `ITransactionExecutor`가 연 트랜잭션 안에서 호출하는 계약이다. [Auth 유즈케이스](../use-cases/auth-use-cases.md)
+[IUserRepository](../../src/CloudSharp.Core/Abstractions/Persistence/Users/IUserRepository.cs)를 [UserRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Users/UserRepository.cs)가 EF Core로 구현한다. 포트는 모든 메서드를 `ITransactionExecutor`가 연 트랜잭션 안에서 호출하는 계약이다. [Auth 유즈케이스](../use-cases/auth-use-cases.md)
 
 | ID | 작업 | 주요 호출 경로·입력 | 결과와 계약 | 현황 |
 |---|---|---|---|---|
@@ -14,6 +14,6 @@
 
 - **등록.** AU-01은 계정을 등록·저장하고 같은 트랜잭션에서 PublicId로 다시 읽은 뒤 커밋한다. 첫 Session은 커밋 후 발급한다. 필드 매핑은 [UserEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/UserEntity.cs)가 담당한다.
 - **저장 충돌.** 이메일·사용자명 사전 확인 이후에도 경합이 생길 수 있다. Unit of Work는 `ux_users_normalized_email`과 `ux_users_normalized_user_name` 저장 충돌을 각각 `USER_EMAIL_CONFLICT`, `USER_NAME_CONFLICT`로 변환한다. 대상 행이 삭제되거나 버전이 바뀐 상태에서 갱신하면 저장 시 `PRECONDITION_FAILED`다. [User 스키마](../../.llm/database/identity.md)
-- **통합 테스트.** 저장 전 미반영, 자동 생성 ID의 재조회, 독립 스냅샷, 같은 트랜잭션의 반복 갱신, 유일성 충돌과 외부 버전 변경을 PostgreSQL에서 검증한다. [UserRepositoryIntegrationTests](../../tests/CloudSharp.Infrastructure.Tests/Persistence/Repositories/UserRepositoryIntegrationTests.cs)
+- **통합 테스트.** 저장 전 미반영, 자동 생성 ID의 재조회, 독립 스냅샷, 같은 트랜잭션의 반복 갱신, 유일성 충돌과 외부 버전 변경을 PostgreSQL에서 검증한다. [UserRepositoryIntegrationTests](../../tests/CloudSharp.Infrastructure.Tests/Persistence/Repositories/Users/UserRepositoryIntegrationTests.cs)
 
 [공통 Repository 계약](persistence-repositories.md#공통-계약)

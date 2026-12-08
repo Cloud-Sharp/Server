@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Domain.Users;
 using FluentResults;
 

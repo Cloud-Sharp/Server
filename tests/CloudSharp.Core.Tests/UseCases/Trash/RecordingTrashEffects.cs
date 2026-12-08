@@ -1,5 +1,5 @@
 using CloudSharp.Core.Abstractions.Messaging;
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.TestSupport.Fakes;
 using FluentResults;
 

@@ -2,7 +2,27 @@
 
 Repository ports per aggregate. EF Core implementations live in Infrastructure.
 
-`IUserRepository` (User aggregate):
+## Layout
+
+Ports are grouped by domain. Each folder is its own namespace, `CloudSharp.Core.Abstractions.Persistence.<Folder>`, and keeps the snapshot and page records its ports return.
+
+| Folder | Scope |
+|---|---|
+| `Users/` | User aggregate |
+| `Spaces/` | Space aggregate, authorization snapshot, list candidates, managed Role bootstrap on creation |
+| `Memberships/` | SpaceMembership and SpaceRole, including the ownership transfer Membership changes |
+| `Invites/` | SpaceInvite aggregate and the locked Space read on acceptance |
+| `Mounts/` | Mount aggregate, permission overwrites, list and permission preview candidates |
+| `Folders/` | Folder aggregate, ancestor chains, subtree height |
+| `Files/` | File aggregate, file access snapshot, analysis annotations, malware scan policy |
+| `Contents/` | Folders and files read together: children, search, name conflicts, Mount tree lock |
+| `Tags/` | Tag aggregate and file–tag links |
+| `ShareLinks/` | ShareLink aggregate, public access, download counters and grants, cleanup |
+| `Trash/` | TrashOperation snapshot, trash list, retention, tree batches, purged content cleanup |
+
+A new port goes in the folder of the aggregate it reads or writes. Ports that treat folders and files as one content tree go in `Contents/`, and ports of the trash workflow go in `Trash/`.
+
+## User aggregate (`Users/IUserRepository`)
 
 - `ExistsByNormalizedEmailAsync` / `ExistsByNormalizedUserNameAsync` take the domain-normalized (trim + uppercase) comparison value.
 - Queries return independent domain snapshots. Missing accounts return `Ok(null)`; a domain mutation never implicitly stages an EF update.

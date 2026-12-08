@@ -18,6 +18,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<MountEntity> Mounts => Set<MountEntity>();
     public DbSet<MountRoleGrantEntity> MountRoleGrants => Set<MountRoleGrantEntity>();
     public DbSet<MountUserGrantEntity> MountUserGrants => Set<MountUserGrantEntity>();
+    public DbSet<DirectoryEntryEntity> DirectoryEntries => Set<DirectoryEntryEntity>();
+    public DbSet<FolderEntity> Folders => Set<FolderEntity>();
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)

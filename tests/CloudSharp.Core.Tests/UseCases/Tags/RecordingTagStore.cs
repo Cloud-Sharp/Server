@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Domain.Tags;
 using CloudSharp.TestSupport.Fakes;
 using FluentResults;

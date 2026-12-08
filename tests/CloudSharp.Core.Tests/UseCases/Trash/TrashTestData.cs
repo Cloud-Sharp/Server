@@ -1,4 +1,6 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Common.Actors;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.TrashOperations;

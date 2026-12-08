@@ -1,4 +1,5 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Tokens;

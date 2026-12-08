@@ -1,4 +1,5 @@
-using CloudSharp.Core.Abstractions.Persistence;
+using CloudSharp.Core.Abstractions.Persistence.Files;
+using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.Downloads;

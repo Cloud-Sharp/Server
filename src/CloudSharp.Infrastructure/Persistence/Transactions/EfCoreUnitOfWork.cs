@@ -34,6 +34,8 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
             => UserError.EmailConflict(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_users_normalized_user_name" }
             => UserError.NameConflict(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_entries_parent_name_live" }
+            => new ContentNameConflictError(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_space_memberships_current_space_user" } conflict
             when conflict.OriginalException.Entries.Any(entry => entry.State == EntityState.Added && entry.Entity is SpaceMembershipEntity)
             => CommonError.PreconditionFailed(),
@@ -87,4 +89,9 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
                 || (isUserConflict && entry.Entity is MountUserGrantEntity userGrant
                     && updatedMountIds.Contains(userGrant.MountId))));
     }
+
+    private sealed class ContentNameConflictError()
+        : CloudSharpError(
+            new ErrorDefinition(ErrorCodes.Content.NameConflict),
+            "The destination already contains an entry with this name.");
 }

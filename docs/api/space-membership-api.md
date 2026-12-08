@@ -60,7 +60,7 @@ Space 멤버 목록·상세 조회, Role 할당, 상태 변경과 본인 탈퇴�
 
 ## MB-01 멤버 목록 조회
 
-- 현재 OWNER를 제외한 같은 Space의 `ACTIVE`·`SUSPENDED`·`LEFT` Membership을 조회한다. 재가입한 사용자는 과거 `LEFT` 이력과 새 Membership이 별도 항목으로 나올 수 있다. 항목은 `membershipPublicId`로 식별한다. [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/SpaceMembershipReader.cs)
+- 현재 OWNER를 제외한 같은 Space의 `ACTIVE`·`SUSPENDED`·`LEFT` Membership을 조회한다. 재가입한 사용자는 과거 `LEFT` 이력과 새 Membership이 별도 항목으로 나올 수 있다. 항목은 `membershipPublicId`로 식별한다. [목록 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Memberships/SpaceMembershipReader.cs)
 - `limit`은 1~100인 정수이며 기본은 50이다. `sort`는 대소문자를 구분하지 않는 `joinedAt` 또는 `updatedAt`이며 기본은 `joinedAt`이다. `direction`은 `ASC` 또는 `DESC`이며 기본은 `DESC`다. 시간이 같으면 Membership PublicId에 같은 방향을 적용한다.
 - 첫 페이지는 `cursor`를 생략한다. 후속 요청에 직전 응답의 서명된 base64url `nextCursor`를 그대로 보낸다. 빈 페이지는 `items: []`, 마지막 페이지는 `nextCursor: null`이다. cursor는 요청자, Space, 정렬과 방향에 묶인다. 비어 있거나 위조됐거나 범위가 다른 cursor는 400 `CURSOR_INVALID`다. 소유권이 바뀌어도 발급된 cursor로 이어서 조회한다. [Cursor 검증 기준](../../.llm/api/validation.md#3-cursor)
 
