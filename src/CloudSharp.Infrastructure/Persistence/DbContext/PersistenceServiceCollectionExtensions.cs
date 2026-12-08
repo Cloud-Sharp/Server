@@ -1,5 +1,6 @@
 using CloudSharp.Core.Abstractions.Idempotency;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Persistence.Invites;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
@@ -8,6 +9,8 @@ using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
+using CloudSharp.Core.Domain.FileAnalyses;
+using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
@@ -16,6 +19,7 @@ using CloudSharp.Core.Domain.Users;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
+using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
@@ -69,7 +73,10 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<MountVisibility>(MountVisibilityEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<MountStatus>(MountStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<DirectoryEntryType>(DirectoryEntryTypeEnumName, nameTranslator: EnumNameTranslator)
-                    .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)));
+                    .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
         services.AddScoped<IdempotencyTransactionContext>();
         services.AddScoped<IIdempotencyTransactionContext>(provider =>
@@ -102,6 +109,13 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFolderHeightReader, FolderHeightReader>();
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
         services.AddScoped<IFolderWriter, FolderWriter>();
+        services.AddScoped<IFileReader, FileReader>();
+        services.AddScoped<IAdminFileReader, AdminFileReader>();
+        services.AddScoped<IScanPendingFileReader, ScanPendingFileReader>();
+        services.AddScoped<IFileWriter, FileWriter>();
+        services.AddScoped<IFileAnnotationReader, FileAnnotationReader>();
+        services.AddScoped<IFileAccessReader, FileAccessReader>();
+        services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
@@ -120,4 +134,7 @@ public static class PersistenceServiceCollectionExtensions
     internal const string MountStatusEnumName = "mount_status_t";
     internal const string DirectoryEntryTypeEnumName = "directory_entry_type_t";
     internal const string ContentLifecycleStatusEnumName = "content_lifecycle_status_t";
+    internal const string FileScanStatusEnumName = "file_scan_status_t";
+    internal const string AnalysisTypeEnumName = "analysis_type_t";
+    internal const string AnalysisStatusEnumName = "analysis_status_t";
 }

@@ -1,3 +1,4 @@
+using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Folders;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
@@ -8,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NUnit.Framework;
 using Testcontainers.PostgreSql;
+using ContentFile = CloudSharp.Core.Domain.Files.File;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Entities;
 
@@ -112,6 +114,37 @@ public sealed class FolderEntityPersistenceTests
             Assert.That(restored.PublicId, Is.EqualTo(child.PublicId));
             Assert.That(restored.Name, Is.EqualTo(child.Name));
             Assert.That(restored.Version, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task SaveChangesAsync_ShouldRoundTripFileUnderFolderWithSharedGeneratedId()
+    {
+        var parent = await PersistFolderAsync(Folder.Create(SpaceId, MountId, null, UserId, "File parent", CreatedAt).Value);
+        var file = ContentFile.Create(
+            SpaceId, MountId, parent.Id, UserId, "Report.pdf", "local", "test-object", 42,
+            malwareScanEnabled: false, now: CreatedAt, mimeType: "application/pdf", sha256Checksum: new string('a', 64)).Value;
+
+        await using var scope = services!.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var entity = FileEntity.FromDomain(file);
+        context.Files.Add(entity);
+        await context.SaveChangesAsync();
+
+        var loaded = await context.Files.AsNoTracking().Include(row => row.Entry)
+            .SingleAsync(row => row.Entry.PublicId == file.PublicId);
+        var restored = loaded.ToDomain();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(file.Id, Is.Zero);
+            Assert.That(entity.Id, Is.Positive);
+            Assert.That(entity.Entry.Id, Is.EqualTo(entity.Id));
+            Assert.That(loaded.Id, Is.EqualTo(entity.Id));
+            Assert.That(loaded.Entry.MountId, Is.EqualTo(loaded.MountId));
+            Assert.That(restored.ParentFolderId, Is.EqualTo(parent.Id));
+            Assert.That(restored.ScanStatus, Is.EqualTo(FileScanStatus.Skipped));
+            Assert.That(restored.Sha256Checksum, Is.EqualTo(file.Sha256Checksum));
         });
     }
 

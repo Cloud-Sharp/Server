@@ -214,7 +214,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 | `IScanPendingFileReader` | FL-08을 위해 기준 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 분석의 파일을 batch로 읽는다. |
 | `IAdminFileReader` | FL-06 목록을 위해 Space 구분 없이 검사 상태·해제 여부로 거른 파일 페이지를 반환한다. |
 
-Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFolderAncestryReader`, `IContentNameConflictReader`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Folder 변경 구현](../../src/CloudSharp.Core/UseCases/Folders/MetadataUpdates/UpdateFolderUseCase.cs) · [Repository 공통 계약](../repositories/persistence-repositories.md)
+Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFolderAncestryReader`, `IContentNameConflictReader`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 각 포트의 PostgreSQL 저장소 계약은 [File Repository](../repositories/file-repositories.md)에 있다. [Folder 변경 구현](../../src/CloudSharp.Core/UseCases/Folders/MetadataUpdates/UpdateFolderUseCase.cs) · [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 

@@ -7,6 +7,13 @@ internal sealed class FileAnnotationReader : IFileAnnotationReader
 {
     public Task<Result<IReadOnlyDictionary<long, FileAnnotationSnapshot>>> ReadAsync(
         IReadOnlyCollection<long> fileIds,
-        CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(fileIds);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyDictionary<long, FileAnnotationSnapshot> snapshots =
+            new Dictionary<long, FileAnnotationSnapshot>();
+        return Task.FromResult(Result.Ok(snapshots));
+    }
 }

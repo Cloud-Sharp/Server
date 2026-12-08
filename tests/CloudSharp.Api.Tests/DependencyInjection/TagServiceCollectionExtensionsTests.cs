@@ -237,6 +237,9 @@ public class TagServiceCollectionExtensionsTests
             long mountId, Guid filePublicId, CancellationToken cancellationToken) =>
             throw Unused();
 
+        Task<Result<ContentFile?>> IFileReader.FindByIdAsync(long fileId, CancellationToken cancellationToken) =>
+            throw Unused();
+
         Task<Result<IReadOnlyList<FolderAncestor>>> IFolderAncestryReader.ReadAsync(
             long mountId, long folderId, CancellationToken cancellationToken) =>
             throw Unused();
