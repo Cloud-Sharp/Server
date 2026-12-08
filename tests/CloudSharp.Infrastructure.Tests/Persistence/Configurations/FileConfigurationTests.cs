@@ -80,6 +80,8 @@ public sealed class FileConfigurationTests
             Assert.That(script, Does.Contain(
                 "CREATE INDEX idx_file_analyses_pending ON file_analyses (status, created_at, id)"));
             Assert.That(script, Does.Contain(
+                "CREATE INDEX idx_file_analyses_waiting_scan ON file_analyses (created_at, id) WHERE analysis_type = 'MALWARE_SCAN' AND status IN ('PENDING', 'PROCESSING')"));
+            Assert.That(script, Does.Contain(
                 "CREATE INDEX idx_file_analyses_mount_type_status ON file_analyses (mount_id, analysis_type, status)"));
         });
     }

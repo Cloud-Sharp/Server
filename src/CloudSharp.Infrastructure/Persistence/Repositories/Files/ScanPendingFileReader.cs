@@ -15,6 +15,8 @@ internal sealed class ScanPendingFileReader(AppDbContext dbContext) : IScanPendi
         dbContext.ExecuteReadAsync(
             async (context, ct) =>
             {
+                // 유형·상태 조건을 상수로 두어 부분 인덱스 idx_file_analyses_waiting_scan의 조건과 맞춘다.
+                // 이 인덱스가 계획 순서를 주므로 대기 분석 전체를 정렬하지 않고 batch 크기만큼만 읽는다.
                 var rows = await (
                     from analysis in context.FileAnalyses.AsNoTracking()
                     join file in context.Files.AsNoTracking()

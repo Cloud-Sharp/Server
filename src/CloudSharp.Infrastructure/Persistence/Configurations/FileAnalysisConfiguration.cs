@@ -92,6 +92,9 @@ public sealed class FileAnalysisConfiguration : IEntityTypeConfiguration<FileAna
             .HasDatabaseName("idx_file_analyses_latest");
         builder.HasIndex(analysis => new { analysis.Status, analysis.CreatedAt, analysis.Id })
             .HasDatabaseName("idx_file_analyses_pending");
+        builder.HasIndex(analysis => new { analysis.CreatedAt, analysis.Id })
+            .HasFilter("analysis_type = 'MALWARE_SCAN' AND status IN ('PENDING', 'PROCESSING')")
+            .HasDatabaseName("idx_file_analyses_waiting_scan");
         builder.HasIndex(analysis => new { analysis.MountId, analysis.AnalysisType, analysis.Status })
             .HasDatabaseName("idx_file_analyses_mount_type_status");
     }
