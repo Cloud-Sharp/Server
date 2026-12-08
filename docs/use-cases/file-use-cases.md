@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)의 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
 
-현재 Core에는 `File` 도메인 모델과 FL-01·FL-02 유즈케이스가 있다. 두 유즈케이스는 업무 로직·Query·Command·DTO·포트·테스트를 갖추고 API DI에 등록되어 있다. [선행 변경](#선행-변경)의 도메인·DTO·공용 지원 항목도 Core에 반영했다. 저장소와 endpoint, HTTP 오류 카탈로그 등록, `files` 스키마, FL-03~FL-08은 아직 없다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
+FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 repository를 갖췄다. `files` EF 모델도 있으며, HTTP endpoint·오류 매핑과 DB 마이그레이션은 남아 있다. FL-03은 접근 조회 repository와 공유 경로의 일부 판정을 갖췄으며, 공통 판정 흐름은 남아 있다. FL-04~FL-08은 Core 골격이 있다. FL-06·FL-07은 입력 검증을 갖췄고 API DI에 등록되어 있다. 검사 Worker, 관리자 업무 로직과 HTTP endpoint는 후속 구현에서 연결한다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
 
 ## 공통 규칙
 
@@ -194,10 +194,14 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 | `UpdateFileUseCase` (FL-02) | `UpdateFileCommand(Mount, FilePublicId, ExpectedVersion, FileNameChange?, FileParentChange?)` | `FileResultDto` |
 | `FileAccessPolicy` (FL-03) | `FileAccessSnapshot`, `FileAccessPurpose`, `MalwareScanPolicy`(사용 여부·대응 단계) | `FileAccessTarget` |
 | `FilePreviewPolicy` | 파일 상태, `MalwareScanPolicy`, 반영된 `METADATA`·`THUMBNAIL` 결과와 최신 분석 상태 | `FilePreviewDto(Status, Kind, ThumbnailAvailable)` |
-| `ListAdminFilesUseCase`·`GetAdminFileUseCase` (FL-06) | 관리자 context와 검사 상태·해제 여부·cursor, 또는 파일 PublicId | 파일 페이지, 또는 관리자 상세와 버전 |
-| `ReleaseFileMalwareUseCase` (FL-07) | `ReleaseFileMalwareCommand(Admin, FilePublicId, ExpectedVersion, Reason)` | 관리자 상세와 버전 |
+| `ApplyMalwareScanResultStep` (FL-04) | 파일 내부 ID, 완료 판정(`PASSED`·`FAILED`·`MALICIOUS`) | 처리 결과 |
+| `StartMalwareRescanStep` (FL-05) | 파일 내부 ID | 처리 결과 |
+| `ListAdminFilesUseCase` (FL-06) | `ListAdminFilesQuery(Admin, ScanStatus, Released, Cursor, Limit)` | `AdminFilePageDto` |
+| `GetAdminFileUseCase` (FL-06) | `GetAdminFileQuery(Admin, FilePublicId)` | `AdminFileResultDto(File, MalwareReleasedAt, Version)` |
+| `ReleaseFileMalwareUseCase` (FL-07) | `ReleaseFileMalwareCommand(Admin, FilePublicId, ExpectedVersion, Reason)` | `AdminFileResultDto` |
+| `CancelPendingMalwareScansStep` (FL-08) | 스캔을 끈 시각, batch 크기 | 처리한 검사 수 |
 
-- `Mount`는 `AuthorizedMountContext`이고, `Admin`은 `SYSTEM_ADMIN` 인증 결과를 담는 관리자 context다(새로 정의한다).
+- `Mount`는 `AuthorizedMountContext`이고, `Admin`은 `SYSTEM_ADMIN` Session의 인증 결과를 담는 기존 `AuthorizedAdminContext`다. 관리자 파일 목록의 기본 한도는 50이고 허용 범위는 1~100이다.
 - `FileDto`는 FL-01의 필드를 담는다. `scan`은 `FileScanDto(Status)`이고, `accessStatus`는 계산값 `FileAccessStatus`(`AVAILABLE`·`WARNING`·`RESTRICTED`·`QUARANTINED`)다. `preview`는 `FilePreviewDto`, `tags`는 기존 `FileTagDto` 목록이고, `ancestors`는 Folder와 같은 `ContentAncestorDto` 목록이다. `FilePreviewStatus`는 `PENDING`·`AVAILABLE`·`UNSUPPORTED`·`FAILED`·`BLOCKED`다.
 - 변경 값 객체는 Folder와 의미가 같다. 생략한 값은 유지하고, `FileParentChange.Value`가 null이면 최상위로 옮긴다.
 - FL-04·FL-05·FL-08은 FileAnalysis·Worker 유즈케이스 안의 단계로 구현하며 별도 유즈케이스로 등록하지 않는다. FL-03도 HTTP에 직접 연결하지 않는다. API DI에는 FL-01·FL-02와 FL-06·FL-07을 `AddLoggedUseCase`로 등록한다.
