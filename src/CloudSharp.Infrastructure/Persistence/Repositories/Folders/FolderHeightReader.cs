@@ -7,6 +7,8 @@ namespace CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 
 internal sealed class FolderHeightReader(AppDbContext dbContext) : IFolderHeightReader
 {
+    // 재귀 단계의 entry_type 조건은 폴더 행만 담은 부분 인덱스 idx_entries_child_folders를 쓰게 한다. 조건이 SQL에
+    // 그대로 있어야 플래너가 그 인덱스를 고른다. 파일을 읽지 않으므로 배타 잠금 시간이 하위 폴더 수에만 비례한다.
     public Task<Result<bool>> ExceedsAsync(
         long mountId,
         long folderId,
@@ -27,9 +29,8 @@ internal sealed class FolderHeightReader(AppDbContext dbContext) : IFolderHeight
                     FROM descendants
                     JOIN directory_entries AS child
                         ON child.parent_folder_id = descendants.id AND child.mount_id = {mountId}
-                    JOIN folders AS folder
-                        ON folder.id = child.id AND folder.mount_id = child.mount_id
                     WHERE descendants.depth <= {maxHeight}
+                      AND child.entry_type = 'FOLDER'
                       AND child.lifecycle_status NOT IN ('PURGING', 'PURGED')
                 )
                 SELECT EXISTS (

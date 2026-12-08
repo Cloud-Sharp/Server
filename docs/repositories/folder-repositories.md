@@ -41,9 +41,10 @@ RP-12는 기존 [ISpaceAuthorizationReader](../../src/CloudSharp.Core/Abstractio
 - **폴더.** RP-30은 공용 `ExecuteReadAsync`와 `AsNoTracking`으로 읽고 [FolderEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/FolderEntity.cs)의 `ToDomain()`으로 복원한다. 부모 PublicId는 같은 Mount의 부모 항목에서 함께 읽는다.
 - **사슬.** RP-31·32는 `parent_folder_id`를 따라 올라가는 재귀 조회 한 번으로 읽는다. 깊이 상한이 100단계이므로 사슬은 100개를 넘지 않는다. RP-32는 Space 범위로 묶으므로, CT-04처럼 여러 Mount의 폴더도 함께 읽을 수 있다.
   - 사슬 하나는 한 SQL 문장 안에서 읽으므로 일관된다. 다만 트랜잭션 없이 읽는 FD-02에서는 RP-30과 RP-31 사이에 다른 요청의 이동이 끼어들 수 있으며, Folder 유즈케이스는 이를 허용한다.
+  - 시작 폴더만 `folders`와 조인해 폴더인지 확인한다. 재귀 단계에서는 다시 조인하지 않는다. 부모 FK(`fk_entries_parent_folder`)가 부모는 같은 Mount의 폴더임을 보장하기 때문이다.
   - 재귀 조회는 폴더 자신을 포함해 100개까지만 읽는다. 그 안에서 부모가 없는 최상위 폴더에 닿지 못하면 순환이나 상한 초과 같은 잘못된 저장값이다. 이때는 잘린 사슬을 반환하지 않고 `InvalidOperationException`을 던져, 공통 계약대로 호출자에게 전파한다. 잘린 사슬을 반환하면 UseCase가 이를 정상 위치로 받아들여 `ancestors`가 틀리기 때문이다.
   - RP-33은 허용 높이보다 한 단계 아래에서 멈추므로 같은 처리가 필요 없다.
-- **높이.** RP-33은 하위 폴더만 재귀로 내려가며 `idx_entries_parent_status`로 자식을 찾는다. 배타 잠금 안에서 읽으므로, 같은 Mount의 생성·이동이 그 사이에 끼어들지 않는다.
+- **높이.** RP-33은 하위 폴더만 재귀로 내려간다. 자식은 `entry_type = 'FOLDER'` 조건으로, 폴더 행만 담은 부분 인덱스 `idx_entries_child_folders`에서 찾는다. 파일까지 읽으면 비용이 하위 트리의 파일 수에 비례하고, 그만큼 Mount 배타 잠금이 길어지기 때문이다. 배타 잠금 안에서 읽으므로, 같은 Mount의 생성·이동이 그 사이에 끼어들지 않는다.
   - `PURGING`·`PURGED` 폴더에서 멈추고 그 아래로 내려가지 않는다. `PURGING` 조상 아래의 `TRASHED` 항목은 복원 요청이 409 `TRASH_OPERATION_CONFLICT`로 막히고 영구 삭제는 되돌릴 수 없어서, 다시 활성화되지 않기 때문이다. [복원 요청의 조상 확인](../use-cases/trash-use-cases.md#공통-흐름)
 - **이름.** RP-34의 조건은 이름 유일성 인덱스와 같다. 같은 Mount와 부모(최상위는 `parent_folder_id IS NULL`), 같은 비교 이름, `ACTIVE`·`TRASHING`·`RESTORING` 상태를 본다. 비교 이름은 Core가 trim과 `ToUpperInvariant`로 정규화해 넘긴다.
   - 업로드 예약 확인은 아직 없다. Upload를 구현할 때 이 포트에 만료 전 `ACTIVE` 예약(`file_reservations`)과의 충돌 확인을 더한다. 만료 판정은 [시간 정책](../../.llm/common/time.md)에 따라 DB 서버 시각이 아니라 `IClock.UtcNow`를 기준으로 한다. [예약 유일성](../../.llm/domains/file-reservation.md#동시성트랜잭션)

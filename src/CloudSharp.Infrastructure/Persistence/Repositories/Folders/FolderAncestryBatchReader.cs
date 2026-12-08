@@ -25,6 +25,9 @@ internal sealed class FolderAncestryBatchReader(AppDbContext dbContext) : IFolde
                         new Dictionary<long, IReadOnlyList<FolderAncestor>>();
                 }
 
+                // 부모 FK(fk_entries_parent_folder)가 부모를 같은 Mount의 폴더로 보장하므로 재귀 단계는 folders를 다시 조인하지 않는다.
+                // 빈 프런티어는 다음 단계의 cardinality(ancestry.ids) 조건이 멈춘다. next_frontier.ids를 WHERE에서 검사하면
+                // PostgreSQL이 프런티어 하위 쿼리를 한 번 더 실행한다.
                 var rows = await context.Database.SqlQuery<AncestryRow>($"""
                     WITH RECURSIVE ancestry(ids, visited, depth) AS (
                         SELECT ARRAY(
@@ -50,9 +53,6 @@ internal sealed class FolderAncestryBatchReader(AppDbContext dbContext) : IFolde
                                            ON parent.id = child.parent_folder_id
                                           AND parent.mount_id = child.mount_id
                                           AND parent.space_id = {spaceId}
-                                       JOIN folders AS parent_folder
-                                           ON parent_folder.id = parent.id
-                                          AND parent_folder.mount_id = parent.mount_id
                                        WHERE child.id = ANY (ancestry.ids)
                                          AND child.space_id = {spaceId}
                                          AND parent.id <> ALL (ancestry.visited || ancestry.ids)
@@ -61,7 +61,6 @@ internal sealed class FolderAncestryBatchReader(AppDbContext dbContext) : IFolde
                         ) AS next_frontier
                         WHERE ancestry.depth < 100
                           AND cardinality(ancestry.ids) > 0
-                          AND cardinality(next_frontier.ids) > 0
                     )
                     SELECT DISTINCT entry.id AS "Id", entry.public_id AS "PublicId", entry.name AS "Name",
                            entry.lifecycle_status AS "Status", entry.parent_folder_id AS "ParentFolderId",

@@ -84,6 +84,10 @@ public sealed class DirectoryEntryConfiguration : IEntityTypeConfiguration<Direc
             .HasDatabaseName("idx_entries_space_status");
         builder.HasIndex(entry => new { entry.MountId, entry.ParentFolderId, entry.Status, entry.Id })
             .HasDatabaseName("idx_entries_parent_status");
+        builder.HasIndex(entry => new { entry.MountId, entry.ParentFolderId, entry.Id })
+            .IncludeProperties(entry => entry.Status)
+            .HasFilter("entry_type = 'FOLDER'")
+            .HasDatabaseName("idx_entries_child_folders");
         builder.HasIndex(entry => new { entry.CreatedByUserId, entry.CreatedAt })
             .IsDescending(false, true)
             .HasDatabaseName("idx_entries_created_by");

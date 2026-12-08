@@ -15,6 +15,7 @@ internal sealed class FolderAncestryReader(AppDbContext dbContext) : IFolderAnce
         dbContext.ExecuteReadAsync(
             async (context, ct) =>
             {
+                // 부모 FK(fk_entries_parent_folder)가 부모를 같은 Mount의 폴더로 보장하므로 재귀 단계는 folders를 다시 조인하지 않는다.
                 var rows = await context.Database.SqlQuery<AncestryRow>($"""
                     WITH RECURSIVE ancestry AS (
                         SELECT entry.id, entry.public_id, entry.name, entry.lifecycle_status,
@@ -29,8 +30,6 @@ internal sealed class FolderAncestryReader(AppDbContext dbContext) : IFolderAnce
                         FROM ancestry
                         JOIN directory_entries AS parent
                             ON parent.id = ancestry.parent_folder_id AND parent.mount_id = {mountId}
-                        JOIN folders AS folder
-                            ON folder.id = parent.id AND folder.mount_id = parent.mount_id
                         WHERE ancestry.depth < 100
                     )
                     SELECT id AS "Id", public_id AS "PublicId", name AS "Name",
