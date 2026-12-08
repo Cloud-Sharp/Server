@@ -1,5 +1,6 @@
 using CloudSharp.Core.Abstractions.Idempotency;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Persistence.Invites;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
@@ -17,6 +18,7 @@ using CloudSharp.Core.Domain.Users;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
+using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
@@ -104,6 +106,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFolderHeightReader, FolderHeightReader>();
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
         services.AddScoped<IFolderWriter, FolderWriter>();
+        services.AddScoped<IFileWriter, FileWriter>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
