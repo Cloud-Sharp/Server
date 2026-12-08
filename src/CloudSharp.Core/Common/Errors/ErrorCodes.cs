@@ -211,6 +211,14 @@ public static class ErrorCodes
         public const string StorageInvalid = "FILE_STORAGE_INVALID";
     }
 
+    public static class FileAnalysis
+    {
+        public const string InvalidState = "ANALYSIS_INVALID_STATE";
+        public const string RetryExhausted = "ANALYSIS_RETRY_EXHAUSTED";
+        public const string ScanDisabled = "ANALYSIS_SCAN_DISABLED";
+        public const string SchemaInvalid = "ANALYSIS_SCHEMA_INVALID";
+    }
+
     public static class Trash
     {
         public const string InvalidState = "TRASH_INVALID_STATE";
