@@ -73,6 +73,7 @@ Desktop.ini
 !.agents/skills/cloudsharp-use-case-unit-tests/
 !.agents/skills/cloudsharp-infrastructure-integration-tests/
 !.agents/skills/api-integration-tests/
+!.agents/skills/cloudsharp-sql-benchmark/
 !.claude/
 .claude/*
 !.claude/skills/
@@ -83,3 +84,4 @@ Desktop.ini
 !.claude/skills/cloudsharp-use-case-unit-tests/
 !.claude/skills/cloudsharp-infrastructure-integration-tests/
 !.claude/skills/api-integration-tests/
+!.claude/skills/cloudsharp-sql-benchmark/

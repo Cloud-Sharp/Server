@@ -15,6 +15,7 @@ dotnet build cloudsharp.sln                          # build all projects
 dotnet run --project src/CloudSharp.Api              # run API (launchSettings.json)
 dotnet test                                          # run all tests (no test projects yet)
 dotnet test --filter "FullyQualifiedName~Foo"        # single test
+dotnet run --project benchmarks/sql -- list          # SQL plan benchmarks (Docker); see benchmarks/sql/README.md
 ```
 
 Target framework is `net10.0` for every project. `Nullable` and `ImplicitUsings` are enabled globally.
@@ -88,5 +89,6 @@ When the user's request matches one of these, the harness invokes the skill — 
 - `cloudsharp-use-case-unit-tests` — writing YAML unit test specifications for Core use cases under `docs/tests/core/`.
 - `cloudsharp-infrastructure-integration-tests` — writing YAML integration test specifications for Infrastructure port contracts under `docs/tests/infrastructure/`.
 - `api-integration-tests` — writing integration tests in `CloudSharp.Api.IntegrationTests`
+- `cloudsharp-sql-benchmark` — reviewing repository SQL performance and index needs with the `benchmarks/sql` tool (real plans on seeded PostgreSQL)
 
 Built-in: `init`, `review`, `security-review`, `simplify`, `loop`, `update-config`, `keybindings-help`, `fewer-permission-prompts`, `claude-api`.
