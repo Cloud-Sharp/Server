@@ -80,7 +80,9 @@ internal sealed record RecordedSave(
     int TagEvents,
     int TagAdds,
     int Audits,
-    int TagCreates);
+    int TagCreates,
+    int TagUpdates,
+    int TagCreatedEvents);
 
 internal sealed class FileAnalysisTestHarness
     : IAdminFileReader,
@@ -115,6 +117,8 @@ internal sealed class FileAnalysisTestHarness
     private readonly Dictionary<long, Queue<IReadOnlySet<FileAnalysisType>>> _existingTypesScripts = [];
     private readonly Dictionary<long, FileAccessReadSnapshot> _files = [];
     private readonly Dictionary<long, Queue<FileAccessReadSnapshot?>> _fileReadScripts = [];
+    private readonly Queue<Tag?> _keyedAutoTagReadScripts = new();
+    private readonly Dictionary<long, Queue<IReadOnlyList<FileTag>>> _fileTagReadScripts = [];
 
     public FileAnalysisTestHarness()
     {
@@ -275,6 +279,19 @@ internal sealed class FileAnalysisTestHarness
 
     public void ScriptFileReads(long fileId, params FileAccessReadSnapshot?[] files) =>
         _fileReadScripts[fileId] = new Queue<FileAccessReadSnapshot?>(files);
+
+    /// <summary>자동 태그 키 조회의 결과를 차례로 정한다. 다 쓰면 <see cref="KeyedAutoTag"/>로 돌아간다.</summary>
+    public void ScriptKeyedAutoTagReads(params Tag?[] tags)
+    {
+        foreach (var tag in tags)
+        {
+            _keyedAutoTagReadScripts.Enqueue(tag);
+        }
+    }
+
+    /// <summary>파일 연결 조회의 결과를 차례로 정한다. 다 쓰면 <see cref="ExistingFileTags"/>로 돌아간다.</summary>
+    public void ScriptFileTagReads(long fileId, params IReadOnlyList<FileTag>[] reads) =>
+        _fileTagReadScripts[fileId] = new Queue<IReadOnlyList<FileTag>>(reads);
 
     public void EnqueueScanBatch(params (FileAnalysis Analysis, ContentFile File)[] entries)
     {
@@ -667,8 +684,18 @@ internal sealed class FileAnalysisTestHarness
 
         // 같은 트랜잭션에서 저장한 새 Tag는 저장소처럼 내부 ID와 함께 다시 읽힌다.
         var tag = SavedTags.LastOrDefault(item => item.TransactionId == transactionId
-                && item.Tag.SpaceId == spaceId && item.Tag.AutoTagKey == autoTagKey)?.Tag
-            ?? (KeyedAutoTag is { } keyed && keyed.SpaceId == spaceId && keyed.AutoTagKey == autoTagKey ? keyed : null);
+                && item.Tag.SpaceId == spaceId && item.Tag.AutoTagKey == autoTagKey)?.Tag;
+        if (tag is null && _keyedAutoTagReadScripts.Count > 0)
+        {
+            tag = _keyedAutoTagReadScripts.Dequeue();
+        }
+        else if (tag is null)
+        {
+            tag = KeyedAutoTag is { } keyed && keyed.SpaceId == spaceId && keyed.AutoTagKey == autoTagKey
+                ? keyed
+                : null;
+        }
+
         return Task.FromResult(Result.Ok(tag is null ? null : FileAnalysisTestData.Copy(tag)));
     }
 
@@ -722,8 +749,10 @@ internal sealed class FileAnalysisTestHarness
     {
         Record("file-tag.read");
         FileTagReads.Add(fileId);
-        return Task.FromResult(Result.Ok<IReadOnlyList<FileTag>>(
-            ExistingFileTags.Where(link => link.FileId == fileId).Select(Copy).ToArray()));
+        IReadOnlyList<FileTag> links = _fileTagReadScripts.TryGetValue(fileId, out var script) && script.Count > 0
+            ? script.Dequeue()
+            : ExistingFileTags.Where(link => link.FileId == fileId).ToArray();
+        return Task.FromResult(Result.Ok<IReadOnlyList<FileTag>>(links.Select(Copy).ToArray()));
     }
 
     public string Select(string magikaGroup)
@@ -903,7 +932,7 @@ internal sealed class FileAnalysisTestHarness
 
 internal sealed class RecordingFileAnalysisTransaction(FileAnalysisTestHarness owner) : ITransactionExecutor
 {
-    private sealed record TransactionState(int Id, List<string> Calls, bool Saved);
+    private sealed record TransactionState(int Id, List<string> Calls);
 
     private TransactionState? _current;
     private int _nextTransactionId;
@@ -965,12 +994,10 @@ internal sealed class RecordingFileAnalysisTransaction(FileAnalysisTestHarness o
         }
     }
 
-    public void MarkSaved() => _current = _current! with { Saved = true };
-
     private TransactionState Begin()
     {
         RequireInactive();
-        var state = new TransactionState(++_nextTransactionId, [], false);
+        var state = new TransactionState(++_nextTransactionId, []);
         _current = state;
         TransactionIds.Add(state.Id);
         owner.Record("transaction.begin");
@@ -1033,9 +1060,10 @@ internal sealed class RecordingFileAnalysisUnitOfWork(
             owner.TagEvents.Count(item => item.TransactionId == transactionId),
             owner.TagAdds.Count(item => item.TransactionId == transactionId),
             owner.Audits.Count(item => item.TransactionId == transactionId),
-            owner.TagCreates.Count(item => item.TransactionId == transactionId));
+            owner.TagCreates.Count(item => item.TransactionId == transactionId),
+            owner.TagUpdates.Count(item => item.TransactionId == transactionId),
+            owner.TagCreatedEvents.Count(item => item.TransactionId == transactionId));
         owner.Saves.Add(save);
-        transaction.MarkSaved();
         var failure = owner.SaveOutcomes.Count > 0 ? owner.SaveOutcomes.Dequeue() : null;
         if (failure is null)
         {

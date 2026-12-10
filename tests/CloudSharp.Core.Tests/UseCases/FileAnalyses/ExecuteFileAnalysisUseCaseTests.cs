@@ -7,6 +7,8 @@ using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.Domain.Tags;
+using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using FluentResults;
 using NUnit.Framework;
@@ -371,6 +373,13 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(tag.FileId, Is.EqualTo(file.Id));
         Assert.That(tag.TagId, Is.EqualTo(harness.KeyedAutoTag.Id));
         Assert.That(tag.CreatedByUserId, Is.Null);
+        Assert.That(harness.AutoTagReads, Is.EqualTo(new[]
+        {
+            new RecordedAutoTagRead(AutoTagLookup.Key, file.SpaceId, "magika:image", completion.TransactionId),
+        }));
+        Assert.That(harness.TagCreates, Is.Empty);
+        Assert.That(harness.TagUpdates, Is.Empty);
+        Assert.That(harness.TagCreatedEvents, Is.Empty);
         Assert.That(harness.TagEvents.Single().FilePublicId, Is.EqualTo(file.PublicId));
         var fileUpdate = harness.FileUpdates.Single();
         Assert.That(fileUpdate.ExpectedVersion, Is.EqualTo(file.Version));
@@ -1093,6 +1102,338 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(dto.ErrorCode, Is.EqualTo(errorCode));
         Assert.That(dto.OriginalErrorCode, Is.EqualTo(errorCode));
         Assert.That(dto.RetryScheduled, Is.False);
+    }
+
+    [TestCase(TestName = "FA-02-29 ExecuteAsync_ShouldCreateAndAttachSystemTag")]
+    public async Task ExecuteAsync_ShouldCreateAndAttachSystemTag()
+    {
+        const long savedTagId = 9_412;
+        const string color = "#2A6FA8";
+        var harness = new FileAnalysisTestHarness { NextSavedTagId = savedTagId, AutoTagColor = color };
+        var file = FileAnalysisTestData.File(version: 4);
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var transactionId = AssertCommittedMetadataResult(harness, analysis, result);
+        Assert.That(harness.AutoTagReads, Is.EqualTo(new[]
+        {
+            new RecordedAutoTagRead(AutoTagLookup.Key, file.SpaceId, "magika:image", transactionId),
+            new RecordedAutoTagRead(AutoTagLookup.ActiveName, file.SpaceId, "IMAGE", transactionId),
+            new RecordedAutoTagRead(AutoTagLookup.Key, file.SpaceId, "magika:image", transactionId),
+        }));
+        Assert.That(harness.ColorSelections, Is.EqualTo(new[] { "image" }));
+        var created = harness.TagCreates.Single();
+        Assert.That(created.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(created.Tag.SpaceId, Is.EqualTo(file.SpaceId));
+        Assert.That(created.Tag.CreatedByUserId, Is.Null);
+        Assert.That(created.Tag.AutoTagKey, Is.EqualTo("magika:image"));
+        Assert.That(created.Tag.Name, Is.EqualTo("image"));
+        Assert.That(created.Tag.Color, Is.EqualTo(color));
+        Assert.That(created.Tag.Status, Is.EqualTo(TagStatus.Active));
+        Assert.That(created.Tag.Version, Is.EqualTo(1));
+        Assert.That(harness.TagCreatedEvents, Is.EqualTo(new[]
+        {
+            new RecordedTagCreatedEvent(created.Tag.PublicId, transactionId),
+        }));
+        AssertAutoTagAttached(harness, file, savedTagId, transactionId);
+        Assert.That(harness.TagUpdates, Is.Empty);
+        Assert.That(harness.Saves.Select(save => save.TransactionId),
+            Is.EqualTo(new[] { transactionId, transactionId }));
+        Assert.That(harness.Saves[0].TagCreates, Is.EqualTo(1));
+        Assert.That(harness.Saves[1].TagCreatedEvents, Is.EqualTo(1));
+        Assert.That(harness.CommittedCalls.Where(call => call is "auto-tag.read-key" or "auto-tag.read-name"
+            or "auto-tag.select-color" or "tag.add" or "save" or "file-tag.add"), Is.EqualTo(new[]
+        {
+            "auto-tag.read-key", "auto-tag.read-name", "auto-tag.select-color", "tag.add", "save",
+            "auto-tag.read-key", "file-tag.add", "save",
+        }));
+        Assert.That(harness.Transaction.CommittedTransactionIds, Is.EqualTo(new[] { transactionId }));
+    }
+
+    [TestCase(TestName = "FA-02-30 ExecuteAsync_ShouldAssignAutoTagKeyAndAttachExistingTag")]
+    public async Task ExecuteAsync_ShouldAssignAutoTagKeyAndAttachExistingTag()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var existingTag = SameNameImageTag(file, autoTagKey: null);
+        harness.SameNameTag = existingTag;
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var transactionId = AssertCommittedMetadataResult(harness, analysis, result);
+        var updated = harness.TagUpdates.Single();
+        Assert.That(updated.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(updated.ExpectedVersion, Is.EqualTo(3));
+        Assert.That(updated.Tag.Id, Is.EqualTo(existingTag.Id));
+        Assert.That(updated.Tag.PublicId, Is.EqualTo(existingTag.PublicId));
+        Assert.That(updated.Tag.AutoTagKey, Is.EqualTo("magika:image"));
+        Assert.That(updated.Tag.Name, Is.EqualTo(existingTag.Name));
+        Assert.That(updated.Tag.Color, Is.EqualTo(existingTag.Color));
+        Assert.That(updated.Tag.CreatedByUserId, Is.EqualTo(existingTag.CreatedByUserId));
+        Assert.That(updated.Tag.Version, Is.EqualTo(existingTag.Version));
+        Assert.That(updated.Tag.UpdatedAt, Is.EqualTo(existingTag.UpdatedAt));
+        AssertAutoTagAttached(harness, file, existingTag.Id, transactionId);
+        Assert.That(harness.Saves.Any(save => save.TransactionId == transactionId && save.TagUpdates == 1), Is.True);
+        Assert.That(harness.TagCreates, Is.Empty);
+        Assert.That(harness.TagCreatedEvents, Is.Empty);
+        Assert.That(harness.ColorSelections, Is.Empty);
+    }
+
+    [TestCase(TestName = "FA-02-31 ExecuteAsync_ShouldPreserveSameNameTagWithDifferentAutoTagKey")]
+    public async Task ExecuteAsync_ShouldPreserveSameNameTagWithDifferentAutoTagKey()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        harness.SameNameTag = SameNameImageTag(file, "magika:document");
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var transactionId = AssertCommittedMetadataResult(harness, analysis, result);
+        Assert.That(harness.AutoTagReads, Is.EqualTo(new[]
+        {
+            new RecordedAutoTagRead(AutoTagLookup.Key, file.SpaceId, "magika:image", transactionId),
+            new RecordedAutoTagRead(AutoTagLookup.ActiveName, file.SpaceId, "IMAGE", transactionId),
+        }));
+        AssertNoAutoTagWrites(harness);
+    }
+
+    [TestCase(TestName = "FA-02-32 ExecuteAsync_ShouldRespectDeletedTagWithAutoTagKey")]
+    public async Task ExecuteAsync_ShouldRespectDeletedTagWithAutoTagKey()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var deletedTag = FileAnalysisTestData.AutoTag(file.SpaceId);
+        Assert.That(deletedTag.Delete(FileAnalysisTestData.Now.AddHours(-2)).IsSuccess, Is.True);
+        harness.KeyedAutoTag = deletedTag;
+        harness.SameNameTag = SameNameImageTag(file, autoTagKey: null);
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var transactionId = AssertCommittedMetadataResult(harness, analysis, result);
+        Assert.That(harness.AutoTagReads, Is.EqualTo(new[]
+        {
+            new RecordedAutoTagRead(AutoTagLookup.Key, file.SpaceId, "magika:image", transactionId),
+        }));
+        AssertNoAutoTagWrites(harness);
+    }
+
+    [TestCase(TestName = "FA-02-33 ExecuteAsync_ShouldPreserveTagLinkAlreadyAddedByUser")]
+    public async Task ExecuteAsync_ShouldPreserveTagLinkAlreadyAddedByUser()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var tag = FileAnalysisTestData.AutoTag(file.SpaceId);
+        harness.KeyedAutoTag = tag;
+        harness.ExistingFileTags.Add(ExistingFileTag(file, id: 1, tagId: tag.Id));
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        AssertCommittedMetadataResult(harness, analysis, result);
+        Assert.That(harness.FileTagReads, Does.Contain(file.Id));
+        AssertNoAutoTagWrites(harness);
+        var storedFile = FileAnalysisTestData.Success(await harness.FindByIdAsync(file.Id))!.File;
+        Assert.That(storedFile.Version, Is.EqualTo(file.Version));
+        Assert.That(storedFile.UpdatedAt, Is.EqualTo(file.UpdatedAt));
+    }
+
+    [TestCase(TestName = "FA-02-34 ExecuteAsync_ShouldCreateAndAttachSystemTagAsTwentyFirstTag")]
+    public async Task ExecuteAsync_ShouldCreateAndAttachSystemTagAsTwentyFirstTag()
+    {
+        const long savedTagId = 9_413;
+        var harness = new FileAnalysisTestHarness { NextSavedTagId = savedTagId };
+        var file = FileAnalysisTestData.File();
+        harness.ExistingFileTags.AddRange(Enumerable.Range(1, 20)
+            .Select(index => ExistingFileTag(file, index, tagId: 1_000 + index)));
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var transactionId = AssertCommittedMetadataResult(harness, analysis, result);
+        var created = harness.TagCreates.Single();
+        Assert.That(created.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(created.Tag.AutoTagKey, Is.EqualTo("magika:image"));
+        Assert.That(harness.TagCreatedEvents, Is.EqualTo(new[]
+        {
+            new RecordedTagCreatedEvent(created.Tag.PublicId, transactionId),
+        }));
+        AssertAutoTagAttached(harness, file, savedTagId, transactionId);
+        var tagIds = harness.ExistingFileTags.Select(link => link.TagId)
+            .Concat(harness.TagAdds.Select(add => add.Link.TagId)).ToArray();
+        Assert.That(tagIds, Has.Length.EqualTo(21));
+        Assert.That(tagIds, Is.Unique);
+    }
+
+    [TestCase(TestName = "FA-02-35 ExecuteAsync_ShouldAttachTwentyFirstTag")]
+    public async Task ExecuteAsync_ShouldAttachTwentyFirstTag()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var tag = FileAnalysisTestData.AutoTag(file.SpaceId);
+        harness.KeyedAutoTag = tag;
+        harness.ExistingFileTags.AddRange(Enumerable.Range(1, 20)
+            .Select(index => ExistingFileTag(file, index, tagId: 1_000 + index)));
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var transactionId = AssertCommittedMetadataResult(harness, analysis, result);
+        AssertAutoTagAttached(harness, file, tag.Id, transactionId);
+        Assert.That(harness.TagCreates, Is.Empty);
+        var tagIds = harness.ExistingFileTags.Select(link => link.TagId)
+            .Concat(harness.TagAdds.Select(add => add.Link.TagId)).ToArray();
+        Assert.That(tagIds, Has.Length.EqualTo(21));
+        Assert.That(tagIds, Is.Unique);
+    }
+
+    [TestCase(ErrorCodes.Tag.NameConflict,
+        TestName = "FA-02-36 ExecuteAsync_ShouldAttachConcurrentlyCreatedTagAfterTagNameConflict")]
+    [TestCase(ErrorCodes.Tag.AutoTagKeyConflict,
+        TestName = "FA-02-36 ExecuteAsync_ShouldAttachConcurrentlyCreatedTagAfterAutoTagKeyConflict")]
+    public async Task ExecuteAsync_ShouldAttachConcurrentlyCreatedTag(string conflictCode)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File(version: 4);
+        var concurrentTag = FileAnalysisTestData.AutoTag(file.SpaceId);
+        harness.ScriptKeyedAutoTagReads(null, concurrentTag);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(conflictCode));
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        Assert.That(FileAnalysisTestData.Success(result).Status, Is.EqualTo(FileAnalysisStatus.Completed));
+        Assert.That(harness.MetadataCalls, Has.Count.EqualTo(1));
+        var conflicted = harness.AnalysisUpdates.First().TransactionId;
+        var committed = harness.AnalysisUpdates.Last().TransactionId;
+        Assert.That(harness.Transaction.RolledBackTransactionIds, Is.EqualTo(new[] { conflicted }));
+        Assert.That(harness.Transaction.CommittedTransactionIds, Is.EqualTo(new[] { committed }));
+        Assert.That(harness.TagCreates.Select(create => create.TransactionId), Is.EqualTo(new[] { conflicted }));
+        Assert.That(harness.TagCreatedEvents.Where(created => created.TransactionId == committed), Is.Empty);
+        Assert.That(harness.AutoTagReads.Where(read => read.TransactionId == committed), Is.EqualTo(new[]
+        {
+            new RecordedAutoTagRead(AutoTagLookup.Key, file.SpaceId, "magika:image", committed),
+        }));
+        var added = harness.TagAdds.Single(add => add.TransactionId == committed);
+        Assert.That(added.Link.TagId, Is.EqualTo(concurrentTag.Id));
+        Assert.That(added.Link.CreatedByUserId, Is.Null);
+        Assert.That(harness.TagEvents.Where(changed => changed.TransactionId == committed), Is.EqualTo(new[]
+        {
+            new RecordedTagEvent(file.PublicId, committed),
+        }));
+        var fileUpdate = harness.FileUpdates.Single(update => update.TransactionId == committed);
+        Assert.That(fileUpdate.ExpectedVersion, Is.EqualTo(4));
+        Assert.That(fileUpdate.File.Version, Is.EqualTo(5));
+        Assert.That(harness.CommittedCalls, Does.Not.Contain("tag.add"));
+        Assert.That(harness.CommittedCalls, Does.Not.Contain("tag.event-created"));
+    }
+
+    [TestCase(TestName = "FA-02-37 ExecuteAsync_ShouldKeepUserTagLinkAfterFileTagConflict")]
+    public async Task ExecuteAsync_ShouldKeepUserTagLinkAfterFileTagConflict()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File(version: 4);
+        var tag = FileAnalysisTestData.AutoTag(file.SpaceId);
+        harness.KeyedAutoTag = tag;
+        harness.ScriptFileTagReads(
+            file.Id, Array.Empty<FileTag>(), new[] { ExistingFileTag(file, id: 1, tagId: tag.Id) });
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Tag.FileTagConflict));
+        var analysis = SeedFirstImageMetadataResult(harness, file);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        Assert.That(FileAnalysisTestData.Success(result).Status, Is.EqualTo(FileAnalysisStatus.Completed));
+        Assert.That(harness.MetadataCalls, Has.Count.EqualTo(1));
+        var conflicted = harness.AnalysisUpdates.First().TransactionId;
+        var committed = harness.AnalysisUpdates.Last().TransactionId;
+        Assert.That(harness.Transaction.RolledBackTransactionIds, Is.EqualTo(new[] { conflicted }));
+        Assert.That(harness.Transaction.CommittedTransactionIds, Is.EqualTo(new[] { committed }));
+        Assert.That(harness.TagAdds.Select(add => add.TransactionId), Is.EqualTo(new[] { conflicted }));
+        Assert.That(harness.PointerAdvances.Count(advance => advance.TransactionId == committed), Is.EqualTo(1));
+        Assert.That(harness.OutcomeEvents.Count(outcome => outcome.TransactionId == committed), Is.EqualTo(1));
+        Assert.That(harness.CommittedCalls, Does.Not.Contain("file-tag.add"));
+        Assert.That(harness.CommittedCalls, Does.Not.Contain("file.event-tags-changed"));
+        Assert.That(harness.CommittedCalls, Does.Not.Contain("file.update"));
+    }
+
+    private static FileAnalysis SeedFirstImageMetadataResult(FileAnalysisTestHarness harness, ContentFile file)
+    {
+        var analysis = Processing(FileAnalysisType.Metadata, file);
+        harness.Seed(analysis, file);
+        harness.PointerOutcomes.Enqueue(new FileAnalysisResultPointerUpdate(true, true));
+        harness.PreviewKind = null;
+        harness.MetadataResults.Enqueue(Result.Ok(new MetadataExtractionResult("image", "png", "image/png", 0.9)));
+        return analysis;
+    }
+
+    private static Tag SameNameImageTag(ContentFile file, string? autoTagKey) =>
+        Tag.Reconstitute(
+            302, PublicId(700_302), file.SpaceId, file.CreatedByUserId, autoTagKey, "Image", "IMAGE",
+            "#112233", TagStatus.Active, 3, FileAnalysisTestData.Now.AddDays(-2),
+            FileAnalysisTestData.Now.AddDays(-1), deletedAt: null);
+
+    private static FileTag ExistingFileTag(ContentFile file, long id, long tagId) =>
+        FileTag.Reconstitute(
+            id, file.SpaceId, file.MountId, file.Id, tagId, file.CreatedByUserId, file.CreatedAt.AddMinutes(1),
+            deletedAt: null);
+
+    private static int AssertCommittedMetadataResult(
+        FileAnalysisTestHarness harness,
+        FileAnalysis analysis,
+        Result<ExecuteFileAnalysisResultDto> result)
+    {
+        Assert.That(FileAnalysisTestData.Success(result).Status, Is.EqualTo(FileAnalysisStatus.Completed));
+        var completion = harness.AnalysisUpdates.Single();
+        var transactionId = completion.TransactionId;
+        Assert.That(completion.Analysis.PublicId, Is.EqualTo(analysis.PublicId));
+        Assert.That(completion.Analysis.Status, Is.EqualTo(FileAnalysisStatus.Completed));
+        var pointer = harness.PointerAdvances.Single();
+        Assert.That(pointer.Analysis.PublicId, Is.EqualTo(analysis.PublicId));
+        Assert.That(pointer.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(harness.OutcomeEvents, Is.EqualTo(new[]
+        {
+            new RecordedOutcomeEvent(analysis.PublicId, FileAnalysisType.Metadata, FileAnalysisStatus.Completed,
+                null, transactionId),
+        }));
+        Assert.That(harness.Saves.Any(save => save.TransactionId == transactionId
+            && save.AnalysisUpdates == 1 && save.OutcomeEvents == 1), Is.True);
+        Assert.That(harness.Transaction.CommittedTransactionIds, Does.Contain(transactionId));
+        return transactionId;
+    }
+
+    private static void AssertAutoTagAttached(
+        FileAnalysisTestHarness harness,
+        ContentFile file,
+        long tagId,
+        int transactionId)
+    {
+        var added = harness.TagAdds.Single();
+        Assert.That(added.Link.TagId, Is.EqualTo(tagId));
+        Assert.That(added.Link.FileId, Is.EqualTo(file.Id));
+        Assert.That(added.Link.CreatedByUserId, Is.Null);
+        Assert.That(added.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(harness.TagEvents, Is.EqualTo(new[] { new RecordedTagEvent(file.PublicId, transactionId) }));
+        var fileUpdate = harness.FileUpdates.Single();
+        Assert.That(fileUpdate.File.Id, Is.EqualTo(file.Id));
+        Assert.That(fileUpdate.ExpectedVersion, Is.EqualTo(file.Version));
+        Assert.That(fileUpdate.File.Version, Is.EqualTo(file.Version + 1));
+        Assert.That(fileUpdate.File.UpdatedAt, Is.EqualTo(FileAnalysisTestData.Now));
+        Assert.That(fileUpdate.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(harness.Saves.Any(save => save.TransactionId == transactionId
+            && save.TagAdds == 1 && save.TagEvents == 1 && save.FileUpdates == 1), Is.True);
+    }
+
+    private static void AssertNoAutoTagWrites(FileAnalysisTestHarness harness)
+    {
+        Assert.That(harness.TagCreates, Is.Empty);
+        Assert.That(harness.TagUpdates, Is.Empty);
+        Assert.That(harness.TagCreatedEvents, Is.Empty);
+        Assert.That(harness.TagAdds, Is.Empty);
+        Assert.That(harness.TagEvents, Is.Empty);
+        Assert.That(harness.FileUpdates, Is.Empty);
     }
 
     private static FileAnalysis Pending(

@@ -320,22 +320,35 @@ use_cases:
           - 분석 완료, METADATA 포인터와 FileAnalysisCompleted는 커밋한다.
       - id: FA-02-34
         given: >-
-          파일에 다른 Tag의 연결이 20개 있다. 첫 METADATA 결과의 그룹은 image이고,
+          파일에 사용자가 붙인 다른 Tag의 연결이 20개 있다. 첫 METADATA 결과의 그룹은 image이고,
           키 magika:image를 가진 Tag도 비교 이름이 같은 Tag도 없다.
         when: 판별 결과를 반영한다.
         then:
-          - Tag 조회·생성, 색상 정책 호출, TagCreated, 연결, FileTagsChanged와 파일 변경 등록은 0건이다.
-          - 분석 완료, METADATA 포인터와 FileAnalysisCompleted는 커밋한다.
+          - 파일당 상한과 관계없이 시스템 Tag를 만들어 TagCreated를 기록하고, 저장 뒤 다시 읽은 내부 ID로 연결을 추가해 연결이 21개가 된다.
+          - FileTagsChanged와 파일 버전 증가를 분석 완료와 같은 트랜잭션에서 커밋한다.
       - id: FA-02-35
-        given: 파일에 다른 Tag의 연결이 19개 있고, 키 magika:image를 가진 ACTIVE Tag가 있다.
+        given: 파일에 사용자가 붙인 다른 Tag의 연결이 20개 있고, 키 magika:image를 가진 ACTIVE Tag가 있다.
         when: 첫 METADATA 결과의 그룹 image를 반영한다.
         then:
-          - 그 Tag의 연결을 추가해 20개가 되고, FileTagsChanged와 파일 버전 증가를 같은 트랜잭션에서 커밋한다.
-    open_questions:
-      - >-
-        같은 Space에서 같은 그룹의 시스템 Tag 생성이 겹쳐 저장이 유일성 위반으로 실패하면 반영 트랜잭션만 다시 시도하는가
-        (기본값 14), Worker 재시도에 맡기는가? Tag 유즈케이스의 동시성 절은 Worker 재시도라고 적었고,
-        자동 태그 키 유일성 위반을 바꿀 오류 코드도 정해지지 않았다.
+          - 그 Tag의 연결을 추가해 21개가 되고, FileTagsChanged와 파일 버전 증가를 같은 트랜잭션에서 커밋한다. Tag 생성은 0건이다.
+      - id: FA-02-36
+        given: >-
+          첫 METADATA 결과의 그룹은 image이고 처음 반영할 때는 키 magika:image를 가진 Tag도 같은 이름의 Tag도 없다.
+          새 Tag를 등록한 저장은 다른 처리가 먼저 만든 같은 그룹 Tag 때문에 TAG_NAME_CONFLICT 또는
+          TAG_AUTO_TAG_KEY_CONFLICT를 반환하고, 다시 읽을 때는 그 Tag(키 magika:image, ACTIVE)가 있다.
+        when: 판별 결과를 기록하고 반영한다.
+        then:
+          - 충돌한 반영 트랜잭션을 롤백하고 같은 판별 결과로 반영만 다시 시도한다. 처리 포트 호출은 1회다.
+          - 재시도는 키로 찾은 기존 Tag의 연결, FileTagsChanged, 파일 버전 증가를 분석 완료와 함께 커밋한다.
+          - 재시도의 비교 이름 조회, Tag 생성과 TagCreated는 0건이고, 커밋된 Tag 생성과 TagCreated도 0건이다.
+      - id: FA-02-37
+        given: >-
+          키 magika:image를 가진 ACTIVE Tag가 있고 처음 읽은 파일 연결은 없다. 연결을 등록한 저장은 사용자가 같은 Tag를
+          먼저 붙여 FILE_TAG_CONFLICT를 반환하고, 다시 읽은 연결에는 사용자가 붙인 그 Tag의 연결이 있다.
+        when: 첫 METADATA 결과의 그룹 image를 기록하고 반영한다.
+        then:
+          - 충돌한 반영 트랜잭션을 롤백하고 같은 판별 결과로 반영만 다시 시도한다. 처리 포트 호출은 1회다.
+          - 재시도는 이미 붙은 연결을 보고 연결 추가, FileTagsChanged와 파일 변경 없이 분석 완료와 포인터를 커밋한다.
 
   - id: FA-03
     entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync

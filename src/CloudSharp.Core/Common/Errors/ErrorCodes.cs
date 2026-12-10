@@ -239,6 +239,9 @@ public static class ErrorCodes
         public const string InvalidStatus = "TAG_INVALID_STATUS";
         public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
         public const string AutoTagKeyInvalid = "TAG_AUTO_TAG_KEY_INVALID";
+
+        /// <summary>자동 태그 키 유일성 위반의 내부 코드다. 자동 태그 반영은 이 충돌을 반영 재시도로 처리한다.</summary>
+        public const string AutoTagKeyConflict = "TAG_AUTO_TAG_KEY_CONFLICT";
         public const string FileTagInvalid = "FILE_TAG_INVALID";
         public const string FileTagConflict = "FILE_TAG_CONFLICT";
         public const string ChangesRequired = "TAG_CHANGES_REQUIRED";
