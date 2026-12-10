@@ -135,7 +135,7 @@ METADATA 분석이 [Magika](https://github.com/google/magika)로 판별한 파�
    - 둘 다 없으면 `Tag.CreateForAutoTag`로 시스템 Tag를 만든다(기본값 2). 생성자가 없고, 이름은 그룹 값 그대로이며, 색상은 그룹마다 정한 고정값이다(기본값 13).
    - 키 붙이기와 시스템 생성은 사용자 요청이 아니므로 `TAGS_MANAGE`와 멱등 키를 쓰지 않는다. 시스템 생성은 사용자 생성과 같은 `TagCreated` 이벤트를 남기고, 키 붙이기는 Tag 버전을 올리지 않는다. 만든 Tag와 키를 붙인 Tag는 일반 Tag라 TG-04~07로 바꾸거나 지울 수 있다.
 6. **추가.** 파일에 그 Tag의 연결이 없을 때만 `FileTag.Attach`에 파일, Tag, 생성자 없음, `IClock.UtcNow`를 넘겨 붙인다. 이미 붙은 연결은 그대로 두고 어떤 연결도 지우지 않는다. 파일에 이미 20개가 붙어 있으면 붙이지 않는다(기본값 5).
-7. **파일 버전.** 붙였으면 `File.MarkTagsChanged`로 파일 버전과 `updatedAt`을 올리고, 관찰한 파일 버전을 원본 값으로 저장한다. TG-07이 태그 집합 전체를 교체하기 때문이다. 버전을 올리지 않으면 자동 태그가 붙기 전에 받은 ETag로 보낸 교체가 412 없이 통과해, 사용자가 본 적 없는 자동 태그를 지운다. 버전이 충돌하면 분석 반영 전체를 롤백하고 Worker가 같은 job을 다시 처리한다(FL-04와 같은 방식).
+7. **파일 버전.** 붙였으면 `File.MarkTagsChanged`로 파일 버전과 `updatedAt`을 올리고, 관찰한 파일 버전을 원본 값으로 저장한다. TG-07이 태그 집합 전체를 교체하기 때문이다. 버전을 올리지 않으면 자동 태그가 붙기 전에 받은 ETag로 보낸 교체가 412 없이 통과해, 사용자가 본 적 없는 자동 태그를 지운다. 버전이 충돌하면 분석 반영 전체를 롤백한 뒤 같은 판별 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 Worker가 같은 job을 다시 처리한다(FL-04와 같은 방식, [FileAnalysis 기본값 14](file-analysis-use-cases.md#분석-기본값)).
 8. **멱등.** 같은 분석의 적용은 멱등하다. 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
 9. **잠금과 이벤트.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 같은 파일의 분석 완료끼리는 최신 METADATA 결과를 갱신하는 FileAnalysis 흐름이 직렬화한다. 태그를 붙였으면 사용자 교체와 같은 `FileTagsChanged` 이벤트를 Outbox에 기록한다.
 
@@ -171,7 +171,7 @@ Space 필터는 Space 접근 자격, Space 상태, 요구 권한 순서로 확�
 
 - **표시·검색.** FL-01과 목록·검색 항목의 `tags`, 검색의 `tagPublicId` 조건은 File·Content 유즈케이스가 맡는다. `IFileAnnotationReader`와 검색 저장소가 `tags`·`file_tags`를 읽어 채우며, 삭제되지 않은 연결 중 `ACTIVE` Tag에 연결된 것만 쓴다. 사용자가 붙인 태그와 자동 태그를 구분하지 않는다. Tag 유즈케이스의 변경은 다음 조회부터 보인다.
 - **File.** TG-07·TG-08은 파일 버전과 `updatedAt`을 올리므로 FL-01의 ETag, 상세·목록의 `updatedAt`, `UPDATED_AT` 정렬에 반영된다. 파일의 다른 변경과 같은 버전을 두고 경합한다. [File 상세의 ETag](file-use-cases.md#조회)
-- **FileAnalysis.** TG-08은 METADATA 결과를 반영하는 FileAnalysis Worker 유즈케이스가 호출한다. Magika 연동 방식과 METADATA 결과 schema는 FileAnalysis 설계에서 정한다. LLM 기반 AI 요약(`AI_METADATA`)은 v1에서 뺐으므로 태그와 관련된 다른 분석은 없다.
+- **FileAnalysis.** TG-08은 METADATA 결과를 반영하는 FileAnalysis Worker 유즈케이스(FA-02)가 호출한다. Magika 연동과 METADATA 결과 schema는 [FileAnalysis 유즈케이스](file-analysis-use-cases.md#metadata)에서 정했다. Worker 이미지에 버전을 고정한 공식 CLI로 판별하고, 결과로 `mimeType`을 고치지 않으며, Magika 모델이 바뀌어도 기존 파일을 다시 판별하지 않는다. 악성 탐지 파일에도 판별과 자동 태그를 적용한다. 유형 태그는 형식만 드러내기 때문이다(FileAnalysis 기본값 5~8). LLM 기반 AI 요약(`AI_METADATA`)은 v1에서 뺐으므로 태그와 관련된 다른 분석은 없다.
 - **휴지통.** 휴지통에 들어간 파일의 연결은 그대로 둔다. 목록·검색에는 파일 자체가 나오지 않고, `TRASHED` 파일의 FL-01 상세에는 태그가 그대로 보이며, 복원하면 태그도 함께 돌아온다. TG-07은 휴지통의 파일을 바꾸지 않는다(기본값 6). 영구 삭제된 파일의 연결은 메타데이터를 정리할 때 파일 행보다 먼저 hard delete한다. [콘텐츠 테이블의 삭제 순서](../../.llm/database/content.md#관계-생성삭제-순서)
 - **Space 삭제.** Space 정리 흐름이 소속 콘텐츠와 함께 `file_tags`와 `tags`를 지운 뒤 Mount와 Space를 지운다. `DELETING`·`DELETED` Space에서는 Tag API가 404이므로 Tag 유즈케이스가 따로 처리하지 않는다.
 - **Mount.** Mount 보관은 그 Mount에 있는 파일의 TG-07만 막는다. 태그 정의는 Space가 `ACTIVE`이면 계속 관리할 수 있으며, Mount 권한 덮어쓰기는 태그 정의의 조회·관리에 영향을 주지 않는다.
@@ -268,11 +268,8 @@ Seafile 13.0의 메타데이터 기반 태그와 비교했고, 차이마다 다�
 
 ## 추가로 정할 항목
 
-- **Magika 연동.** 공식 .NET 바인딩이 없어 Rust CLI 호출, P/Invoke, 별도 서비스 중 하나를 골라야 한다. 저장소 객체를 로컬 경로로 읽을 수 없을 때(S3 등)의 처리, METADATA 결과에 담을 필드(세부 유형·MIME·점수)와 schema version, Magika 모델이 바뀔 때의 재분석 여부도 FileAnalysis 설계에서 정한다.
-- **서버 MIME과 Magika 결과.** 업로드 확정 때 추정한 `mimeType`과 Worker의 Magika 판별이 다를 수 있다. Magika 결과로 `mimeType`을 고칠지(파일 버전이 오른다), 그대로 둘지 정한다.
 - **큰 Tag의 삭제·병합.** TG-05·TG-06은 Tag 변경과 연결 제거·이동을 한 트랜잭션에서 한다(`.llm` 설계). 수십만 파일에 붙은 Tag는 트랜잭션이 길어지고 그동안 연결 행과 Tag 행이 잠긴다. 자동 태그의 그룹 Tag는 Space의 파일 대부분에 붙으므로 먼저 이 경우에 해당한다. P2-08 벤치마크로 시간을 재고, 길면 Tag만 먼저 `DELETED`로 바꾸고 연결은 Worker가 batch로 처리하는 방식을 검토한다. 표시·검색은 이미 `DELETED` Tag의 연결을 무시하므로 보이는 결과는 같지만 "한 트랜잭션" 설계를 바꿔야 한다.
 - **연결과 Tag의 보존 기간.** 제거한 연결은 `deleted_at`만 기록하므로 TG-07의 제거와 TG-05·TG-06마다 행이 쌓인다. Tag 도메인 설계는 연결을 존재·삭제로만 관리하고 이력은 AuditEvent에 남긴다고 적었지만, 테이블 설계와 도메인 코드는 `deleted_at`을 쓴다. 제거한 연결을 바로 지울지 보존 기간 뒤에 지울지, `DELETED` Tag는 언제 hard delete할지 정한다. 단, 자동 태그 키가 남은 `DELETED` Tag는 그 그룹을 끈 표시이므로 지우지 않는다(기본값 12).
-- **탐지 파일의 자동 태그.** 유형 태그는 내용이 아니라 형식만 드러내므로 악성 탐지 파일에 붙여도 노출 위험이 작다. 탐지 파일에도 METADATA 분석을 할지 FileAnalysis 설계에서 정한다.
 - **자동 태그 색상표.** 그룹마다 쓸 고정 색상(기본값 13)과, Magika 모델이 새 그룹을 더했을 때 쓸 색상을 TG-08 구현 때 정해 이 문서에 표로 남긴다.
 - **자동 태그 다시 켜기.** 키가 있는 Tag를 지우거나, 이미 키가 있는 대상으로 병합하면 그 그룹의 자동 태그가 꺼진다. v1에는 다시 켜는 방법이 없으므로, 필요하면 삭제된 Tag에 남은 키를 지우는 관리 기능을 정한다.
 - **감사.** AuditEvent 도메인의 v1 범위에는 태그가 없다. 태그 생성·수정·삭제·병합과 파일 태그 교체를 감사할지 정한다. 기획서의 v1→v2 대응표도 태그 수정의 감사 여부를 이 항목으로 미룬다.

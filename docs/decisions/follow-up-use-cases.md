@@ -63,5 +63,6 @@ MCP 검색 호출을 AuditEvent로 남길지는 아직 정하지 않았다. [Con
   - TrashOperation 취소. 휴지통 이동은 끝난 뒤 복원으로, 복원은 끝난 뒤 휴지통 이동으로 되돌리며 영구 삭제는 되돌리지 않는다. [Trash 기본값](../use-cases/trash-use-cases.md#휴지통-기본값)
   - 비동기 작업 목록. Upload와 TrashOperation은 생성 응답의 PublicId로만 조회한다. 필요해지면 두 작업을 함께 설계한다. [Trash 기본값](../use-cases/trash-use-cases.md#휴지통-기본값)
   - 공유 링크 token의 다시 보기·재발급, Mount 최상위 전체 공유, 공개 썸네일과 폴더 묶음(ZIP) 다운로드, 링크별 IP 제한·방문자 확인·접근 알림. [Share Link에 두지 않는 것](../use-cases/share-link-use-cases.md#v1에-두지-않는-것)
-- **아직 정하지 않은 동작.** 각 문서의 "추가로 정할 항목"에 있다. [Tag](../use-cases/tag-use-cases.md#추가로-정할-항목) · [Folder](../use-cases/folder-use-cases.md#추가로-정할-항목) · [Content](../use-cases/content-use-cases.md#추가로-정할-항목) · [Trash](../use-cases/trash-use-cases.md#추가로-정할-항목) · [Space](../use-cases/space-use-cases.md#api-계약에서-추가로-정할-항목) · [Share Link](../use-cases/share-link-use-cases.md#추가로-정할-항목)
-- **유즈케이스 문서가 없는 v1 영역.** 업로드, 다운로드, 파일 분석, 알림, 관리자 기능은 문서가 아직 없을 뿐 로드맵의 v1 작업이다. 다른 문서가 이 영역으로 넘긴 결정은 해당 유즈케이스를 설계할 때 정한다.
+  - 파일 분석의 일괄 재시도와 완료된 실행의 재분석(검사기 장애 뒤의 일괄 재검사, Magika 모델 변경 뒤의 재판별), 진행 중인 실행의 취소. 실패한 실행은 하나씩 다시 시도한다. [FileAnalysis 기본값](../use-cases/file-analysis-use-cases.md#분석-기본값)
+- **아직 정하지 않은 동작.** 각 문서의 "추가로 정할 항목"에 있다. [Tag](../use-cases/tag-use-cases.md#추가로-정할-항목) · [Folder](../use-cases/folder-use-cases.md#추가로-정할-항목) · [Content](../use-cases/content-use-cases.md#추가로-정할-항목) · [Trash](../use-cases/trash-use-cases.md#추가로-정할-항목) · [Space](../use-cases/space-use-cases.md#api-계약에서-추가로-정할-항목) · [Share Link](../use-cases/share-link-use-cases.md#추가로-정할-항목) · [FileAnalysis](../use-cases/file-analysis-use-cases.md#추가로-정할-항목)
+- **유즈케이스 문서가 없는 v1 영역.** 업로드, 다운로드, 알림, 관리자 기능은 문서가 아직 없을 뿐 로드맵의 v1 작업이다. 다른 문서가 이 영역으로 넘긴 결정은 해당 유즈케이스를 설계할 때 정한다.
