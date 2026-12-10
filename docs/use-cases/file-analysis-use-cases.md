@@ -278,7 +278,7 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - FA-06과 FA-08은 범위·상태 확인만 다르고 재시도 단계는 같으므로 공용 재시도 흐름을 함께 쓴다. `FileAnalysisDto`는 목록의 공통 필드를, `AdminFileAnalysisDto`는 여기에 Space·Mount PublicId와 실행기 이름·버전을 더한다.
 - FL-04·05·08과 TG-08은 기존 골격대로 `internal` 단계로 두고, 부르는 유즈케이스의 트랜잭션에서 실행한다.
 - Worker 설정(유형별 최대 시도 수와 시간 상한, backoff의 시작·상한·jitter, 반영 재시도 횟수, FA-03의 유예와 기간, batch 크기)은 TR-06처럼 생성자로 받는다.
-- 실행기 결과로 schema JSON을 만드는 일, Magika 결과로 미리보기 종류를 정하는 일, 재시도 여부와 대기 시간 계산은 Core 정책으로 둔다. 어댑터는 schema를 알지 못한다(기본값 5).
+- 실행기 결과로 schema JSON을 만드는 일, Magika 결과로 미리보기 종류를 정하는 일, TG-08이 만드는 Tag의 색상을 Magika 그룹으로 정하는 일, 재시도 여부와 대기 시간 계산은 Core 정책으로 둔다. 어댑터는 schema를 알지 못한다(기본값 5).
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다. 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
 
@@ -290,9 +290,10 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 | `IFileAnalysisMaintenanceReader` | FA-03을 위해 전달이 끊긴 `PENDING` 실행, 멈춘 `PROCESSING` 실행, `METADATA` 실행이 없는 최근 파일을 batch로 읽는다. |
 | `IFailedFileAnalysisReader` | FA-05의 Mount 범위 페이지와 FA-07의 Space 구분 없는 페이지를 읽는다. |
 | `IFileAnalysisEventWriter` | `FileAnalysisPlanned`(전달 가능 시각 포함)와 완료·부분 완료·실패 이벤트를 현재 트랜잭션의 Outbox에 등록한다. |
+| `IFileAnalysisAutoTagReader` | TG-08이 붙일 Tag를 반영 트랜잭션에서 읽는다. 자동 태그 키로 상태와 관계없이 공유 잠금과 함께 읽고, 없으면 비교 이름이 같은 `ACTIVE` Tag를 행 잠금과 함께 읽는다. [Tag 포트](tag-use-cases.md#core-구현-계약) |
 | `IMalwareScanner`·`IMetadataExtractor`·`IThumbnailGenerator` | `.llm`의 처리 포트다. storage 참조로 원문을 열어 실행하고, 성공·부분 성공·원인을 분류한 실패를 돌려준다. |
 
-파일은 RP-41(`IFileReader` 내부 ID)과 RP-39(`IFileAccessReader` 내부 ID, Space·Mount 상태 포함)로 읽고, FA-01의 Mount 범위 없는 PublicId 조회는 RP-42와 같은 조회다. 파일 변경은 RP-37(`IFileWriter`), 스캔 설정은 RP-40, FA-04의 대상은 RP-44를 쓴다. 자동 태그는 TG-08의 Tag 포트를, 감사는 AuditEvent 기록 포트를 쓰며, 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [File Repository](../repositories/file-repositories.md#저장소-계약)
+파일은 RP-41(`IFileReader` 내부 ID)과 RP-39(`IFileAccessReader` 내부 ID, Space·Mount 상태 포함)로 읽고, FA-01의 Mount 범위 없는 PublicId 조회는 RP-42와 같은 조회다. 파일 변경은 RP-37(`IFileWriter`), 스캔 설정은 RP-40, FA-04의 대상은 RP-44를 쓴다. 자동 태그는 TG-08의 Tag 포트(`ITagWriter`·`IFileTagReader`·`IFileTagWriter`)와 이벤트 포트(`ITagCreatedEventWriter`·`IFileTagsChangedEventWriter`), 색상 정책 `IFileAnalysisAutoTagColorSelector`를, 감사는 AuditEvent 기록 포트를 쓰며, 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [File Repository](../repositories/file-repositories.md#저장소-계약)
 
 ## 선행 변경
 

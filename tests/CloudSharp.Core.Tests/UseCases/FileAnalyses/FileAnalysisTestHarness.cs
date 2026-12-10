@@ -55,7 +55,19 @@ internal sealed record RecordedScanEvent(Guid FilePublicId, FileScanStatus Statu
 internal sealed record RecordedTagEvent(Guid FilePublicId, int TransactionId);
 internal sealed record RecordedAudit(FileAnalysisRetryAudit Audit, int TransactionId);
 internal sealed record RecordedTagAdd(FileTag Link, int TransactionId);
+internal sealed record RecordedTagCreate(Tag Tag, int TransactionId);
+internal sealed record RecordedTagUpdate(Tag Tag, long ExpectedVersion, int TransactionId);
+internal sealed record RecordedTagCreatedEvent(Guid TagPublicId, int TransactionId);
+internal sealed record RecordedAutoTagRead(AutoTagLookup Lookup, long SpaceId, string Value, int TransactionId);
 internal sealed record RecordedPointerAdvance(FileAnalysis Analysis, int TransactionId);
+
+/// <summary>자동 태그가 Tag를 찾는 방식이다. 키 조회는 상태와 관계없이, 이름 조회는 ACTIVE Tag만 찾는다.</summary>
+internal enum AutoTagLookup
+{
+    Key,
+    ActiveName,
+}
+
 internal sealed record RecordedSave(
     int Number,
     int TransactionId,
@@ -67,7 +79,8 @@ internal sealed record RecordedSave(
     int ScanEvents,
     int TagEvents,
     int TagAdds,
-    int Audits);
+    int Audits,
+    int TagCreates);
 
 internal sealed class FileAnalysisTestHarness
     : IAdminFileReader,
@@ -81,14 +94,18 @@ internal sealed class FileAnalysisTestHarness
       IFileAnalysisEventWriter,
       IFileAnalysisAutoTagReader,
       IFileScanEventWriter,
+      ITagCreatedEventWriter,
       IFileTagsChangedEventWriter,
       IMalwareScanner,
       IMetadataExtractor,
       IThumbnailGenerator,
       IFileAnalysisPreviewKindSelector,
+      IFileAnalysisAutoTagColorSelector,
       IScanPendingFileReader,
       IMalwareScanPolicyReader,
       IFileWriter,
+      ITagWriter,
+      IFileTagReader,
       IFileTagWriter
 {
     private readonly Dictionary<Guid, FileAnalysis> _analyses = [];
@@ -125,6 +142,12 @@ internal sealed class FileAnalysisTestHarness
     public List<RecordedScanEvent> ScanEvents { get; } = [];
     public List<RecordedTagEvent> TagEvents { get; } = [];
     public List<RecordedTagAdd> TagAdds { get; } = [];
+    public List<RecordedTagCreate> TagCreates { get; } = [];
+    public List<RecordedTagUpdate> TagUpdates { get; } = [];
+    public List<RecordedTagCreatedEvent> TagCreatedEvents { get; } = [];
+
+    /// <summary>저장에 성공한 새 Tag다. 저장소처럼 내부 ID를 받은 snapshot으로 남는다.</summary>
+    public List<RecordedTagCreate> SavedTags { get; } = [];
     public List<RecordedAudit> Audits { get; } = [];
     public List<RecordedPointerAdvance> PointerAdvances { get; } = [];
     public List<RecordedSave> Saves { get; } = [];
@@ -146,7 +169,9 @@ internal sealed class FileAnalysisTestHarness
     public List<(FileStorageReference Source, Guid FilePublicId, Guid AnalysisPublicId, string PreviewKind, TimeSpan Timeout)> ThumbnailCalls { get; } = [];
     public List<string> DeletedAssetKeys { get; } = [];
     public List<MetadataExtractionResult> PreviewSelections { get; } = [];
-    public List<(long SpaceId, string Group)> AutoTagReads { get; } = [];
+    public List<RecordedAutoTagRead> AutoTagReads { get; } = [];
+    public List<long> FileTagReads { get; } = [];
+    public List<string> ColorSelections { get; } = [];
 
     public Queue<IError?> SaveOutcomes { get; } = new();
     public IError? AnalysisAddFailure { get; set; }
@@ -178,7 +203,15 @@ internal sealed class FileAnalysisTestHarness
     public MalwareScanPolicy ScanPolicy { get; set; } = FileAnalysisTestData.ScanPolicy();
     public IError? ScanPolicyFailure { get; set; }
     public int ScanPolicyReadCount { get; private set; }
-    public Tag? ActiveAutoTag { get; set; }
+    /// <summary>자동 태그 키 조회가 찾는 Tag다. 상태와 관계없이 키가 같으면 반환한다.</summary>
+    public Tag? KeyedAutoTag { get; set; }
+
+    /// <summary>비교 이름 조회가 찾는 Tag다. ACTIVE이고 비교 이름이 같을 때만 반환한다.</summary>
+    public Tag? SameNameTag { get; set; }
+
+    public List<FileTag> ExistingFileTags { get; } = [];
+    public string AutoTagColor { get; set; } = "#4F9DDE";
+    public long NextSavedTagId { get; set; } = 9_001;
     public string? PreviewKind { get; set; } = "IMAGE";
     public IReadOnlyList<FileAnalysis> PendingRecoveryCandidates { get; set; } = [];
     public IReadOnlyList<FileAnalysis> TimedOutRecoveryCandidates { get; set; } = [];
@@ -189,7 +222,7 @@ internal sealed class FileAnalysisTestHarness
 
     public ExecuteFileAnalysisUseCase Execute => new(
         this, this, this, this, this, this, this, this, this, this,
-        this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RecoverFileAnalysesUseCase Recover => new(
         this, this, this, this, this, this, Planner, UnitOfWork, Transaction, Clock, Settings);
@@ -273,6 +306,9 @@ internal sealed class FileAnalysisTestHarness
         Assert.That(ScanEvents, Is.Empty);
         Assert.That(TagEvents, Is.Empty);
         Assert.That(TagAdds, Is.Empty);
+        Assert.That(TagCreates, Is.Empty);
+        Assert.That(TagUpdates, Is.Empty);
+        Assert.That(TagCreatedEvents, Is.Empty);
         Assert.That(Audits, Is.Empty);
         Assert.That(PointerAdvances, Is.Empty);
         Assert.That(Saves, Is.Empty);
@@ -616,16 +652,103 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(OutcomeEventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
-    public Task<Result<Tag?>> FindActiveAsync(
+    public Task<Result<Tag?>> FindByKeyForShareAsync(
         long spaceId,
-        string magikaGroup,
+        string autoTagKey,
         CancellationToken cancellationToken = default)
     {
-        Record("analysis.read-auto-tag");
-        AutoTagReads.Add((spaceId, magikaGroup));
-        return Task.FromResult(AutoTagReadFailure is { } failure
-            ? Result.Fail<Tag?>(failure)
-            : Result.Ok(ActiveAutoTag));
+        var transactionId = Transaction.RequireActive();
+        Record("auto-tag.read-key");
+        AutoTagReads.Add(new(AutoTagLookup.Key, spaceId, autoTagKey, transactionId));
+        if (AutoTagReadFailure is { } failure)
+        {
+            return Task.FromResult(Result.Fail<Tag?>(failure));
+        }
+
+        // 같은 트랜잭션에서 저장한 새 Tag는 저장소처럼 내부 ID와 함께 다시 읽힌다.
+        var tag = SavedTags.LastOrDefault(item => item.TransactionId == transactionId
+                && item.Tag.SpaceId == spaceId && item.Tag.AutoTagKey == autoTagKey)?.Tag
+            ?? (KeyedAutoTag is { } keyed && keyed.SpaceId == spaceId && keyed.AutoTagKey == autoTagKey ? keyed : null);
+        return Task.FromResult(Result.Ok(tag is null ? null : FileAnalysisTestData.Copy(tag)));
+    }
+
+    public Task<Result<Tag?>> FindActiveByNameForUpdateAsync(
+        long spaceId,
+        string normalizedName,
+        CancellationToken cancellationToken = default)
+    {
+        var transactionId = Transaction.RequireActive();
+        Record("auto-tag.read-name");
+        AutoTagReads.Add(new(AutoTagLookup.ActiveName, spaceId, normalizedName, transactionId));
+        if (AutoTagReadFailure is { } failure)
+        {
+            return Task.FromResult(Result.Fail<Tag?>(failure));
+        }
+
+        var tag = SameNameTag is { } candidate && candidate.SpaceId == spaceId
+            && candidate.NormalizedName == normalizedName && candidate.Status == TagStatus.Active
+                ? FileAnalysisTestData.Copy(candidate)
+                : null;
+        return Task.FromResult(Result.Ok(tag));
+    }
+
+    public Task<Result> AddAsync(Tag tag, CancellationToken cancellationToken = default)
+    {
+        var transactionId = Transaction.RequireActive();
+        Record("tag.add");
+        TagCreates.Add(new(FileAnalysisTestData.Copy(tag), transactionId));
+        return Task.FromResult(Result.Ok());
+    }
+
+    public Task<Result> UpdateAsync(Tag tag, long expectedVersion, CancellationToken cancellationToken = default)
+    {
+        var transactionId = Transaction.RequireActive();
+        Record("tag.update");
+        TagUpdates.Add(new(FileAnalysisTestData.Copy(tag), expectedVersion, transactionId));
+        return Task.FromResult(Result.Ok());
+    }
+
+    Task<Result> ITagCreatedEventWriter.AddAsync(Guid tagPublicId, CancellationToken cancellationToken)
+    {
+        var transactionId = Transaction.RequireActive();
+        Record("tag.event-created");
+        TagCreatedEvents.Add(new(tagPublicId, transactionId));
+        return Task.FromResult(Result.Ok());
+    }
+
+    public Task<Result<IReadOnlyList<FileTag>>> ReadActiveAsync(
+        long fileId,
+        CancellationToken cancellationToken = default)
+    {
+        Record("file-tag.read");
+        FileTagReads.Add(fileId);
+        return Task.FromResult(Result.Ok<IReadOnlyList<FileTag>>(
+            ExistingFileTags.Where(link => link.FileId == fileId).Select(Copy).ToArray()));
+    }
+
+    public string Select(string magikaGroup)
+    {
+        Record("auto-tag.select-color");
+        ColorSelections.Add(magikaGroup);
+        return AutoTagColor;
+    }
+
+    /// <summary>저장에 성공하면 그 트랜잭션에서 등록한 새 Tag에 저장소처럼 내부 ID를 준다.</summary>
+    internal void AssignSavedTagIds(int transactionId)
+    {
+        foreach (var create in TagCreates.Where(item => item.TransactionId == transactionId))
+        {
+            if (SavedTags.Any(saved => saved.Tag.PublicId == create.Tag.PublicId))
+            {
+                continue;
+            }
+
+            var tag = create.Tag;
+            SavedTags.Add(new(Tag.Reconstitute(
+                NextSavedTagId++, tag.PublicId, tag.SpaceId, tag.CreatedByUserId, tag.AutoTagKey, tag.Name,
+                tag.NormalizedName, tag.Color, tag.Status, tag.Version, tag.CreatedAt, tag.UpdatedAt, tag.DeletedAt),
+                transactionId));
+        }
     }
 
     public Task<Result> AddAsync(
@@ -909,10 +1032,16 @@ internal sealed class RecordingFileAnalysisUnitOfWork(
             owner.ScanEvents.Count(item => item.TransactionId == transactionId),
             owner.TagEvents.Count(item => item.TransactionId == transactionId),
             owner.TagAdds.Count(item => item.TransactionId == transactionId),
-            owner.Audits.Count(item => item.TransactionId == transactionId));
+            owner.Audits.Count(item => item.TransactionId == transactionId),
+            owner.TagCreates.Count(item => item.TransactionId == transactionId));
         owner.Saves.Add(save);
         transaction.MarkSaved();
         var failure = owner.SaveOutcomes.Count > 0 ? owner.SaveOutcomes.Dequeue() : null;
+        if (failure is null)
+        {
+            owner.AssignSavedTagIds(transactionId);
+        }
+
         return Task.FromResult(failure is null ? Result.Ok(0) : Result.Fail<int>(failure));
     }
 }

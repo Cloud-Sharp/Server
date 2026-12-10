@@ -144,11 +144,13 @@ use_cases:
       - id: FA-02-11
         given: >-
           ARCHIVED Space·Mount의 TRASHED 파일에 첫 METADATA가 완료된다. 기존 포인터와 THUMBNAIL 이력은 없고,
-          판별 그룹의 활성 Tag가 있다. 미리보기 정책은 IMAGE 또는 VIDEO를 결정한다. 검사 상태는 PENDING 또는 MALICIOUS다.
+          판별 그룹 image의 자동 태그 키 magika:image를 가진 ACTIVE Tag가 있다. 미리보기 정책은 IMAGE 또는 VIDEO를 결정한다.
+          검사 상태는 PENDING 또는 MALICIOUS다.
         when: 그룹·label·MIME·점수를 담은 판별 결과를 반영한다.
         then:
           - 검사 완료를 기다리는 호출은 0회다. METADATA v1 JSON을 기록하고 최신 결과 포인터를 이 실행으로 옮긴다.
-          - 그룹 Tag 연결을 추가하고 FileTagsChanged를 기록한다. 파일 버전·UpdatedAt을 갱신해 관찰한 이전 버전으로 등록하고 기존 사용자 태그·MimeType을 보존한다.
+          - 반영 트랜잭션에서 키 magika:image로 찾은 Tag의 연결(생성자 null)을 추가하고 FileTagsChanged를 기록한다. 파일 버전·UpdatedAt을 갱신해 관찰한 이전 버전으로 등록하고 기존 사용자 태그·MimeType을 보존한다.
+          - 비교 이름 조회, Tag 생성·변경과 TagCreated는 0건이다.
           - Worker 설정으로 순서 1, Attempt=0의 THUMBNAIL과 FileAnalysisPlanned를 등록한다.
           - 분석 완료와 FileAnalysisCompleted, 포인터, 태그, 새 계획과 이벤트를 한 트랜잭션에서 저장·커밋한다.
       - id: FA-02-12
@@ -252,7 +254,7 @@ use_cases:
           - 성공 결과의 Status·ErrorCode는 다시 읽은 실행의 값이다. 처리 포트 호출은 1회이고, 늦은 결과에 따른 파일·이벤트·다음 실행 커밋은 0회다.
       - id: FA-02-26
         given: >-
-          첫 METADATA 결과의 그룹은 inode·unknown이 아니고 판별 그룹의 활성 Tag가 있다.
+          첫 METADATA 결과의 그룹은 inode·unknown이 아니고 판별 그룹의 자동 태그 키를 가진 ACTIVE Tag가 있다.
           미리보기 정책은 TEXT, PDF 또는 AUDIO를 결정하고 THUMBNAIL 이력은 없다.
         when: 판별 결과를 반영한다.
         then:
@@ -275,6 +277,65 @@ use_cases:
           - 실행을 FAILED와 해당 원인으로 끝내고 다음 실행 등록은 0건이다.
           - 관찰한 버전 6으로 파일 검사 FAILED를 등록하고 FileAnalysisFailed·FileScanFailed와 함께 저장·커밋한다.
           - 성공 결과는 Status=FAILED, ErrorCode·OriginalErrorCode=해당 원인, RetryScheduled=false다.
+      - id: FA-02-29
+        given: >-
+          첫 METADATA 결과의 그룹은 image이고 파일 버전은 4, 연결은 없다. 키 magika:image를 가진 Tag도,
+          비교 이름 IMAGE인 ACTIVE Tag도 없다. 색상 정책은 image에 고정 색상을 돌려준다.
+        when: 판별 결과를 반영한다.
+        then:
+          - 반영 트랜잭션에서 키 magika:image, 이어서 비교 이름 IMAGE로 조회하고 색상 정책을 image로 한 번 호출한다.
+          - 생성자 null, 키 magika:image, 이름 image, 정책의 색상, ACTIVE, 버전 1인 Tag를 등록하고 그 PublicId로 TagCreated를 기록한다.
+          - 새 Tag를 먼저 저장한 뒤 키로 다시 읽은 내부 ID로 연결(생성자 null)을 추가하고 FileTagsChanged를 기록한다. 파일 버전 5·UpdatedAt을 관찰한 버전 4로 등록한다.
+          - Tag 등록부터 분석 완료까지 한 트랜잭션에서 저장 2회, 커밋 1회로 끝난다. 기존 Tag 변경 등록은 0건이다.
+      - id: FA-02-30
+        given: >-
+          첫 METADATA 결과의 그룹은 image다. 키 magika:image를 가진 Tag는 없고, 사용자가 만든
+          비교 이름 IMAGE의 ACTIVE Tag(이름 Image, 키 없음, 버전 3)가 있다.
+        when: 판별 결과를 반영한다.
+        then:
+          - 그 Tag에 키 magika:image를 붙여 관찰한 버전 3을 원본 값으로 변경을 등록한다. 이름·색상·생성자·버전·UpdatedAt은 그대로다.
+          - 그 Tag의 연결과 FileTagsChanged를 기록하고 파일 버전을 올려 같은 트랜잭션에서 커밋한다.
+          - Tag 생성, TagCreated와 색상 정책 호출은 0건이다.
+      - id: FA-02-31
+        given: >-
+          첫 METADATA 결과의 그룹은 image다. 키 magika:image를 가진 Tag는 없고,
+          비교 이름 IMAGE의 ACTIVE Tag는 다른 그룹의 키 magika:document를 가졌다.
+        when: 판별 결과를 반영한다.
+        then:
+          - Tag 생성·변경, TagCreated, 연결, FileTagsChanged와 파일 변경 등록은 0건이다.
+          - 분석 완료, METADATA 포인터와 FileAnalysisCompleted는 커밋하고 Status=COMPLETED로 성공한다.
+      - id: FA-02-32
+        given: >-
+          첫 METADATA 결과의 그룹은 image다. 키 magika:image를 가진 Tag는 사용자가 지워 DELETED이고,
+          비교 이름 IMAGE의 ACTIVE Tag도 있다.
+        when: 판별 결과를 반영한다.
+        then:
+          - 키 조회만 하고 비교 이름 조회, Tag 생성·변경, TagCreated, 연결, FileTagsChanged와 파일 변경 등록은 0건이다.
+          - 분석 완료, METADATA 포인터와 FileAnalysisCompleted는 커밋하고 Status=COMPLETED로 성공한다.
+      - id: FA-02-33
+        given: 키 magika:image를 가진 ACTIVE Tag가 있고, 파일에는 사용자가 붙인 그 Tag의 연결이 이미 있다.
+        when: 첫 METADATA 결과의 그룹 image를 반영한다.
+        then:
+          - 연결 추가, FileTagsChanged와 파일 변경 등록은 0건이며 파일 버전·UpdatedAt을 보존한다.
+          - 분석 완료, METADATA 포인터와 FileAnalysisCompleted는 커밋한다.
+      - id: FA-02-34
+        given: >-
+          파일에 다른 Tag의 연결이 20개 있다. 첫 METADATA 결과의 그룹은 image이고,
+          키 magika:image를 가진 Tag도 비교 이름이 같은 Tag도 없다.
+        when: 판별 결과를 반영한다.
+        then:
+          - Tag 조회·생성, 색상 정책 호출, TagCreated, 연결, FileTagsChanged와 파일 변경 등록은 0건이다.
+          - 분석 완료, METADATA 포인터와 FileAnalysisCompleted는 커밋한다.
+      - id: FA-02-35
+        given: 파일에 다른 Tag의 연결이 19개 있고, 키 magika:image를 가진 ACTIVE Tag가 있다.
+        when: 첫 METADATA 결과의 그룹 image를 반영한다.
+        then:
+          - 그 Tag의 연결을 추가해 20개가 되고, FileTagsChanged와 파일 버전 증가를 같은 트랜잭션에서 커밋한다.
+    open_questions:
+      - >-
+        같은 Space에서 같은 그룹의 시스템 Tag 생성이 겹쳐 저장이 유일성 위반으로 실패하면 반영 트랜잭션만 다시 시도하는가
+        (기본값 14), Worker 재시도에 맡기는가? Tag 유즈케이스의 동시성 절은 Worker 재시도라고 적었고,
+        자동 태그 키 유일성 위반을 바꿀 오류 코드도 정해지지 않았다.
 
   - id: FA-03
     entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync

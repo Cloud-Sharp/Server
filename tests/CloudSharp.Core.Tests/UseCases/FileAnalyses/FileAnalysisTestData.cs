@@ -143,6 +143,11 @@ internal static class FileAnalysisTestData
             301, PublicId(700_301), spaceId, null, $"magika:{group}", group, group.ToUpperInvariant(),
             "#112233", TagStatus.Active, 1, Now.AddDays(-2), Now.AddDays(-2), null);
 
+    public static Tag Copy(Tag tag) =>
+        Tag.Reconstitute(
+            tag.Id, tag.PublicId, tag.SpaceId, tag.CreatedByUserId, tag.AutoTagKey, tag.Name, tag.NormalizedName,
+            tag.Color, tag.Status, tag.Version, tag.CreatedAt, tag.UpdatedAt, tag.DeletedAt);
+
     public static FileAnalysisWorkerSettings Settings(
         int maxAttempts = 3,
         int resultWriteRetryCount = 2,

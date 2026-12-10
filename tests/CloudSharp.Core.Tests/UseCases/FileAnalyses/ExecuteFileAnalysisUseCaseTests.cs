@@ -345,7 +345,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
             status: ContentLifecycleStatus.Trashed, scanStatus: scanStatus, mimeType: "application/octet-stream");
         var analysis = Pending(FileAnalysisType.Metadata, file);
         harness.Seed(analysis, file, SpaceStatus.Archived, MountStatus.Archived);
-        harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+        harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
         harness.PreviewKind = previewKind;
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult("image", "png", "image/png", 0.99)));
@@ -369,7 +369,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(pointer.Analysis.PublicId, Is.EqualTo(analysis.PublicId));
         var tag = harness.TagAdds.Single().Link;
         Assert.That(tag.FileId, Is.EqualTo(file.Id));
-        Assert.That(tag.TagId, Is.EqualTo(harness.ActiveAutoTag.Id));
+        Assert.That(tag.TagId, Is.EqualTo(harness.KeyedAutoTag.Id));
         Assert.That(tag.CreatedByUserId, Is.Null);
         Assert.That(harness.TagEvents.Single().FilePublicId, Is.EqualTo(file.PublicId));
         var fileUpdate = harness.FileUpdates.Single();
@@ -464,7 +464,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         harness.PointerOutcomes.Enqueue(new FileAnalysisResultPointerUpdate(false, false));
         if (type == FileAnalysisType.Metadata)
         {
-            harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+            harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
             harness.MetadataResults.Enqueue(Result.Ok(new MetadataExtractionResult("image", "png", "image/png", 0.9)));
         }
         else
@@ -502,7 +502,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
             initialFile.Id,
             FileAnalysisTestData.Access(initialFile),
             FileAnalysisTestData.Access(latestFile, spaceStatus));
-        harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+        harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult("image", "png", "image/png", 0.9, warningCode)));
 
@@ -693,7 +693,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         var file = FileAnalysisTestData.File();
         var analysis = Pending(FileAnalysisType.Metadata, file);
         harness.Seed(analysis, file);
-        harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+        harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult(" ", "unknown", "application/octet-stream", 0.2)));
 
@@ -855,7 +855,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
             FileAnalysisTestData.Access(initialFile),
             FileAnalysisTestData.Access(firstApplyFile),
             FileAnalysisTestData.Access(retryFile));
-        harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+        harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
         harness.PreviewKind = "TEXT";
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult("image", "png", "image/png", 0.9)));
@@ -899,7 +899,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         var file = FileAnalysisTestData.File();
         var analysis = Pending(FileAnalysisType.Metadata, file);
         harness.Seed(analysis, file);
-        harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+        harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
         harness.PreviewKind = "IMAGE";
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult("image", "png", "image/png", 0.9)));
@@ -987,7 +987,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         var file = FileAnalysisTestData.File(version: 4, mimeType: "application/octet-stream");
         var analysis = Pending(FileAnalysisType.Metadata, file);
         harness.Seed(analysis, file);
-        harness.ActiveAutoTag = FileAnalysisTestData.AutoTag();
+        harness.KeyedAutoTag = FileAnalysisTestData.AutoTag();
         harness.PreviewKind = previewKind;
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult("image", "png", "image/png", 0.9)));
@@ -1001,7 +1001,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(pointer.Analysis.PublicId, Is.EqualTo(analysis.PublicId));
         Assert.That(pointer.TransactionId, Is.EqualTo(completion.TransactionId));
         var tag = harness.TagAdds.Single();
-        Assert.That(tag.Link.TagId, Is.EqualTo(harness.ActiveAutoTag.Id));
+        Assert.That(tag.Link.TagId, Is.EqualTo(harness.KeyedAutoTag.Id));
         Assert.That(tag.TransactionId, Is.EqualTo(completion.TransactionId));
         Assert.That(harness.TagEvents.Single().TransactionId, Is.EqualTo(completion.TransactionId));
         var fileUpdate = harness.FileUpdates.Single();

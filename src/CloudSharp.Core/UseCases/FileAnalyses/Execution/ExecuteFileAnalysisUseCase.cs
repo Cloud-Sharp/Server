@@ -19,14 +19,18 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
     private IFileWriter FileWriter { get; } = null!;
     private IFileAnalysisResultPointerWriter ResultPointerWriter { get; } = null!;
     private IFileAnalysisAutoTagReader AutoTagReader { get; } = null!;
+    private ITagWriter TagWriter { get; } = null!;
+    private IFileTagReader FileTagReader { get; } = null!;
     private IFileTagWriter FileTagWriter { get; } = null!;
     private IFileAnalysisEventWriter EventWriter { get; } = null!;
     private IFileScanEventWriter ScanEventWriter { get; } = null!;
+    private ITagCreatedEventWriter TagCreatedEventWriter { get; } = null!;
     private IFileTagsChangedEventWriter TagsChangedEventWriter { get; } = null!;
     private IMalwareScanner MalwareScanner { get; } = null!;
     private IMetadataExtractor MetadataExtractor { get; } = null!;
     private IThumbnailGenerator ThumbnailGenerator { get; } = null!;
     private IFileAnalysisPreviewKindSelector PreviewKindSelector { get; } = null!;
+    private IFileAnalysisAutoTagColorSelector AutoTagColorSelector { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -41,14 +45,18 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         IFileWriter fileWriter,
         IFileAnalysisResultPointerWriter resultPointerWriter,
         IFileAnalysisAutoTagReader autoTagReader,
+        ITagWriter tagWriter,
+        IFileTagReader fileTagReader,
         IFileTagWriter fileTagWriter,
         IFileAnalysisEventWriter eventWriter,
         IFileScanEventWriter scanEventWriter,
+        ITagCreatedEventWriter tagCreatedEventWriter,
         IFileTagsChangedEventWriter tagsChangedEventWriter,
         IMalwareScanner malwareScanner,
         IMetadataExtractor metadataExtractor,
         IThumbnailGenerator thumbnailGenerator,
         IFileAnalysisPreviewKindSelector previewKindSelector,
+        IFileAnalysisAutoTagColorSelector autoTagColorSelector,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
@@ -60,14 +68,18 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         FileWriter = fileWriter;
         ResultPointerWriter = resultPointerWriter;
         AutoTagReader = autoTagReader;
+        TagWriter = tagWriter;
+        FileTagReader = fileTagReader;
         FileTagWriter = fileTagWriter;
         EventWriter = eventWriter;
         ScanEventWriter = scanEventWriter;
+        TagCreatedEventWriter = tagCreatedEventWriter;
         TagsChangedEventWriter = tagsChangedEventWriter;
         MalwareScanner = malwareScanner;
         MetadataExtractor = metadataExtractor;
         ThumbnailGenerator = thumbnailGenerator;
         PreviewKindSelector = previewKindSelector;
+        AutoTagColorSelector = autoTagColorSelector;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
