@@ -180,7 +180,7 @@ public sealed class PlanFileAnalysesUseCaseTests
     public async Task ExecuteAsync_ShouldRollbackRegistrationConflictAndSucceedOnRetry()
     {
         var harness = new FileAnalysisTestHarness();
-        var file = FileAnalysisTestData.File();
+        var file = FileAnalysisTestData.File(scanStatus: FileScanStatus.Skipped);
         harness.SeedFile(file);
         harness.ScriptExistingTypes(
             file.Id,

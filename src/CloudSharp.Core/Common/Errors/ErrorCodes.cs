@@ -209,6 +209,7 @@ public static class ErrorCodes
         public const string Quarantined = "FILE_QUARANTINED";
         public const string ScanStatusInvalid = "FILE_SCAN_STATUS_INVALID";
         public const string StorageInvalid = "FILE_STORAGE_INVALID";
+        public const string StorageMissing = "FILE_STORAGE_MISSING";
     }
 
     public static class FileAnalysis
@@ -217,6 +218,11 @@ public static class ErrorCodes
         public const string RetryExhausted = "ANALYSIS_RETRY_EXHAUSTED";
         public const string ScanDisabled = "ANALYSIS_SCAN_DISABLED";
         public const string SchemaInvalid = "ANALYSIS_SCHEMA_INVALID";
+        public const string ProviderFailed = "ANALYSIS_PROVIDER_FAILED";
+        public const string Timeout = "ANALYSIS_TIMEOUT";
+        public const string Unsupported = "ANALYSIS_UNSUPPORTED";
+        public const string TargetUnavailable = "ANALYSIS_TARGET_UNAVAILABLE";
+        public const string ScanIncomplete = "ANALYSIS_SCAN_INCOMPLETE";
     }
 
     public static class Trash
