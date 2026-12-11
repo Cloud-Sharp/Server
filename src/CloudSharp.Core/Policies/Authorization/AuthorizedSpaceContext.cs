@@ -16,6 +16,7 @@ public sealed class AuthorizedSpaceContext
     public long? MembershipId { get; }
     public IReadOnlySet<SpacePermission> EffectivePermissions { get; }
     public SpaceAuthorizationSource AuthorizationSource { get; }
+    internal CurrentActor? Actor { get; }
 
     internal AuthorizedSpaceContext(
         long spaceId,
@@ -33,5 +34,24 @@ public sealed class AuthorizedSpaceContext
         MembershipId = membershipId;
         EffectivePermissions = effectivePermissions.ToFrozenSet();
         AuthorizationSource = authorizationSource;
+    }
+
+    internal AuthorizedSpaceContext(
+        long spaceId,
+        Guid spacePublicId,
+        CurrentActor actor,
+        long? membershipId,
+        IEnumerable<SpacePermission> effectivePermissions,
+        SpaceAuthorizationSource authorizationSource)
+        : this(
+            spaceId,
+            spacePublicId,
+            actor.ActorType,
+            actor.UserId,
+            membershipId,
+            effectivePermissions,
+            authorizationSource)
+    {
+        Actor = actor;
     }
 }
