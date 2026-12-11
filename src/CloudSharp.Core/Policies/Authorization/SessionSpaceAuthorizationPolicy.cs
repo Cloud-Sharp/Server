@@ -85,7 +85,7 @@ public static class SessionSpaceAuthorizationPolicy
         }
 
         return Result.Ok(new AuthorizedSpaceContext(
-            space.Id, space.PublicId, actor.ActorType, actor.UserId,
+            space.Id, space.PublicId, actor,
             source == SpaceAuthorizationSource.Membership ? membership!.Id : null,
             effective, source));
     }

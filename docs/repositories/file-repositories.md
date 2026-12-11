@@ -47,7 +47,7 @@ FL-01·02의 순서는 Core 구현을, FL-03~08의 순서는 [File 유즈케이�
   - 저장값이 `File.Reconstitute`의 조건(빈 storage 참조, 음수 크기, `MALICIOUS`가 아닌 파일의 해제 시각 등)을 어기면 예외를 호출자에게 그대로 전파한다.
   - `File`을 반환하는 RP-39와 다른 도메인의 포트(`IShareLinkAccessReader`, `ITrashTreeReader`)도 같은 `FileEntity` 매핑으로 복원해, 복원 규칙을 한곳에 둔다(제안).
 - **분석·태그.** RP-38은 호출 한 번에 요청한 ID 집합을 함께 읽고, 파일마다 조회를 반복하지 않는다. 목록·검색·공개 탐색이 페이지마다 이 포트를 한 번 부르기 때문이다.
-  - 분석은 `files.latest_metadata_analysis_id`가 가리키는 결과에서 미리보기 종류를 읽고, `latest_thumbnail_analysis_id`가 있으면 썸네일이 있다고 본다. 최신 `METADATA` 분석 상태는 `file_analyses`의 `(file_id, analysis_type, status, execution_sequence DESC)` 인덱스로 찾는다. 재분석 중에도 반영된 결과는 유지되므로, 반영된 결과와 최신 상태는 서로 다른 분석에서 올 수 있다.
+  - 분석은 `files.latest_metadata_analysis_id`가 가리키는 결과의 `result_json`에서 미리보기 종류(`previewKind`)를 읽고, `latest_thumbnail_analysis_id`가 있으면 썸네일이 있다고 본다. 최신 `METADATA` 분석은 schema version과 관계없이 실행 순서(`execution_sequence`)가 가장 큰 실행이며, `file_analyses`의 `(file_id, analysis_type, status, execution_sequence DESC)` 인덱스로 찾는다. 재분석 중에도 반영된 결과는 유지되므로, 반영된 결과와 최신 상태는 서로 다른 분석에서 올 수 있다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
   - 태그는 `file_tags`의 삭제되지 않은 연결을 `ACTIVE` Tag와 조인해 읽으며, 파일 기준 부분 유일 인덱스 `(file_id, tag_id)`를 쓴다. 정렬과 중복 제거는 Core(`FileUseCaseSupport.ProjectTags`)가 하므로 저장소는 정렬하지 않는다.
   - 분석·태그 projection을 구현하기 전에는 모든 파일을 결과에서 생략해 빈 사전을 반환한다. 이는 모든 파일이 분석 전이고 태그가 없는 것과 같은 결과다.
 - **접근 판정.** RP-39는 `FindByPublicIdAsync`이면 `ux_directory_entries_public_id`로, `FindByIdAsync`이면 PK로 파일 행을 찾는다. 그다음 부모부터 RP-31과 같은 재귀 조회로 사슬을 읽고, `mounts`·`spaces`의 상태를 같은 문장에서 조인한다. 사슬의 100개 상한과, 그 안에서 최상위에 닿지 못하면 `InvalidOperationException`을 던지는 규칙도 RP-31과 같다.
@@ -84,14 +84,13 @@ File 유즈케이스가 쓰지만 다른 문서나 후속 설계가 계약을 �
 |---|---|---|
 | RP-12 `ISpaceAuthorizationReader` | FL-02 | [Space Repository](space-repositories.md#저장소-계약) |
 | RP-29~31·34 잠금, 폴더 조회, 조상 사슬, 이름 확인 | FL-01·02·06·07 | [Folder Repository](folder-repositories.md#저장소-계약) |
-| 분석 완료·계획·취소 | FL-04·05·08 | FileAnalysis 저장소 설계(`IFileAnalysisRepository` 후보). [FileAnalysis 도메인](../../.llm/domains/file-analysis.md) |
+| 분석 완료·계획·취소, 결과 포인터 갱신 | FL-04·05·08 | [FileAnalysis 유즈케이스의 Core 구현 계약](../use-cases/file-analysis-use-cases.md#core-구현-계약). 포인터 열은 RP-37이 아니라 FileAnalysis 쪽 포트가 쓴다 |
 | 파일 이벤트 Outbox | FL-02(`FileRenamed`·`FileMoved`), FL-04, FL-07 | Outbox 구현 |
 | AuditEvent 기록 | FL-07 | AuditEvent 저장소 설계 |
 | 저장소 객체 확인·삭제(`IFileStorageObjectChecker`·`ITrashFileStorageDeleter`) | 다운로드 grant 발급(SH-10 포함), TR-06 | Storage adapter. FL-03은 DB에 기록된 상태만 판정하고, 객체 확인은 호출자가 한다 |
 
 ## 정할 것
 
-- RP-38이 쓰는 최신 `METADATA` 분석의 기준(실행 순서와 schema 버전)과, 결과 JSON에서 미리보기 종류를 읽는 위치. FileAnalysis 설계에서 정한다.
 - RP-40의 설정 저장소와 캐시 TTL, RP-44의 기준 시각(스캔을 끈 시각)을 기록할 위치. 시스템 설정 설계에서 정한다. RP-44 조회는 전달받은 기준 시각을 그대로 사용한다.
 
 ## 검증 기준

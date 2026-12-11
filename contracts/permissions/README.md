@@ -50,8 +50,11 @@ Space 권한 매트릭스와 endpoint별 인가 계약. Session 사용자 정책
 | `MOUNT_MANAGE` | `MountManage` | Mount 개설, Mount의 설정 변경·보관·재활성화와 권한 덮어쓰기 관리 |
 | `MOUNT_VIEW` | `MountView` | Mount 보기와 그 안의 활동. 최종 값이 없으면 해당 Mount의 다른 권한도 무효 |
 | `FILES_PREVIEW` | `FilesPreview` | 파일 원문 inline preview. `FILES_READ`가 없으면 무효 |
+| `FILES_REANALYZE` | `FilesReanalyze` | Mount의 실패한 파일 분석 조회와 재시도(재검사 포함). `FILES_READ`가 없으면 무효 |
 
 `UPLOADS_MANAGE`, `OPERATIONS_MANAGE`는 별개 권한이다. 기본 ADMIN과 OWNER가 보유하고 MEMBER·VIEWER에는 기본 부여하지 않는다. `FILES_WRITE`로 대체하거나 자동 포함시키지 않는다. Upload 생성이나 비동기 작업 생성 권한도 부여하지 않는다. 내부 WorkerJob·DLQ 운영 권한은 `OPERATIONS_MANAGE`의 범위가 아니다.
+
+`FILES_REANALYZE`는 검사기 부하를 만들고 검사 상태를 바꾸는 Mount 범위 권한이다. 기본 ADMIN과 OWNER가 보유하고 MEMBER·VIEWER에는 기본 부여하지 않으며, 다른 멤버에게는 Mount 덮어쓰기로 준다. `FILES_WRITE`·`MOUNT_MANAGE`로 대체하거나 자동 포함시키지 않는다. 시스템 어드민의 관리자 API(`/api/v2/admin/file-analyses`)는 이 권한과 별개다. [FileAnalysis 유즈케이스](../../docs/use-cases/file-analysis-use-cases.md#실패-조회와-재시도-fa-0508)
 
 Permission enum과 안정된 code 매핑, Session 인가 계약·Core 정책·Infrastructure 서비스는 구현한다.
 서비스는 조회 port를 통해 매 요청 최신 snapshot을 평가하며 PostgreSQL reader adapter와 scoped DI 등록도
@@ -103,10 +106,10 @@ Permission enum과 안정된 code 매핑, Session 인가 계약·Core 정책·In
 
 ## Mount 권한
 
-Mount 권한은 Discord 채널 권한처럼 Space 권한을 덮어쓴다. Space Role의 Mount 범위 권한(`MOUNT_VIEW`, `MOUNT_MANAGE`, `FILES_READ`, `FILES_PREVIEW`, `FILES_DOWNLOAD`, `FILES_WRITE`)이 기본값이고, 각 Mount의 Role·사용자 덮어쓰기가 그 Mount 안에서만 허용·거부한다. 별도의 Mount 전용 권한 코드는 없다.
+Mount 권한은 Discord 채널 권한처럼 Space 권한을 덮어쓴다. Space Role의 Mount 범위 권한(`MOUNT_VIEW`, `MOUNT_MANAGE`, `FILES_READ`, `FILES_PREVIEW`, `FILES_DOWNLOAD`, `FILES_WRITE`, `FILES_REANALYZE`)이 기본값이고, 각 Mount의 Role·사용자 덮어쓰기가 그 Mount 안에서만 허용·거부한다. 별도의 Mount 전용 권한 코드는 없다.
 
 - `PRIVATE`은 기본 `MOUNT_VIEW`를 거부한다. Role 덮어쓰기는 거부 후 허용, 사용자 덮어쓰기는 그 뒤에 거부 후 허용으로 적용한다. Space 소유자와 활성 `ADMIN`은 덮어쓰기를 우회한다.
-- 최종 `MOUNT_VIEW`가 없으면 그 Mount의 권한은 모두 무효이며 목록에서 제외되고 단건 요청은 `404 RESOURCE_NOT_FOUND`다. `FILES_READ`가 없으면 `FILES_PREVIEW`·`FILES_DOWNLOAD`·`FILES_WRITE`도 무효다. Space·Mount 상태는 권한에서 빼지 않고 아래 표의 허용 상태로 검사한다. 응답의 `myAccess`는 Space나 Mount가 `ARCHIVED`이면 `FILES_WRITE`를 표시하지 않는다.
+- 최종 `MOUNT_VIEW`가 없으면 그 Mount의 권한은 모두 무효이며 목록에서 제외되고 단건 요청은 `404 RESOURCE_NOT_FOUND`다. `FILES_READ`가 없으면 `FILES_PREVIEW`·`FILES_DOWNLOAD`·`FILES_WRITE`·`FILES_REANALYZE`도 무효다. Space·Mount 상태는 권한에서 빼지 않고 아래 표의 허용 상태로 검사한다. 응답의 `myAccess`는 Space나 Mount가 `ARCHIVED`이면 `FILES_WRITE`를 표시하지 않는다.
 - Mount 경로는 endpoint에 `MountAuthorizationFilter`로 요구 권한·허용 Space 상태·허용 Mount 상태를 선언한다. Mount 개설은 Space filter로 Space의 `MOUNT_MANAGE`를 요구한다. 덮어쓰기 변경은 `MOUNT_MANAGE`와 함께 바뀌는 권한을 요청자가 가져야 한다.
 
 | Method / Path | Mount 유효 권한 | 허용 Space 상태 | 권한 거부 |
@@ -141,6 +144,8 @@ Mount 권한은 Discord 채널 권한처럼 Space 권한을 덮어쓴다. Space 
 | POST `M/files/{filePublicId}/download-grants` | `FILES_DOWNLOAD` | ACTIVE, ARCHIVED | 리소스 404 |
 | GET `M/files/{filePublicId}/preview` | `FILES_PREVIEW` | ACTIVE, ARCHIVED | 리소스 404 |
 | GET `M/files/{filePublicId}/thumbnail` | `FILES_READ` | ACTIVE, ARCHIVED | 리소스 404 |
+| GET `M/file-analyses` | `FILES_REANALYZE` | ACTIVE, ARCHIVED | 리소스 404 |
+| POST `M/file-analyses/{analysisPublicId}/retry` | `FILES_REANALYZE` | ACTIVE | 리소스 404 |
 
 바이러스 스캔이 켜져 있으면 preview·share·download는 Permission과 별개로 File의 스캔 대응 단계를 다시 검사한다. [바이러스 스캔 정책](../../docs/decisions/virus-scan-policy.md)
 

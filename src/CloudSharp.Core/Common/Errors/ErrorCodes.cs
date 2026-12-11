@@ -209,6 +209,20 @@ public static class ErrorCodes
         public const string Quarantined = "FILE_QUARANTINED";
         public const string ScanStatusInvalid = "FILE_SCAN_STATUS_INVALID";
         public const string StorageInvalid = "FILE_STORAGE_INVALID";
+        public const string StorageMissing = "FILE_STORAGE_MISSING";
+    }
+
+    public static class FileAnalysis
+    {
+        public const string InvalidState = "ANALYSIS_INVALID_STATE";
+        public const string RetryExhausted = "ANALYSIS_RETRY_EXHAUSTED";
+        public const string ScanDisabled = "ANALYSIS_SCAN_DISABLED";
+        public const string SchemaInvalid = "ANALYSIS_SCHEMA_INVALID";
+        public const string ProviderFailed = "ANALYSIS_PROVIDER_FAILED";
+        public const string Timeout = "ANALYSIS_TIMEOUT";
+        public const string Unsupported = "ANALYSIS_UNSUPPORTED";
+        public const string TargetUnavailable = "ANALYSIS_TARGET_UNAVAILABLE";
+        public const string ScanIncomplete = "ANALYSIS_SCAN_INCOMPLETE";
     }
 
     public static class Trash
@@ -231,6 +245,9 @@ public static class ErrorCodes
         public const string InvalidStatus = "TAG_INVALID_STATUS";
         public const string SpaceMismatch = "TAG_SPACE_MISMATCH";
         public const string AutoTagKeyInvalid = "TAG_AUTO_TAG_KEY_INVALID";
+
+        /// <summary>자동 태그 키 유일성 위반의 내부 코드다. 자동 태그 반영은 이 충돌을 반영 재시도로 처리한다.</summary>
+        public const string AutoTagKeyConflict = "TAG_AUTO_TAG_KEY_CONFLICT";
         public const string FileTagInvalid = "FILE_TAG_INVALID";
         public const string FileTagConflict = "FILE_TAG_CONFLICT";
         public const string ChangesRequired = "TAG_CHANGES_REQUIRED";

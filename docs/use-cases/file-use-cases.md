@@ -55,7 +55,7 @@ FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 reposit
 목록(CT-01·CT-02)과 검색(CT-03·CT-04)의 파일 항목은 FL-01과 같은 규칙으로 `accessStatus`, `previewStatus`, `tags`를 계산한다. [Content 유즈케이스](content-use-cases.md#항목) · [항목 DTO](../../src/CloudSharp.Core/UseCases/Contents/Dtos/ContentEntryDto.cs)
 
 - **파일 항목.** `entryType: FILE`, `publicId`, `parentFolderPublicId`, `name`, `sizeBytes`, `mimeType`, `lifecycleStatus`, `scanStatus`, `accessStatus`, `previewStatus`, `tags`, `updatedAt`을 담는다. 파일의 `updatedAt`은 이름·위치·수명 주기·검사 상태·격리 해제·태그 집합이 바뀐 시각이다. 그래서 검사가 끝나거나 태그가 바뀌면 `UPDATED_AT` 정렬에서 위치가 바뀐다. `SIZE` 정렬은 `sizeBytes`를 쓴다.
-- **미리보기 상태.** `FilePreviewPolicy` 하나가 상세의 `preview`와 항목의 `previewStatus`를 계산한다. 표의 위에서부터 처음 맞는 조건을 쓴다. "반영된 결과"는 `files.latest_*_analysis_id`가 가리키는 마지막 완료 결과다. 재분석 중에는 반영된 결과를 유지한다.
+- **미리보기 상태.** `FilePreviewPolicy` 하나가 상세의 `preview`와 항목의 `previewStatus`를 계산한다. 표의 위에서부터 처음 맞는 조건을 쓴다. "반영된 결과"는 `files.latest_*_analysis_id`가 가리키는 결과다. 포인터는 실행 순서가 더 큰 `COMPLETED`·`PARTIAL` 결과로만 옮기므로, 재분석 중이거나 재분석이 실패해도 반영된 결과를 유지한다. "최신 분석"은 실행 순서가 가장 큰 실행이다. [FileAnalysis 공통 규칙](file-analysis-use-cases.md#공통-규칙)
 
 | 조건 | `status` | `kind` |
 |---|---|---|
@@ -121,17 +121,18 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 
 ### 보안 검사 결과 반영 (FL-04)
 
-`MALWARE_SCAN` 분석을 완료하는 Worker 유즈케이스가 같은 트랜잭션에서 판정을 파일에 기록한다. 분석 완료, File 갱신, Outbox 기록은 함께 커밋되거나 함께 취소된다. [FileAnalysis 도메인](../../.llm/domains/file-analysis.md)
+`MALWARE_SCAN` 분석을 완료하는 Worker 유즈케이스(FA-02)가 같은 트랜잭션에서 판정을 파일에 기록한다. 분석 완료, File 갱신, Outbox 기록은 함께 커밋되거나 함께 취소된다. [FileAnalysis 도메인](../../.llm/domains/file-analysis.md) · [FileAnalysis의 `MALWARE_SCAN`](file-analysis-use-cases.md#malware_scan)
 
-- **판정 매핑.** 정상이면 `MarkScanPassed`, 재시도를 모두 소진한 기술적 실패이면 `MarkScanFailed`, 악성이면 `MarkScanMalicious`를 호출한다. 판정만 기록하고, 접근 제한은 FL-03이 현재 단계로 계산한다.
+- **판정 매핑.** 정상이면 `MarkScanPassed`, 재시도를 모두 소진했거나 다시 시도하지 않는 기술적 실패이면 `MarkScanFailed`, 악성이면 `MarkScanMalicious`를 호출한다. 크기 한도·암호화로 끝까지 검사하지 못한 부분 성공은 악성이면 `MarkScanMalicious`, 아니면 `MarkScanFailed`다. 판정만 기록하고, 접근 제한은 FL-03이 현재 단계로 계산한다.
 - **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`RESTORING`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐으면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
-- **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백하고, Worker가 같은 job을 다시 처리한다. 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
+- **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백한 뒤 같은 검사 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 Worker가 같은 job을 다시 처리한다. 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
 - **버전.** 판정을 기록하면 파일 버전과 `updatedAt`이 오른다(현재 도메인 동작). 상세의 `scan`·`accessStatus`가 바뀌기 때문이다. 그래서 업로드 직후 받은 ETag로 변경을 보내면 412가 될 수 있다. 이때 클라이언트는 FL-01로 ETag를 다시 받는다.
 - **후속 처리.** `FileScanPassed`·`FileScanFailed`·`FileMalwareDetected` 이벤트를 Outbox에 기록한다. 탐지는 감사 이벤트와 알림(업로더, Space 소유자·관리자, 시스템 어드민)의 대상이다. 기존 grant와 공유 링크는 지우지 않아도 FL-03이 단계에 따라 거부한다.
 
 ### 재검사 시작 (FL-05)
 
-- 새 `MALWARE_SCAN` 분석을 계획하는 트랜잭션에서 `File.RequestRescan`으로 검사 상태를 `PENDING`으로 되돌린다. 버전과 `updatedAt`이 오른다. 재검사를 계획하는 주체(자동 재시도 정책, 관리자 요청)와 주기는 FileAnalysis 설계에서 정한다.
+- 새 `MALWARE_SCAN` 분석을 계획하는 트랜잭션에서 `File.RequestRescan`으로 검사 상태를 `PENDING`으로 되돌린다. 버전과 `updatedAt`이 오른다.
+- 재검사는 Mount 범위 권한 `FILES_REANALYZE`를 가진 사용자(FA-06)나 시스템 어드민(FA-08)이 실패한 최신 검사 실행을 다시 시도할 때 시작한다. 주기적인 자동 재검사는 없다. 일시적 실패의 자동 재시도는 파일을 `PENDING`에 둔 채 이어지므로 FL-05를 거치지 않는다. [FileAnalysis 실패 조회와 재시도](file-analysis-use-cases.md#실패-조회와-재시도-fa-0508)
 - 기술적 실패(`FAILED`) 파일만 재검사한다. `MALICIOUS` 파일을 `PENDING`으로 되돌리면 검사가 끝날 때까지 제한이 풀리므로, 재검사하지 않고 격리 해제(FL-07)로 처리한다. `PASSED`·`SKIPPED` 파일과 `PURGING`·`PURGED` 파일도 재검사하지 않는다. 스캔이 꺼져 있으면 재검사를 시작하지 않는다.
 - 재검사 중(`PENDING`)에는 다른 검사 대기 파일처럼 접근을 허용하며, 검사가 끝나면 FL-04가 새 판정을 기록한다.
 
@@ -145,8 +146,8 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 ### 스캔 중지 처리 (FL-08)
 
 - 스캔을 끄는 설정 변경 뒤 Worker가 스캔을 끈 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 분석과 그 파일을 batch로 읽는다. 기준 시각으로 거르므로, 처리 중에 스캔을 다시 켜도 그 뒤에 계획된 검사는 건드리지 않는다.
-- 파일마다 `File.SkipScan`으로 `PENDING`을 `SKIPPED`로 바꾸고, 같은 트랜잭션에서 해당 분석을 취소한다. 버전과 `updatedAt`이 오른다. 취소한 분석 행을 어떻게 표시할지는 FileAnalysis 설계에서 정한다.
-- 진행 중이던 검사가 늦게 끝나면 FL-04는 `PENDING`이 아닌 파일을 바꾸지 않고 분석만 종료한다. 버전이 충돌하면 FL-04와 같이 롤백한 뒤 다시 처리한다.
+- 파일마다 `File.SkipScan`으로 `PENDING`을 `SKIPPED`로 바꾸고, 같은 트랜잭션에서 해당 분석을 `CancelMalwareScan`으로 취소한다. 버전과 `updatedAt`이 오른다. 취소한 분석은 `FAILED`와 `ANALYSIS_SCAN_DISABLED`로 남고 다시 시도하지 않는다. 이 batch는 FileAnalysis의 FA-04가 반복한다.
+- 진행 중이던 검사가 늦게 끝나면 분석이 이미 취소됐으므로 결과를 버리고 파일을 바꾸지 않는다. 버전이 충돌하면 FL-04와 같이 롤백한 뒤 다시 처리한다. 스캔을 끈 직후 계획된 검사가 끈 시각보다 늦어 취소되지 않는 경우는 [FileAnalysis 동시성](file-analysis-use-cases.md#동시성)에 있다.
 
 ## 오류 계약
 
@@ -167,7 +168,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 
 ## 생성·휴지통·전송과의 경계
 
-- **생성(Upload finalize).** finalize는 공유 잠금 안에서 대상 폴더와 조상이 `ACTIVE`인지, 이름이 충돌하지 않는지 확인한다. 그다음 `File.Create`에 Space·Mount·대상 폴더의 내부 ID, 업로드 요청자, 예약 이름, storage provider와 최종 key, 실제 크기, 서버가 판별한 MIME, 서버가 확인한 SHA-256(없으면 null), `IClock.UtcNow`를 넘긴다. 파일은 `ACTIVE` 상태, 해제 없음, 버전 1로 생기며, 검사 상태는 스캔이 켜져 있으면 `PENDING`, 꺼져 있으면 `SKIPPED`다. 같은 트랜잭션에서 예약 소비, Space 예약량의 사용량 전환, Upload 완료, `FileCreated` Outbox를 기록한다. 이 이벤트가 `MALWARE_SCAN`·`METADATA`·`THUMBNAIL` 분석 계획을 만든다. LLM 기반 `AI_METADATA` 분석은 v1에서 뺐다. 스캔이 꺼져 있으면 `MALWARE_SCAN`은 계획하지 않는다. [업로드 파이프라인](../../.llm/pipeline/upload.md)
+- **생성(Upload finalize).** finalize는 공유 잠금 안에서 대상 폴더와 조상이 `ACTIVE`인지, 이름이 충돌하지 않는지 확인한다. 그다음 `File.Create`에 Space·Mount·대상 폴더의 내부 ID, 업로드 요청자, 예약 이름, storage provider와 최종 key, 실제 크기, 서버가 판별한 MIME, 서버가 확인한 SHA-256(없으면 null), `IClock.UtcNow`를 넘긴다. 파일은 `ACTIVE` 상태, 해제 없음, 버전 1로 생기며, 검사 상태는 스캔이 켜져 있으면 `PENDING`, 꺼져 있으면 `SKIPPED`다. 같은 트랜잭션에서 예약 소비, Space 예약량의 사용량 전환, Upload 완료, `FileCreated` Outbox를 기록한다. 이 이벤트로 Worker가 `MALWARE_SCAN`·`METADATA` 분석을 계획하고, `THUMBNAIL`은 `METADATA` 결과의 미리보기 종류가 `IMAGE`·`VIDEO`일 때 계획한다. LLM 기반 `AI_METADATA` 분석은 v1에서 뺐다. 검사 상태가 `SKIPPED`이거나 계획할 때 스캔이 꺼져 있으면 `MALWARE_SCAN`은 계획하지 않는다. [업로드 파이프라인](../../.llm/pipeline/upload.md) · [분석 계획](file-analysis-use-cases.md#분석-계획-fa-01)
 - **휴지통.** 단일 파일도 비동기 TrashOperation으로 처리하며 [Trash 유즈케이스](trash-use-cases.md)가 맡는다.
   - TRASH 요청은 대상과 조상이 `ACTIVE`인지 확인하고 `BeginTrash`로 즉시 `TRASHING`을 만든다. 이후 Worker가 `MarkTrashed`를 호출한다.
   - RESTORE는 목적지를 생략하면 원래 부모로, null이면 Mount 최상위로 복원한다. 요청에서 FL-02의 위치 확인과 이름 충돌 규칙을 그대로 쓰며, 원래 부모가 휴지통에 있으면 409 `FOLDER_INVALID_STATUS`, 이름이 충돌하면 자동으로 바꾸지 않고 409 `TRASH_RESTORE_NAME_CONFLICT`다. 통과하면 `BeginRestore`로 `RESTORING`을 만들고, Worker가 `MarkRestored`로 `ACTIVE`로 바꾼다.
@@ -204,7 +205,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 - `Mount`는 `AuthorizedMountContext`이고, `Admin`은 `SYSTEM_ADMIN` Session의 인증 결과를 담는 기존 `AuthorizedAdminContext`다. 관리자 파일 목록의 기본 한도는 50이고 허용 범위는 1~100이다.
 - `FileDto`는 FL-01의 필드를 담는다. `scan`은 `FileScanDto(Status)`이고, `accessStatus`는 계산값 `FileAccessStatus`(`AVAILABLE`·`WARNING`·`RESTRICTED`·`QUARANTINED`)다. `preview`는 `FilePreviewDto`, `tags`는 기존 `FileTagDto` 목록이고, `ancestors`는 Folder와 같은 `ContentAncestorDto` 목록이다. `FilePreviewStatus`는 `PENDING`·`AVAILABLE`·`UNSUPPORTED`·`FAILED`·`BLOCKED`다.
 - 변경 값 객체는 Folder와 의미가 같다. 생략한 값은 유지하고, `FileParentChange.Value`가 null이면 최상위로 옮긴다.
-- FL-04·FL-05·FL-08은 FileAnalysis·Worker 유즈케이스 안의 단계로 구현하며 별도 유즈케이스로 등록하지 않는다. FL-03도 HTTP에 직접 연결하지 않는다. API DI에는 FL-01·FL-02와 FL-06·FL-07을 `AddLoggedUseCase`로 등록한다.
+- FL-04·FL-05·FL-08은 FileAnalysis·Worker 유즈케이스 안의 단계로 구현하며 별도 유즈케이스로 등록하지 않는다. FL-04는 분석 실행(FA-02), FL-05는 분석 재시도(FA-06·08), FL-08은 스캔 중지 처리(FA-04)가 부른다. [FileAnalysis 유즈케이스](file-analysis-use-cases.md#core-구현-계약) FL-03도 HTTP에 직접 연결하지 않는다. API DI에는 FL-01·FL-02와 FL-06·FL-07을 `AddLoggedUseCase`로 등록한다.
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다.
 

@@ -170,8 +170,7 @@ public static class TestMountReadSnapshots
         new(
             spaceId,
             PublicId(spaceId),
-            actor.ActorType,
-            actor.UserId,
+            actor,
             source == SpaceAuthorizationSource.Membership ? 50_000 + actor.UserId : null,
             permissions ?? Enum.GetValues<SpacePermission>(),
             source);
