@@ -2,8 +2,10 @@ using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
+using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using FluentResults;
 
@@ -51,7 +53,8 @@ public sealed class RetryAdminFileAnalysisUseCase
         Clock = clock;
         Settings = settings;
     }
-    public Task<Result<AdminFileAnalysisDto>> ExecuteAsync(
+
+    public async Task<Result<AdminFileAnalysisDto>> ExecuteAsync(
         RetryAdminFileAnalysisCommand command,
         CancellationToken cancellationToken = default)
     {
@@ -60,9 +63,55 @@ public sealed class RetryAdminFileAnalysisUseCase
         var validation = new RetryAdminFileAnalysisCommandValidator().Validate(command);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<AdminFileAnalysisDto>());
+            return validation.ToFailureResult<AdminFileAnalysisDto>();
         }
 
-        throw new NotImplementedException();
+        if (AnalysisReader is null || FileAccessReader is null || ScanPolicyReader is null
+            || AnalysisWriter is null || FileWriter is null || EventWriter is null || AuditWriter is null
+            || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
+        {
+            return Result.Fail<AdminFileAnalysisDto>(CommonError.DependencyUnavailable());
+        }
+
+        var workflow = new FileAnalysisManualRetryWorkflow(
+            AnalysisReader, FileAccessReader, ScanPolicyReader, AnalysisWriter, FileWriter,
+            EventWriter, AuditWriter, UnitOfWork, TransactionExecutor, Clock, Settings);
+        var retried = await workflow.ExecuteAsync(
+            new FileAnalysisManualRetryEntryPoint(
+                ct => AnalysisReader.ReadAsync(command.AnalysisPublicId, ct),
+                CheckScopeStatus,
+                target => (target.Analysis.SpaceId, target.SpacePublicId),
+                command.Admin.Actor,
+                command.Reason),
+            cancellationToken);
+        return retried.IsFailed
+            ? Result.Fail<AdminFileAnalysisDto>(retried.Errors)
+            : Result.Ok(ToDto(retried.Value));
+    }
+
+    /// <summary>보관된 Space·Mount는 허용하고, 삭제 중이거나 삭제된 Space만 막는다.</summary>
+    private static Result CheckScopeStatus(FileAccessReadSnapshot access) =>
+        access.SpaceStatus is SpaceStatus.Deleting or SpaceStatus.Deleted
+            ? Result.Fail(FileAnalysisManualRetryWorkflow.NotEligible())
+            : Result.Ok();
+
+    private static AdminFileAnalysisDto ToDto(FileAnalysisManualRetryResult retried)
+    {
+        var analysis = retried.Analysis;
+        return new AdminFileAnalysisDto(
+            analysis.PublicId,
+            analysis.AnalysisType,
+            analysis.Status,
+            analysis.ErrorCode,
+            analysis.Attempt,
+            analysis.ExecutionSequence,
+            retried.File.PublicId,
+            retried.File.Name,
+            analysis.CreatedAt,
+            analysis.CompletedAt,
+            retried.Target.SpacePublicId,
+            retried.Target.MountPublicId,
+            analysis.Provider,
+            analysis.ModelVersion);
     }
 }
