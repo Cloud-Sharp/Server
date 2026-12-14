@@ -17,6 +17,7 @@
 | US-02 내 프로필 수정 | `PATCH /api/v2/me` | User `If-Match`로 `displayName`만 바꾼다. 빈 PATCH는 400이다. | 없음 | [Auth 유즈케이스](../use-cases/auth-use-cases.md#2-내-계정) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필) |
 | MT-11 Mount 사용량 조회 | `GET M/usage` | `MOUNT_VIEW`로 `PURGED`가 아닌 파일 크기의 합(`usedBytes`)을 반환한다. Content 구현 뒤, 파일 크기를 집계하는 RP-28 `IMountUsageReader`와 함께 구현한다. | 없음 | [Mount API](../api/mount-api.md#후속-사용량-조회) · [Mount Repository](../repositories/mount-repositories.md) |
 | Space 삭제 완료 (내부) | 없음. SP-07 뒤의 Worker | `DELETING` Space의 종속 리소스를 정리하고, 사용량과 예약량이 모두 0이면 `DELETED`로 바꾼다. 두 값이 0이 되려면 파일 영구 삭제(P2-09)와 업로드 예약 정리(P2-05)가 있어야 한다. | P2-01 (P0) | [Space 유즈케이스](../use-cases/space-use-cases.md#1-space) · [SP-07](../api/space-api.md#sp-07-space-삭제-요청) · [Space 상태 전이](../../.llm/domains/space.md#상태-전이) |
+| FL-07 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | Core 업무 로직과 API DI 등록은 있다. AuditEvent에 쓰는 `IFileMalwareReleaseAuditWriter`와 Outbox에 쓰는 `IFileMalwareReleasedEventWriter`의 Infrastructure adapter가 없어, 업무 로직을 실행하지 못하고 `DEPENDENCY_UNAVAILABLE`을 반환한다. [Outbox(P1-07)와 AuditEvent(P3-10)](#전역-관리자-우회와-영속-감사)를 만든 뒤 두 adapter를 등록한다. | P3-04 (P0) | [File 유즈케이스](../use-cases/file-use-cases.md#관리자-조회와-격리-해제-fl-06fl-07) |
 
 ## 공통 기능
 
@@ -47,6 +48,21 @@ MCP 검색 호출을 AuditEvent로 남길지는 아직 정하지 않았다. [Con
 - **인증 요청 제한.** 로그인할 때 IP와 정규화한 login ID 조합으로 요청 수를 제한해 brute force를 막는다. [로그인 설계](../../.llm/auth/session-token.md#5-로그인)
 - **Session 활동 갱신.** 지금은 인증할 때 `LastSeenAt`과 유휴 만료 시각을 바꾸지 않으므로, 계속 사용해도 Session이 발급 24시간 뒤에 만료된다. 설계는 마지막 갱신에서 5분 이상 지난 요청마다 `lastSeenAt`과 유휴 만료(24시간 뒤, 절대 만료 이내)를 원자적으로 갱신하는 것이다. 갱신이 실패하면 요청을 거부하는 것이 기본값이며, 운영 정책은 ADR로 정한다. [만료 정책](../../.llm/auth/session-token.md#4-만료-정책) · [장애와 복구](../../.llm/auth/session-token.md#10-장애와-복구)
 - 로드맵은 둘 다 P1-06 (P0)이다. MCP 인증은 [MCP 연결](#mcp-연결)에서 다룬다. [Auth 후속 구현](../use-cases/auth-use-cases.md#후속-구현)
+
+### 파일 분석과 태그 표시
+
+RP-38 `IFileAnnotationReader`는 모든 파일에 빈 결과를 반환한다. 그래서 이 포트를 쓰는 FL-01·02·06·07, CT-01~04, SH-08~10, TG-07의 파일 응답은 미리보기가 `PENDING`, `thumbnailAvailable`이 false, 태그가 빈 목록이다. 분석된 파일도 태그도 없는 지금 상태와 같은 값이어서, 이 값으로 FL-01·02를 먼저 연결했다. [File Repository](../repositories/file-repositories.md#조회)
+
+- **분석.** `file_analyses`의 EF 모델과 `METADATA` 결과의 `previewKind` 형식은 있다. 없는 것은 이 테이블과 `files.latest_*_analysis_id`를 채우는 FileAnalysis 저장 포트(`IFileAnalysisWriter`·`IFileAnalysisResultPointerWriter`)와 분석 Worker다. 그래서 지금 projection을 구현해도 결과는 비어 있다. 늦어도 분석 실행(FA-02)이 결과를 반영하기 시작할 때 함께 구현한다. 그 전에 반영을 연결하면 반영된 결과가 있어도 미리보기가 계속 `PENDING`이다. 로드맵은 P3-02·P3-03 (P1)이다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
+- **태그.** `tags`·`file_tags`는 테이블 설계만 있고 EF 엔티티가 없다. Tag 저장소는 모든 메서드가 `NotImplementedException`이고 DI에 등록되지 않았다. 두 테이블을 매핑하면서 태그 projection을 구현하며, 늦어도 태그 교체(TG-07)와 자동 태그(TG-08)를 연결할 때 함께 구현한다. TG-07은 연결을 저장한 뒤 RP-38로 응답의 태그를 읽으므로, 빈 결과가 남아 있으면 저장한 태그가 응답과 FL-01에 나오지 않는다. 로드맵은 P2-08 (P1)이다. [Tag 테이블](../../.llm/database/content.md#tags) · [TG-07의 조회](../repositories/file-repositories.md#잠금과-트랜잭션)
+
+### 바이러스 스캔 설정
+
+RP-40 `IMalwareScanPolicyReader`는 저장소를 읽지 않고 설치 직후 값인 `MalwareScanPolicy.Default`(스캔 꺼짐, `WARN`)를 반환한다. 그래서 모든 파일의 `accessStatus`가 `AVAILABLE`이고, 원문 접근 정책(FL-03)은 탐지 파일을 제한하지 않는다. [File Repository](../repositories/file-repositories.md#조회)
+
+- **착수 조건.** 스캔 사용 여부와 대응 단계는 시스템 설정이 소유하지만, 시스템 설정 설계가 없다. 설정을 둘 곳과 캐시 TTL, 변경 endpoint, FL-08에 넘길 스캔을 끈 시각의 기록 위치를 이 설계에서 정한 뒤 구현한다. [바이러스 스캔 정책](virus-scan-policy.md#설정-주체) · [File Repository의 정할 것](../repositories/file-repositories.md#정할-것) · [관리자 API](../../.llm/api/admin-internal.md#6-바이러스-스캔)
+- **착수 순서.** 늦어도 설정 변경 endpoint와 함께 구현한다. endpoint가 먼저 생기면 RP-40이 바뀐 값을 무시하므로, 단계를 바꾸면 이미 탐지된 파일에도 바로 적용한다는 정책을 지키지 못한다. 또 스캐너 adapter와 분석 Worker 없이 스캔을 켜면 새 파일은 검사되지 않은 채 `PENDING`에 남는다.
+- 로드맵은 P3-04 (P0)다. 시스템 설정 저장소는 백로그에 별도 항목이 없다.
 
 ## v1 뒤로 미룬 기능
 

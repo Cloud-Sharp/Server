@@ -94,7 +94,8 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         await using var sql = await OpenConnectionAsync();
         await sql.ExecuteAsync("""
             UPDATE spaces
-            SET status = 'ACTIVE'::space_status_t, version = 1, updated_at = @CreatedAt, archived_at = NULL
+            SET status = 'ACTIVE'::space_status_t, version = 1, updated_at = @CreatedAt,
+                archived_at = NULL, deleting_at = NULL, deleted_at = NULL
             WHERE id = ANY(@SpaceIds);
             """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
