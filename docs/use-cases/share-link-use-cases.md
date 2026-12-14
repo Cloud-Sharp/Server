@@ -444,7 +444,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크를 batch로 지운다(SH-14). TR-09에는 `purgedAt`이 기준 시각 이전인 `PURGED` 항목을 참조하는 링크를 집합 단위로 지우는 메서드를 따로 두며, TR-09가 같은 기준 시각으로 메타데이터 정리보다 먼저 호출한다. |
 | grant 저장 포트 | Download 설계의 grant 저장소에 subject `SHARE_LINK`, 용도, 정책 버전과 집계 표시를 담는다(기본값 6·12). |
 
-`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, FL-03의 `IFileAccessReader`·`FileAccessPolicy`, `IMalwareScanPolicyReader`, `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
+`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, FL-03의 `IFileAccessReader`·`FileSourceAccessPolicy`, `IMalwareScanPolicyReader`, `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 

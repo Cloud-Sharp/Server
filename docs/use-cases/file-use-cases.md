@@ -28,16 +28,16 @@ FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 reposit
 
 ## 유즈케이스 목록
 
-| ID | 유즈케이스 | API | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| FL-01 | 파일 상세 조회 | `GET F` | `FILES_READ` | 200, 파일 상세와 ETag |
-| FL-02 | 파일 이름 변경·이동 | `PATCH F` | `FILES_WRITE`, 활성 Space·Mount, 파일 `If-Match` | 200, 변경된 상세와 ETag |
-| FL-03 | 파일 접근 판정 (내부) | 없음. 다운로드·미리보기·썸네일·공유가 호출 | 호출자가 인가를 마친 요청 또는 유효한 grant | 원문 접근에 필요한 파일 정보와 경고 여부 |
-| FL-04 | 보안 검사 결과 반영 (내부) | 없음. `MALWARE_SCAN` 분석을 완료하는 Worker | 시스템 | 검사 판정 기록과 Outbox |
-| FL-05 | 재검사 시작 (내부) | 없음. 새 `MALWARE_SCAN` 분석을 계획하는 흐름 | 시스템 | 검사 상태 `PENDING` |
-| FL-06 | 탐지 파일 조회 (관리자) | `GET /api/v2/admin/files`, `GET /api/v2/admin/files/{filePublicId}` | `SYSTEM_ADMIN` | 200, 파일 목록 또는 관리자 상세와 ETag |
-| FL-07 | 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | `SYSTEM_ADMIN`, 파일 `If-Match`, `reason` | 200, 해제된 관리자 상세와 ETag |
-| FL-08 | 스캔 중지 처리 (내부) | 없음. 스캔을 끄는 설정 변경 뒤 Worker | 시스템 | 대기 중인 검사 취소와 검사 상태 `SKIPPED` |
+| ID    | 유즈케이스            | API                                                                 | 행위자·조건                                       | 성공 결과                        |
+| ----- | ---------------- | ------------------------------------------------------------------- | -------------------------------------------- | ---------------------------- |
+| FL-01 | 파일 상세 조회         | `GET F`                                                             | `FILES_READ`                                 | 200, 파일 상세와 ETag             |
+| FL-02 | 파일 이름 변경·이동      | `PATCH F`                                                           | `FILES_WRITE`, 활성 Space·Mount, 파일 `If-Match` | 200, 변경된 상세와 ETag            |
+| FL-03 | 파일 접근 판정 (내부)    | 없음. 다운로드·미리보기·썸네일·공유가 호출                                            | 호출자가 인가를 마친 요청 또는 유효한 grant                  | 원문 접근에 필요한 파일 정보와 경고 여부      |
+| FL-04 | 보안 검사 결과 반영 (내부) | 없음. `MALWARE_SCAN` 분석을 완료하는 Worker                                  | 시스템                                          | 검사 판정 기록과 Outbox             |
+| FL-05 | 재검사 시작 (내부)      | 없음. 새 `MALWARE_SCAN` 분석을 계획하는 흐름                                    | 시스템                                          | 검사 상태 `PENDING`              |
+| FL-06 | 탐지 파일 조회 (관리자)   | `GET /api/v2/admin/files`, `GET /api/v2/admin/files/{filePublicId}` | `SYSTEM_ADMIN`                               | 200, 파일 목록 또는 관리자 상세와 ETag   |
+| FL-07 | 격리 해제 (관리자)      | `POST /api/v2/admin/files/{filePublicId}/malware-release`           | `SYSTEM_ADMIN`, 파일 `If-Match`, `reason`      | 200, 해제된 관리자 상세와 ETag        |
+| FL-08 | 스캔 중지 처리 (내부)    | 없음. 스캔을 끄는 설정 변경 뒤 Worker                                           | 시스템                                          | 대기 중인 검사 취소와 검사 상태 `SKIPPED` |
 
 파일 생성·삭제 endpoint는 두지 않는다. 파일은 Upload finalize로만 생기고, 휴지통 이동·복원·영구 삭제는 `M/trash-operations`로만 한다. 파일 복사와 버전 관리는 Production v1 범위 밖이다. 구현은 기획서 로드맵에 맞춘다. FL-01·FL-02는 Folder·File metadata(P2-02), FL-03은 다운로드(P2-06), FL-04~FL-08은 파일 검사·격리(P3-04)와 함께 진행한다.
 
@@ -138,10 +138,10 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 
 ### 관리자 조회와 격리 해제 (FL-06·FL-07)
 
-- **FL-06 조회.** `GET /api/v2/admin/files`는 검사 상태(`scanStatus`, 기본 `MALICIOUS`)와 해제 여부(`released`)로 거른 파일을 Space 구분 없이 반환한다. 생성 시각 내림차순, PublicId 순으로 정렬한 cursor 페이지다. 항목은 `filePublicId`, `spacePublicId`, `mountPublicId`, `name`, `sizeBytes`, `lifecycleStatus`, `scanStatus`, `malwareReleasedAt`, `createdAt`이다. `GET /api/v2/admin/files/{filePublicId}`는 FL-01 상세에 `malwareReleasedAt`을 더한 관리자 상세를 파일 ETag와 함께 반환한다. `PURGING`·`PURGED` 파일은 404다.
+- **FL-06 조회.** `GET /api/v2/admin/files`는 검사 상태(`scanStatus`, 기본 `MALICIOUS`)와 해제 여부(`released`)로 거른 파일을 Space 구분 없이 반환한다. 삭제 중이거나 삭제된(`DELETING`·`DELETED`) Space의 파일은 목록에서 뺀다. 생성 시각 내림차순, PublicId 순으로 정렬한 cursor 페이지다. 항목은 `filePublicId`, `spacePublicId`, `mountPublicId`, `name`, `sizeBytes`, `lifecycleStatus`, `scanStatus`, `malwareReleasedAt`, `createdAt`이다. `GET /api/v2/admin/files/{filePublicId}`는 FL-01 상세에 `malwareReleasedAt`을 더한 관리자 상세를 파일 ETag와 함께 반환한다. `PURGING`·`PURGED` 파일은 404다. 상세는 Space 상태와 관계없이 반환하므로, 목록에서 빠진 파일도 PublicId로 상세를 열어 FL-07에 쓸 ETag를 받을 수 있다.
 - **FL-07 해제.** `POST /api/v2/admin/files/{filePublicId}/malware-release`는 `reason`(필수)과 파일 `If-Match`를 받는다. 트랜잭션에서 파일을 읽어 버전을 대조하고, `File.ReleaseMalware`로 해제 시각을 기록한다. 버전이 오르며 응답은 관리자 상세 형식이다.
   - `MALICIOUS`가 아닌 파일은 409 `FILE_INVALID_STATUS`다. 현재 ETag로 이미 해제된 파일을 다시 해제하면 저장하지 않고 200을 반환한다. 휴지통에 있는 파일도 해제할 수 있다. 해제 취소는 두지 않으며, 잘못 해제한 파일은 휴지통·영구 삭제로 처리한다.
-  - 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않으며, Space·Mount가 보관 상태여도 허용한다. 해제와 사유는 AuditEvent에, `FileMalwareReleased` 이벤트는 Outbox에 같은 트랜잭션으로 기록한다.
+  - 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않으며, Space·Mount가 보관 상태이거나 Space가 삭제 중이거나 삭제됐어도(`DELETING`·`DELETED`) 허용한다. 해제와 사유는 AuditEvent에, `FileMalwareReleased` 이벤트는 Outbox에 같은 트랜잭션으로 기록하며, 두 기록에는 FL-07 전용 포트를 쓴다([포트](#core-구현-계약)).
 
 ### 스캔 중지 처리 (FL-08)
 
@@ -193,7 +193,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 |---|---|---|
 | `GetFileUseCase` (FL-01) | `GetFileQuery(Mount, FilePublicId)` | `FileResultDto(File, Version)` |
 | `UpdateFileUseCase` (FL-02) | `UpdateFileCommand(Mount, FilePublicId, ExpectedVersion, FileNameChange?, FileParentChange?)` | `FileResultDto` |
-| `FileAccessPolicy` (FL-03) | `FileAccessSnapshot`, `FileAccessPurpose`, `MalwareScanPolicy`(사용 여부·대응 단계) | `FileAccessTarget` |
+| `FileSourceAccessPolicy` (FL-03) | `FileAccessSnapshot`, `FileAccessPurpose`, `MalwareScanPolicy`(사용 여부·대응 단계) | `FileAccessTarget` |
 | `FilePreviewPolicy` | 파일 상태, `MalwareScanPolicy`, 반영된 `METADATA`·`THUMBNAIL` 결과와 최신 분석 상태 | `FilePreviewDto(Status, Kind, ThumbnailAvailable)` |
 | `ApplyMalwareScanResultStep` (FL-04) | 파일 내부 ID, 완료 판정(`PASSED`·`FAILED`·`MALICIOUS`) | 처리 결과 |
 | `StartMalwareRescanStep` (FL-05) | 파일 내부 ID | 처리 결과 |
@@ -205,6 +205,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 - `Mount`는 `AuthorizedMountContext`이고, `Admin`은 `SYSTEM_ADMIN` Session의 인증 결과를 담는 기존 `AuthorizedAdminContext`다. 관리자 파일 목록의 기본 한도는 50이고 허용 범위는 1~100이다.
 - `FileDto`는 FL-01의 필드를 담는다. `scan`은 `FileScanDto(Status)`이고, `accessStatus`는 계산값 `FileAccessStatus`(`AVAILABLE`·`WARNING`·`RESTRICTED`·`QUARANTINED`)다. `preview`는 `FilePreviewDto`, `tags`는 기존 `FileTagDto` 목록이고, `ancestors`는 Folder와 같은 `ContentAncestorDto` 목록이다. `FilePreviewStatus`는 `PENDING`·`AVAILABLE`·`UNSUPPORTED`·`FAILED`·`BLOCKED`다.
 - 변경 값 객체는 Folder와 의미가 같다. 생략한 값은 유지하고, `FileParentChange.Value`가 null이면 최상위로 옮긴다.
+- FL-03의 `FileSourceAccessPolicy`는 도메인의 `FileAccessPolicy`와 다른 구성 요소다. 도메인 정책은 검사 판정·해제 시각·스캔 설정으로 `accessStatus`만 계산하고, FL-03은 그 값에 파일·조상·Space·Mount 상태와 용도를 더해 원문 접근을 판정한다.
 - FL-04·FL-05·FL-08은 FileAnalysis·Worker 유즈케이스 안의 단계로 구현하며 별도 유즈케이스로 등록하지 않는다. FL-04는 분석 실행(FA-02), FL-05는 분석 재시도(FA-06·08), FL-08은 스캔 중지 처리(FA-04)가 부른다. [FileAnalysis 유즈케이스](file-analysis-use-cases.md#core-구현-계약) FL-03도 HTTP에 직접 연결하지 않는다. API DI에는 FL-01·FL-02와 FL-06·FL-07을 `AddLoggedUseCase`로 등록한다.
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다.
@@ -217,7 +218,9 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 | `IFileAccessReader` | 파일 PublicId(Mount 범위)나 내부 ID로 파일, 조상 사슬의 상태, Mount·Space 상태를 한 번의 조회로 읽는다. |
 | `IMalwareScanPolicyReader` | 시스템 설정의 스캔 사용 여부와 대응 단계를 반환한다. 접근 판정, 조회 projection, 파일 생성이 요청마다 한 번 읽으며, Infrastructure가 짧게 캐시한다. TTL 값은 Infrastructure 설계에서 정한다. |
 | `IScanPendingFileReader` | FL-08을 위해 기준 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 분석의 파일을 batch로 읽는다. |
-| `IAdminFileReader` | FL-06 목록을 위해 Space 구분 없이 검사 상태·해제 여부로 거른 파일 페이지를 반환한다. |
+| `IAdminFileReader` | FL-06 목록을 위해 Space 구분 없이 검사 상태·해제 여부로 거른 파일 페이지를 반환한다. 삭제 중이거나 삭제된 Space의 파일은 뺀다. |
+| `IFileMalwareReleaseAuditWriter` | FL-07의 해제를 시스템 어드민, 사유, 대상 파일과 함께 현재 트랜잭션의 AuditEvent로 등록한다. |
+| `IFileMalwareReleasedEventWriter` | FL-07의 `FileMalwareReleased`를 현재 트랜잭션의 Outbox에 등록한다. |
 
 Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFolderAncestryReader`, `IContentNameConflictReader`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 각 포트의 PostgreSQL 저장소 계약은 [File Repository](../repositories/file-repositories.md)에 있다. [Folder 변경 구현](../../src/CloudSharp.Core/UseCases/Folders/MetadataUpdates/UpdateFolderUseCase.cs) · [Repository 공통 계약](../repositories/persistence-repositories.md)
 
@@ -249,5 +252,5 @@ Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFo
 - **접근 판정.** 세 단계와 네 용도의 모든 조합과 해제된 파일의 허용을 확인한다. `WARN`·`RESTRICT` 단계의 다운로드는 사용자 확인 없이 경고와 함께 허용된다. 스캔이 꺼져 있으면 탐지 파일도 제한하지 않는다. `PENDING`·`PASSED`·`FAILED`·`SKIPPED`는 허용하고, `TRASHING`·`TRASHED`·`RESTORING` 파일과 그런 조상 아래 파일은 `FILE_INVALID_STATUS`, `PURGING`·`PURGED`는 404다. 보관된 Space·Mount에서도 판정한다. grant를 발급한 뒤 탐지, 단계 상향, 휴지통 요청이 생기면 다음 Range 요청부터 거부하는지 확인한다. 단계를 바꾸면 캐시 TTL이 지난 뒤 이미 탐지된 파일의 판정과 표시에도 새 단계가 적용되는지 확인한다.
 - **검사와 재검사.** 판정이 `PENDING`에서만 기록되는지, 탐지가 Outbox와 같은 트랜잭션에 기록되는지 검증한다. 휴지통 상태 파일에도 기록되어 복원 뒤에도 판정이 유지되는지, `PURGED` 파일은 바꾸지 않는지, 버전 충돌 시 롤백 후 재처리되는지도 확인한다. 재검사는 `FAILED`에서만 `PENDING`으로 되돌리며, 재검사 중에는 접근을 허용한다.
 - **스캔 끄기.** 스캔이 꺼져 있으면 새 파일은 `SKIPPED`로 생기고 `MALWARE_SCAN`을 계획하지 않는다. 스캔을 끄면 그 전에 계획된 대기·진행 중 검사가 취소되어 파일이 `SKIPPED`가 되고, 늦게 끝난 검사는 파일을 바꾸지 않는다. 꺼져 있는 동안 탐지 파일은 제한하지 않으며, 다시 켜면 제한이 돌아오고 새 파일만 검사한다.
-- **관리자.** `SYSTEM_ADMIN`이 아닌 요청은 거부한다. 해제의 사유 필수·`If-Match`·감사 기록, `MALICIOUS`가 아닌 파일의 409, 이미 해제된 파일의 200을 확인한다.
+- **관리자.** `SYSTEM_ADMIN`이 아닌 요청은 거부한다. 해제의 사유 필수·`If-Match`·감사 기록, `MALICIOUS`가 아닌 파일의 409, 이미 해제된 파일의 200을 확인한다. 삭제 중이거나 삭제된 Space의 파일은 FL-06 목록에 없지만 상세는 열리고, FL-07로 해제되는지 확인한다.
 - **권한.** `FILES_PREVIEW`가 없으면 미리보기는 404이고, 썸네일은 `FILES_READ`만으로 허용된다. `FILES_READ`를 거부하면 `FILES_PREVIEW`도 무효다. [기존 File 도메인 테스트](../../tests/CloudSharp.Core.Tests/Domain/Files/FileTests.cs)
