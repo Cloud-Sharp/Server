@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)의 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
 
-FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 repository를 갖췄다. `files` EF 모델도 있으며, HTTP endpoint·오류 매핑과 DB 마이그레이션은 남아 있다. FL-03은 접근 조회 repository와 공유 경로의 일부 판정을 갖췄으며, 공통 판정 흐름은 남아 있다. FL-04·FL-05·FL-08은 Core 골격이 있다. FL-06·FL-07은 입력 검증과 Core 업무 로직을 갖췄고 API DI에 등록되어 있다. 관리자 HTTP endpoint·오류 매핑, FL-07 AuditEvent·Outbox Infrastructure adapter 등록, RP-43의 DELETING·DELETED Space 제외는 후속 작업이다. 검사 Worker는 후속 구현에서 연결한다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
+FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 repository를 갖췄다. `files` EF 모델도 있으며, HTTP endpoint·오류 매핑과 DB 마이그레이션은 남아 있다. [원문 접근 정책(FL-03)](#접근-판정-fl-03)은 공유 링크 생성(SH-02), 공개 grant 발급(SH-10), 공유 스트림 검사(SH-11)에 적용했다. FL-04·FL-05·FL-08은 Core 골격이 있다. FL-06·FL-07은 입력 검증과 Core 업무 로직을 갖췄고 API DI에 등록되어 있다. 관리자 HTTP endpoint·오류 매핑, FL-07 AuditEvent·Outbox Infrastructure adapter 등록, RP-43의 DELETING·DELETED Space 제외는 후속 작업이다. 검사 Worker는 후속 구현에서 연결한다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
 
 ## 공통 규칙
 
@@ -32,14 +32,15 @@ FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 reposit
 | ----- | ---------------- | ------------------------------------------------------------------- | -------------------------------------------- | ---------------------------- |
 | FL-01 | 파일 상세 조회         | `GET F`                                                             | `FILES_READ`                                 | 200, 파일 상세와 ETag             |
 | FL-02 | 파일 이름 변경·이동      | `PATCH F`                                                           | `FILES_WRITE`, 활성 Space·Mount, 파일 `If-Match` | 200, 변경된 상세와 ETag            |
-| FL-03 | 파일 접근 판정 (내부)    | 없음. 다운로드·미리보기·썸네일·공유가 호출                                            | 호출자가 인가를 마친 요청 또는 유효한 grant                  | 원문 접근에 필요한 파일 정보와 경고 여부      |
 | FL-04 | 보안 검사 결과 반영 (내부) | 없음. `MALWARE_SCAN` 분석을 완료하는 Worker                                  | 시스템                                          | 검사 판정 기록과 Outbox             |
 | FL-05 | 재검사 시작 (내부)      | 없음. 새 `MALWARE_SCAN` 분석을 계획하는 흐름                                    | 시스템                                          | 검사 상태 `PENDING`              |
 | FL-06 | 탐지 파일 조회 (관리자)   | `GET /api/v2/admin/files`, `GET /api/v2/admin/files/{filePublicId}` | `SYSTEM_ADMIN`                               | 200, 파일 목록 또는 관리자 상세와 ETag   |
 | FL-07 | 격리 해제 (관리자)      | `POST /api/v2/admin/files/{filePublicId}/malware-release`           | `SYSTEM_ADMIN`, 파일 `If-Match`, `reason`      | 200, 해제된 관리자 상세와 ETag        |
 | FL-08 | 스캔 중지 처리 (내부)    | 없음. 스캔을 끄는 설정 변경 뒤 Worker                                           | 시스템                                          | 대기 중인 검사 취소와 검사 상태 `SKIPPED` |
 
-파일 생성·삭제 endpoint는 두지 않는다. 파일은 Upload finalize로만 생기고, 휴지통 이동·복원·영구 삭제는 `M/trash-operations`로만 한다. 파일 복사와 버전 관리는 Production v1 범위 밖이다. 구현은 기획서 로드맵에 맞춘다. FL-01·FL-02는 Folder·File metadata(P2-02), FL-03은 다운로드(P2-06), FL-04~FL-08은 파일 검사·격리(P3-04)와 함께 진행한다.
+FL-03은 다운로드·미리보기·썸네일·공유가 함께 쓰는 [원문 접근 정책](#접근-판정-fl-03)의 식별자다. 별도 유즈케이스나 endpoint를 등록하지 않는다.
+
+파일 생성·삭제 endpoint는 두지 않는다. 파일은 Upload finalize로만 생기고, 휴지통 이동·복원·영구 삭제는 `M/trash-operations`로만 한다. 파일 복사와 버전 관리는 Production v1 범위 밖이다. 구현은 기획서 로드맵에 맞춘다. FL-01·FL-02는 Folder·File metadata(P2-02), FL-04~FL-08은 파일 검사·격리(P3-04)와 함께 진행한다.
 
 ## 조회
 
@@ -85,18 +86,18 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 
 ## 접근 판정 (FL-03)
 
-FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전에 거치는 단일 판정이다. 다운로드 grant 발급과 스트림, 미리보기, 썸네일, 공유 링크 생성과 공개 접근이 이 판정을 호출한다. 도메인 판정은 파일 상태와 스캔 설정을 보고, FL-03이 범위와 조상 확인을 더한다.
+[FileSourceAccessPolicy](../../src/CloudSharp.Core/Policies/FileSafety/FileSourceAccessPolicy.cs)는 호출자가 전달한 파일 snapshot, 용도, 스캔 설정으로 원문과 파생 결과의 접근을 판정하는 순수 정책이다. 포트 호출과 인가·식별자 대조는 호출자가 맡는다.
 
-1. **진입.** 인가된 요청은 `AuthorizedMountContext`와 파일 PublicId로 파일을 읽는다. grant 스트림은 grant에 저장된 파일 내부 ID로 읽고, 읽은 파일의 PublicId가 grant의 `FilePublicId`와 같은지 확인한다. 요청 주체의 권한은 호출자가 확인한다. 사용자 grant는 발급 시점의 권한을 기준으로 한다.
-2. **범위.** 다음 경우는 `RESOURCE_NOT_FOUND`다: 파일이 없을 때, 다른 Mount·Space 소속일 때, 파일이 `PURGING`·`PURGED`일 때, Mount가 없을 때, Space가 `ACTIVE`·`ARCHIVED`가 아닐 때. 보관된 Space·Mount의 파일도 내려받을 수 있다.
+1. **호출자의 조회와 대조.** 호출자는 `IFileAccessReader`(RP-39)로 파일·조상·Space·Mount 상태를 한 번에 읽는다. 인가된 요청은 Mount 내부 ID와 파일 PublicId로 조회하고 `AuthorizedMountContext`의 Space·Mount 소속과 요청 PublicId를 대조한다. grant 스트림은 내부 ID로 조회해 grant의 `FileId`와 `FilePublicId`를 모두 대조한다. 불일치는 `RESOURCE_NOT_FOUND`로 처리한다. 사용자 grant는 발급 시점의 권한을 기준으로 한다.
+2. **범위.** 정책은 snapshot이 없거나, 파일이 `PURGING`·`PURGED`이거나, 최신 Space·Mount 중 하나라도 `ACTIVE`·`ARCHIVED`를 벗어나면 `RESOURCE_NOT_FOUND`를 반환한다. 보관된 Space·Mount의 파일도 내려받을 수 있다.
 3. **파일 상태.** 파일이 `ACTIVE`가 아니면 `FILE_INVALID_STATUS`다.
 4. **조상.** 부모부터 최상위까지 모든 폴더가 `ACTIVE`여야 하며, 아니면 `FILE_INVALID_STATUS`다. 폴더 휴지통 요청은 루트만 즉시 `TRASHING`으로 바꾸고 하위 파일은 Worker가 나중에 처리한다. 이 확인이 없으면 요청 직후에도 하위 파일을 내려받을 수 있다.
-5. **악성 대응.** 스캔이 켜져 있고 미해제 탐지 파일이면, 현재 대응 단계와 용도(`DOWNLOAD`·`PREVIEW`·`THUMBNAIL`·`SHARE`)로 [대응 단계 표](#악성-코드-대응)에 따라 판정한다. 스캔이 꺼져 있거나, 해제됐거나, 탐지되지 않은 파일은 제한이 없다.
-6. **결과.** 파일 내부 ID·PublicId, Space·Mount 내부 ID, 이름, 크기, MIME, SHA-256, storage provider·key, 버전, 조상 폴더 ID 목록, 악성 경고 여부를 반환한다. 경고 여부는 미해제 탐지 파일의 접근을 허용했을 때 true다. storage 정보는 Core와 Infrastructure 안에서만 쓴다. 조상 목록은 폴더 대상 공유 링크가 파일이 공유 root 아래에 있는지 확인할 때 쓴다.
+5. **악성 대응.** 호출자는 2~4단계의 상태 확인에 통과한 경우에만 `IMalwareScanPolicyReader`(RP-40)로 설정을 한 번 읽는다. 정책은 [대응 단계 표](#악성-코드-대응)에 따라 `DOWNLOAD`는 `File.CanDownload`, `PREVIEW`·`THUMBNAIL`은 `File.CanPreview`, `SHARE`는 `File.CanShare`를 적용한다. 공유 링크를 통한 다운로드·미리보기도 `SHARE` 규칙을 적용한다.
+6. **결과.** `FileAccessTarget`은 파일 내부 ID·PublicId, Space·Mount 내부 ID, 이름, 크기, MIME, SHA-256, storage provider·key, 버전, 부모부터 최상위까지의 조상 폴더 ID 목록, 접근 상태와 악성 경고 여부를 담는다. 스캔이 켜져 있고 미해제 탐지 파일의 접근을 허용했을 때만 경고가 true다. storage 정보는 Core와 Infrastructure 안에서만 쓴다. 호출자는 폴더 링크의 공유 root가 조상 목록에 포함되는지 확인한다.
 
 - 저장소 객체의 존재 확인과 열기는 호출자가 storage port로 처리한다. FL-03은 DB에 기록된 상태와 스캔 설정만 판정한다.
 - 판정에는 트랜잭션과 잠금을 쓰지 않는다. 판정 직후 커밋된 휴지통 요청, 탐지, 스캔 설정 변경이 이미 시작된 응답을 끊지는 않는다. 다만 스트림은 Range 요청마다 FL-03을 다시 거치므로 다음 요청부터 새 상태로 판정한다.
-- 파일, 조상 사슬, Mount·Space 상태는 `IFileAccessReader`가 한 번의 조회로 읽고, 스캔 설정은 `IMalwareScanPolicyReader`로 읽는다. 스트림의 Range 요청마다 호출되기 때문이다.
+- 공유 링크 생성은 정책 오류를 그대로 반환한다. 공개 grant 발급은 접근 거부를 `SHARE_ITEM_NOT_FOUND`로, 공유 스트림은 `DOWNLOAD_FILE_UNAVAILABLE`로 가린다. 조회 장애는 그대로 전파한다.
 - HTTP 변환은 호출자가 한다. 인가된 사용자 경로는 409를 그대로 반환한다. 이 사용자는 FL-01로 이미 같은 상태를 볼 수 있으므로 숨길 정보가 없다. grant와 공개 공유 경로는 각 계약에 따라 404로 마스킹한다.
 
 ## 악성 코드 대응
@@ -193,7 +194,7 @@ FL-03은 원문 바이트나 내용에서 파생한 결과를 내보내기 전�
 |---|---|---|
 | `GetFileUseCase` (FL-01) | `GetFileQuery(Mount, FilePublicId)` | `FileResultDto(File, Version)` |
 | `UpdateFileUseCase` (FL-02) | `UpdateFileCommand(Mount, FilePublicId, ExpectedVersion, FileNameChange?, FileParentChange?)` | `FileResultDto` |
-| `FileSourceAccessPolicy` (FL-03) | `FileAccessSnapshot`, `FileAccessPurpose`, `MalwareScanPolicy`(사용 여부·대응 단계) | `FileAccessTarget` |
+| `FileSourceAccessPolicy.Evaluate` (FL-03) | `FileAccessReadSnapshot?`, `FileAccessPurpose`, `MalwareScanPolicy` | `Result<FileAccessTarget>` |
 | `FilePreviewPolicy` | 파일 상태, `MalwareScanPolicy`, 반영된 `METADATA`·`THUMBNAIL` 결과와 최신 분석 상태 | `FilePreviewDto(Status, Kind, ThumbnailAvailable)` |
 | `ApplyMalwareScanResultStep` (FL-04) | 파일 내부 ID, 완료 판정(`PASSED`·`FAILED`·`MALICIOUS`) | 처리 결과 |
 | `StartMalwareRescanStep` (FL-05) | 파일 내부 ID | 처리 결과 |

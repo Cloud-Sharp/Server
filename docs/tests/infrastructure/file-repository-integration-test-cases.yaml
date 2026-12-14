@@ -236,7 +236,7 @@ contracts:
   - repository_id: RP-39
     entrypoint: [IFileAccessReader.FindByPublicIdAsync, IFileAccessReader.FindByIdAsync]
     provider: PostgreSQL
-    use_case: [FL-03, SH-02, SH-10, SH-11]
+    use_case: [SH-02, SH-10, SH-11]
     source: docs/repositories/file-repositories.md
     interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAccessReader.cs
     cases:
@@ -285,7 +285,7 @@ contracts:
   - repository_id: RP-40
     entrypoint: IMalwareScanPolicyReader.ReadAsync
     provider: 시스템 설정 저장소 (미정)
-    use_case: [FL-01, FL-02, FL-03, FL-05, FL-06, FL-07, CT-01, CT-02, CT-03, CT-04, SH-02, SH-08, SH-09, SH-10, SH-11]
+    use_case: [FL-01, FL-02, FL-05, FL-06, FL-07, CT-01, CT-02, CT-03, CT-04, SH-02, SH-08, SH-09, SH-10, SH-11]
     source: docs/repositories/file-repositories.md
     interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IMalwareScanPolicyReader.cs
     notes:

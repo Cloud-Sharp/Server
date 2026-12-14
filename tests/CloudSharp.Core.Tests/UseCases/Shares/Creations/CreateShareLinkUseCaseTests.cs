@@ -8,6 +8,7 @@ using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.Tests.UseCases.Files;
 using CloudSharp.Core.UseCases.Shares.Creations;
 using CloudSharp.Core.UseCases.Shares.Dtos;
 using CloudSharp.TestSupport.Fakes;
@@ -179,10 +180,68 @@ public sealed class CreateShareLinkUseCaseTests
         harness.AssertRolledBack();
     }
 
+    [TestCase(TestName = "FL-03-01 {m}")]
+    public async Task ExecuteAsync_ShouldReadOneFileSnapshotWithinAuthorizedMount()
+    {
+        var harness = new ShareWriteHarness();
+        var parent = FolderData.Snapshot(101);
+        var file = StoredFile(parent: parent, scanStatus: FileScanStatus.Passed).File;
+        harness.Files.Snapshot = new(file, FolderData.AncestorChain(parent, []), SpaceStatus.Active, MountStatus.Active);
+        var command = new CreateShareLinkCommand(
+            harness.Context, new(ShareLinkTargetType.File, file.PublicId), AllowPreview: false);
+
+        var result = await harness.Create.ExecuteAsync(command);
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(harness.Store.Adds.Single().Target.FileId, Is.EqualTo(file.Id));
+        Assert.That(harness.Files.PublicReads, Is.EqualTo(new[] { (harness.Context.MountId, file.PublicId) }));
+        Assert.That(harness.Files.InternalReads, Is.Empty);
+        Assert.That(harness.Folders.Reads, Is.Empty);
+        Assert.That(harness.Ancestry.Reads, Is.Empty);
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(1));
+    }
+
+    [TestCase(SpaceId + 1, FolderData.MountId, 801, TestName = "FL-03-04 {m}(other space)")]
+    [TestCase(SpaceId, FolderData.MountId + 1, 801, TestName = "FL-03-04 {m}(other mount)")]
+    [TestCase(SpaceId, FolderData.MountId, 802, TestName = "FL-03-04 {m}(other file)")]
+    public async Task ExecuteAsync_ShouldRejectMismatchedFileBeforeReadingScanPolicy(long spaceId, long mountId, long id)
+    {
+        var harness = new ShareWriteHarness();
+        var file = AdminFileTestData.StoredFile(id: id, spaceId: spaceId, mountId: mountId, scanStatus: FileScanStatus.Passed).File;
+        harness.Files.Snapshot = new(file, [], SpaceStatus.Active, MountStatus.Active);
+        var command = new CreateShareLinkCommand(
+            harness.Context, new(ShareLinkTargetType.File, SharedFilePublicId), AllowPreview: false);
+
+        var result = await harness.Create.ExecuteAsync(command);
+
+        AssertError(result, ErrorCodes.Common.ResourceNotFound);
+        Assert.That(harness.Scan.ReadCount, Is.Zero);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
+    [TestCase(SpaceStatus.Deleting, TestName = "FL-03-06 {m}{a}")]
+    [TestCase(SpaceStatus.Deleted, TestName = "FL-03-06 {m}{a}")]
+    public async Task ExecuteAsync_ShouldRejectUnavailableSpaceInLatestFileSnapshot(SpaceStatus status)
+    {
+        var harness = new ShareWriteHarness();
+        harness.Files.Snapshot = new(StoredFile().File, [], status, MountStatus.Active);
+        var command = new CreateShareLinkCommand(
+            harness.Context, new(ShareLinkTargetType.File, SharedFilePublicId), AllowPreview: false);
+
+        var result = await harness.Create.ExecuteAsync(command);
+
+        AssertError(result, ErrorCodes.Common.ResourceNotFound);
+        Assert.That(harness.Scan.ReadCount, Is.Zero);
+        harness.AssertNoWrites();
+        harness.AssertRolledBack();
+    }
+
     [TestCase(ContentLifecycleStatus.Active, MalwareResponseLevel.Restrict, ErrorCodes.File.MalwareRestricted)]
     [TestCase(ContentLifecycleStatus.Active, MalwareResponseLevel.Quarantine, ErrorCodes.File.Quarantined)]
     [TestCase(ContentLifecycleStatus.Trashed, MalwareResponseLevel.Warn, ErrorCodes.File.InvalidStatus)]
     [TestCase(ContentLifecycleStatus.Purging, MalwareResponseLevel.Warn, ErrorCodes.Common.ResourceNotFound)]
+    [TestCase(ContentLifecycleStatus.Purged, MalwareResponseLevel.Warn, ErrorCodes.Common.ResourceNotFound)]
     public async Task ExecuteAsync_ShouldRejectUnavailableFileTarget(
         ContentLifecycleStatus status, MalwareResponseLevel response, string errorCode)
     {
@@ -200,6 +259,7 @@ public sealed class CreateShareLinkUseCaseTests
         // Assert
         AssertError(result, errorCode);
         Assert.That(harness.Files.PublicReads, Is.EqualTo(new[] { (harness.Context.MountId, file.PublicId) }));
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(status == ContentLifecycleStatus.Active ? 1 : 0));
         harness.AssertNoWrites();
         harness.AssertRolledBack();
     }
@@ -218,6 +278,7 @@ public sealed class CreateShareLinkUseCaseTests
         // Assert
         AssertError(result, ErrorCodes.Common.ResourceNotFound);
         Assert.That(harness.Files.PublicReads, Is.EqualTo(new[] { (harness.Context.MountId, SharedFilePublicId) }));
+        Assert.That(harness.Scan.ReadCount, Is.Zero);
         harness.AssertNoWrites();
         harness.AssertRolledBack();
     }
@@ -238,6 +299,7 @@ public sealed class CreateShareLinkUseCaseTests
 
         // Assert
         AssertError(result, ErrorCodes.File.InvalidStatus);
+        Assert.That(harness.Scan.ReadCount, Is.Zero);
         harness.AssertNoWrites();
         harness.AssertRolledBack();
     }

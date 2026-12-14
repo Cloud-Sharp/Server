@@ -2,9 +2,11 @@
 
 CloudSharp Production v1에서 파일이나 폴더 하나를 Space 밖의 사용자에게 공유하는 ShareLink 유즈케이스를 다룬다. Mount 안에서 공유 링크를 관리하는 쪽(목록·생성·상세·정책 변경·비활성화·다시 활성화·폐기), 공유 token을 가진 방문자가 쓰는 공개 접근(검증·폴더 탐색·다운로드 grant 발급), 그리고 공유 grant 스트림의 재검사와 다운로드 집계, 만료 처리, 대상 영구 삭제에 따른 폐기, 끝난 링크의 정리가 대상이다. 원문 바이트를 보내는 스트림과 사용자 grant는 Download 유즈케이스가, 공유 대상을 휴지통에 넣고 지우는 처리는 [Trash 유즈케이스](trash-use-cases.md)가 맡으며, 이 문서는 그 경계에서 공유 쪽 규칙만 정한다. [ShareLink 도메인 설계](../../.llm/domains/share-link.md) · [공유·공개 API 설계](../../.llm/api/sharing-public.md) · [전송·공유 테이블](../../.llm/database/transfer-sharing.md#share_links) · [다운로드 파이프라인](../../.llm/pipeline/download.md) · [DownloadGrant 도메인](../../.llm/domains/download-grant.md) · [권한 계약](../../contracts/permissions/README.md#휴지통태그공유-endpoint) · [공유 token 종류](../../src/CloudSharp.Core/Common/Tokens/TokenKind.cs)
 
-현재 코드에는 공유 token을 만드는 `TokenKind.ShareLink`(접두사 `cs_share_`), `ITokenIssuer`·`ITokenHasher`, 비밀번호 해시 포트 `IPasswordHasher`만 있다. `ShareLink` 도메인, 오류 코드, 포트, 유즈케이스, `share_links` 테이블, endpoint와 Worker는 아직 없다. 이 문서가 기대는 파일 접근 판정(FL-03)의 `IFileAccessReader`, Mount 필터의 Space 범위 요구 권한, DownloadGrant도 아직 없다. 다른 문서가 공유 설계로 넘긴 결정도 여기서 정했다. 링크가 허용하는 다운로드·미리보기에 만든 사람의 권한을 요구할지와 `WARN` 단계에서 방문자에게 경고하는 방식([File](file-use-cases.md#생성휴지통전송과의-경계)), 영구 삭제로 폐기한 링크 행의 정리 시점([Trash](trash-use-cases.md#영구-삭제-항목-정리-tr-09)), 공유 테이블의 Mount 연결([콘텐츠 테이블](../../.llm/database/content.md#관계-생성삭제-순서)), 공개 탐색의 위치 표시([Content](content-use-cases.md#다른-유즈케이스와의-경계))다.
+공유 링크 생성(SH-02), 공개 grant 발급(SH-10), 공유 grant 스트림 검사(SH-11)는 [원문 접근 정책(FL-03)](file-use-cases.md#접근-판정-fl-03)을 `SHARE` 용도로 호출한다. 공유 링크의 유효성, 파일 식별자와 소속, 공유 root 범위는 공유 쪽에서 확인한다.
 
-`.llm` 설계에 없거나 설계와 다르게 정한 동작은 [공유 기본값](#공유-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 표시가 없는 규칙은 `.llm` 설계나 기존 유즈케이스 문서의 결정을 옮긴 것이다. 기본값은 모두 확정했고 `.llm` 설계, 권한 계약과 File·Trash·Content 유즈케이스에 반영했다. 코드와 스키마는 아직 바꾸지 않았으며, 남은 작업은 [선행 변경](#선행-변경)에 있다.
+다른 문서가 공유 설계로 넘긴 결정도 여기서 정했다. 링크가 허용하는 다운로드·미리보기에 만든 사람의 권한을 요구할지와 `WARN` 단계에서 방문자에게 경고하는 방식([File](file-use-cases.md#생성휴지통전송과의-경계)), 영구 삭제로 폐기한 링크 행의 정리 시점([Trash](trash-use-cases.md#영구-삭제-항목-정리-tr-09)), 공유 테이블의 Mount 연결([콘텐츠 테이블](../../.llm/database/content.md#관계-생성삭제-순서)), 공개 탐색의 위치 표시([Content](content-use-cases.md#다른-유즈케이스와의-경계))다.
+
+`.llm` 설계에 없거나 설계와 다르게 정한 동작은 [공유 기본값](#공유-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 표시가 없는 규칙은 `.llm` 설계나 기존 유즈케이스 문서의 결정을 옮긴 것이다. 기본값은 모두 확정했고 `.llm` 설계, 권한 계약과 File·Trash·Content 유즈케이스에 반영했다. 관련 변경은 [선행 변경](#선행-변경)에 있다.
 
 ## 공통 규칙
 
@@ -135,7 +137,7 @@ SH-01 항목, SH-02~06 응답과 SH-03 상세는 같은 형식이다.
 2. **권한 상한(기본값 1).** 트랜잭션 전에 `AuthorizedMountContext`의 유효 권한으로 확인한다. 다운로드를 허용하면 `FILES_DOWNLOAD`, 미리보기를 허용하면 `FILES_PREVIEW`가 필요하며, 없으면 403이다. 대상을 읽기 전이므로 대상의 존재는 드러나지 않는다.
 3. **해시와 token.** 비밀번호를 `IPasswordHasher`로 해시하고 token을 발급한다. 둘 다 트랜잭션 밖에서 한다. 비밀번호 해시는 CPU 비용이 커서 그동안 잠금을 잡지 않기 위해서다.
 4. **잠금과 범위.** 트랜잭션 첫 단계에서 Mount 행을 공유 잠금(`FOR SHARE`)으로 잠그고, Mount와 Space가 `ACTIVE`인지 다시 확인한다(`ContentUseCaseSupport.ConfirmActiveScopeAsync`). 보관 상태이면 409 `MOUNT_ARCHIVED`·`SPACE_ARCHIVED`다. Mount 보관, 그리고 배타 잠금을 쓰는 폴더 이동·폴더 휴지통 요청과 직렬화된다.
-5. **대상.** 파일은 FL-03의 조회(`IFileAccessReader`)로, 폴더는 `IFolderReader`와 `IFolderAncestryReader`로 경로 Mount 안에서 읽는다.
+5. **대상.** 파일은 `IFileAccessReader`로, 폴더는 `IFolderReader`와 `IFolderAncestryReader`로 경로 Mount 안에서 읽는다.
    - 없거나, 다른 Mount·Space에 속하거나, `target.type`과 종류가 다르거나, `PURGING`·`PURGED`이면 404다.
    - 대상이나 조상이 `ACTIVE`가 아니면 파일은 409 `FILE_INVALID_STATUS`, 폴더는 409 `FOLDER_INVALID_STATUS`다.
    - 파일 대상은 FL-03을 용도 `SHARE`로 판정하므로, `RESTRICT`·`QUARANTINE` 단계의 미해제 탐지 파일이면 409 `FILE_MALWARE_RESTRICTED`·`FILE_QUARANTINED`다. 요청자는 대상을 볼 수 있으므로 이 409들은 숨기지 않는다. 폴더 대상은 그 아래 파일의 판정을 보지 않으며, 공개 접근 때 파일마다 판정한다.
@@ -444,7 +446,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크를 batch로 지운다(SH-14). TR-09에는 `purgedAt`이 기준 시각 이전인 `PURGED` 항목을 참조하는 링크를 집합 단위로 지우는 메서드를 따로 두며, TR-09가 같은 기준 시각으로 메타데이터 정리보다 먼저 호출한다. |
 | grant 저장 포트 | Download 설계의 grant 저장소에 subject `SHARE_LINK`, 용도, 정책 버전과 집계 표시를 담는다(기본값 6·12). |
 
-`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, FL-03의 `IFileAccessReader`·`FileSourceAccessPolicy`, `IMalwareScanPolicyReader`, `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
+`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, `IFileAccessReader`·`IMalwareScanPolicyReader`, `FileSourceAccessPolicy`(FL-03), `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 

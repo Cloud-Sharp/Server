@@ -1,79 +1,51 @@
-use_cases:
-  # FL-03은 내부 판정 흐름이다. 정책 입력은 설계의 FileAccessSnapshot에 대응하는 Core의 FileAccessReadSnapshot을 사용한다.
-  # 조회 순서는 docs/repositories/file-repositories.md의 RP-39(IFileAccessReader) → RP-40(IMalwareScanPolicyReader)을 따른다.
+policies:
+  # FL-03-06~21은 순수 정책에 FileAccessReadSnapshot, FileAccessPurpose, MalwareScanPolicy를 직접 전달한다.
+  # FL-03-01~05·22~24는 아래 호출자 테스트에서 조회, 식별자 대조, 오류 처리를 검증한다.
   # 기본 상태는 Space·Mount·파일·조상 모두 ACTIVE, 검사 PASSED, 스캔 켜짐이다. 미해제 MALICIOUS 파일은 MalwareReleasedAt=null이다.
-  # 인가와 grant 유효성 확인, HTTP 오류 변환, 저장소 객체 확인·열기는 호출자가 맡는다. 판정에 트랜잭션·잠금·쓰기·저장은 없다.
   - id: FL-03
-    entrypoint: FileSourceAccessPolicy
+    entrypoint: FileSourceAccessPolicy.Evaluate
     source: docs/use-cases/file-use-cases.md
     cases:
-      - id: FL-03-01
-        given: AuthorizedMountContext의 Space.SpaceId는 7, MountId는 31이다. RP-39가 같은 범위에서 요청한 PublicId의 파일과 조상을 반환한다.
-        when: 인가된 Mount와 파일 PublicId로 DOWNLOAD를 판정한다.
-        then:
-          - IFileAccessReader.FindByPublicIdAsync에 31과 요청한 파일 PublicId를 한 번 전달한다. 내부 ID 조회와 별도 조상 조회는 0회다.
-          - IMalwareScanPolicyReader.ReadAsync를 한 번 호출하고 해당 파일의 FileAccessTarget을 경고 없이 반환한다.
-      - id: FL-03-02
-        given: 유효한 사용자 grant의 FileId는 801이다. RP-39가 같은 내부 ID와 grant의 FilePublicId를 가진 파일을 반환한다.
-        when: 이 grant로 스트림의 DOWNLOAD를 판정한다.
-        then:
-          - IFileAccessReader.FindByIdAsync에 801을 한 번 전달한다. Mount 범위 조회나 사용자 권한 재평가는 하지 않는다.
-          - 파일 PublicId가 일치하므로 최신 스캔 정책을 읽고 해당 파일의 접근을 허용한다.
-      - id: FL-03-03
-        given: 파일이 없거나 폴더 PublicId를 지정했거나 Mount가 없어 RP-39가 null을 성공 결과로 반환한다.
-        when: 인가된 Mount에서 PublicId로 조회하거나 파일이 사라진 뒤 grant의 FileId로 조회한다.
-        then:
-          - ErrorCode=RESOURCE_NOT_FOUND로 실패한다. 스캔 정책을 조회하지 않는다.
-      - id: FL-03-04
-        given: 인가 범위는 SpaceId=7, MountId=31이다. 조회한 파일은 요청한 PublicId와 일치하지만 SpaceId가 8이거나 MountId가 32다.
-        when: 인가된 Mount에서 해당 파일의 PREVIEW를 판정한다.
-        then:
-          - 각 소속 불일치에 RESOURCE_NOT_FOUND를 반환한다. 스캔 정책을 조회하지 않는다.
-      - id: FL-03-05
-        given: FindByIdAsync가 grant의 FileId와 같은 내부 ID를 가진 파일을 반환하지만 파일 PublicId가 grant의 FilePublicId와 다르다.
-        when: 해당 grant로 DOWNLOAD를 판정한다.
-        then:
-          - RESOURCE_NOT_FOUND로 실패한다. PublicId로 다시 조회하거나 스캔 정책을 읽지 않는다.
       - id: FL-03-06
-        given: 인가 시점의 SpaceStatus는 ACTIVE였으나 RP-39의 최신 SpaceStatus는 DELETING 또는 DELETED다.
-        when: 같은 Space·Mount의 파일에 대해 각 상태에서 DOWNLOAD를 판정한다.
+        given: 최신 snapshot의 SpaceStatus는 DELETING 또는 DELETED다.
+        when: 각 상태에서 DOWNLOAD를 판정한다.
         then:
-          - 최신 Space 상태에 따라 RESOURCE_NOT_FOUND로 실패한다. 스캔 정책을 조회하지 않는다.
+          - RESOURCE_NOT_FOUND로 실패한다.
       - id: FL-03-07
-        given: RP-39의 Space와 Mount 중 하나만 ARCHIVED이고 나머지는 ACTIVE이거나 둘 다 ARCHIVED다.
+        given: Space와 Mount 중 하나만 ARCHIVED이고 나머지는 ACTIVE이거나 둘 다 ARCHIVED다.
         when: 세 조합 각각에 대해 DOWNLOAD를 판정한다.
         then:
           - 최신 스캔 정책을 적용해 접근을 허용한다. 반환한 대상의 SpaceId와 MountId는 조회한 파일과 같고 경고는 false다.
       - id: FL-03-08
-        given: RP-39가 PURGING 또는 PURGED 파일을 반환한다.
-        when: 각 파일을 인가된 경로와 grant 경로에서 DOWNLOAD로 판정한다.
+        given: 파일이 PURGING 또는 PURGED다.
+        when: 각 파일의 DOWNLOAD를 판정한다.
         then:
-          - 두 경로 모두 RESOURCE_NOT_FOUND로 실패한다. 스캔 정책을 조회하지 않는다.
+          - 두 상태 모두 RESOURCE_NOT_FOUND로 실패한다.
       - id: FL-03-09
         given: 조상은 모두 ACTIVE이지만 파일의 LifecycleStatus가 TRASHING·TRASHED·RESTORING 중 하나다.
         when: 각 상태에서 DOWNLOAD를 판정한다.
         then:
-          - ErrorCode=FILE_INVALID_STATUS로 실패한다. 스캔 정책을 조회하지 않는다.
+          - ErrorCode=FILE_INVALID_STATUS로 실패한다.
       - id: FL-03-10
         given: 파일은 ACTIVE이고 바로 위 부모만 TRASHING·TRASHED·RESTORING 중 하나다.
         when: 각 부모 상태에서 THUMBNAIL을 판정한다.
         then:
-          - FILE_INVALID_STATUS로 실패한다. 별도 폴더 조회와 스캔 정책 조회는 0회다.
+          - FILE_INVALID_STATUS로 실패한다.
       - id: FL-03-11
-        given: 파일과 부모는 ACTIVE이지만 RP-39가 반환한 조상 사슬의 중간 또는 최상위 폴더가 TRASHING이다.
+        given: 파일과 부모는 ACTIVE이지만 조상 사슬의 중간 또는 최상위 폴더가 TRASHING이다.
         when: 각 위치의 조상이 휴지통으로 이동 중일 때 SHARE를 판정한다.
         then:
-          - 부모보다 위에 있는 비활성 조상도 확인해 FILE_INVALID_STATUS로 실패한다. 스캔 정책을 조회하지 않는다.
+          - 부모보다 위에 있는 비활성 조상도 확인해 FILE_INVALID_STATUS로 실패한다.
       - id: FL-03-12
-        given: Mount 최상위 파일의 ParentFolderId는 null이고 RP-39의 Ancestors는 빈 목록이다.
+        given: Mount 최상위 파일의 ParentFolderId는 null이고 Ancestors는 빈 목록이다.
         when: 해당 파일의 PREVIEW를 판정한다.
         then:
-          - 별도 조상 조회 없이 접근을 허용한다. FileAccessTarget의 조상 폴더 ID 목록은 비어 있다.
+          - 접근을 허용한다. FileAccessTarget의 조상 폴더 ID 목록은 비어 있다.
       - id: FL-03-13
         given: 미해제 MALICIOUS 파일 자체가 TRASHED이거나 파일은 ACTIVE이고 조상이 TRASHING이다. 대응 단계는 QUARANTINE이다.
         when: 두 경우 각각 DOWNLOAD를 판정한다.
         then:
-          - 악성 대응 단계보다 파일·조상 상태를 먼저 검사해 FILE_INVALID_STATUS를 반환한다. 스캔 정책 호출은 0회다.
+          - 악성 대응 단계보다 파일·조상 상태를 먼저 검사해 FILE_INVALID_STATUS를 반환한다.
 
       - id: FL-03-14
         given: 미해제 MALICIOUS 파일에 스캔이 켜져 있고 대응 단계는 WARN이다.
@@ -106,7 +78,7 @@ use_cases:
         then:
           - 모든 조합에서 접근을 허용하고 악성 경고는 false다. MALICIOUS 판정과 기존 해제 시각은 유지된다.
       - id: FL-03-20
-        given: 미해제 MALICIOUS 파일에 대해 RP-40이 Enabled=false인 정책을 반환한다.
+        given: 미해제 MALICIOUS 파일이고 MalwareScanPolicy.Enabled=false다.
         when: 설정된 단계가 WARN·RESTRICT·QUARANTINE인 경우마다 DOWNLOAD·PREVIEW·THUMBNAIL·SHARE를 판정한다.
         then:
           - 설계의 '스캔이 꺼져 있을 때' 규칙에 따라 모든 용도를 허용하고 악성 경고는 false다.
@@ -114,33 +86,76 @@ use_cases:
 
       - id: FL-03-21
         given: >-
-          RP-39가 버전 8의 파일과 부모부터 최상위까지 내부 ID가 53, 42, 17인 조상을 반환한다.
+          snapshot의 파일은 버전 8이고 부모부터 최상위까지 조상 내부 ID는 53, 42, 17이다.
           파일에 MIME과 SHA-256이 모두 있는 경우와 둘 다 null인 경우가 있다.
         when: 각 파일의 SHARE를 판정한다.
         then:
           - FileAccessTarget의 파일 내부 ID·PublicId, SpaceId, MountId, 이름, 크기, MIME, SHA-256과 버전 8은 같은 snapshot의 값이다.
           - MIME과 SHA-256의 null을 보존한다. 조상 폴더 ID는 53, 42, 17 순이고 악성 경고는 false다.
-          - Core 내부 대상에 파일의 StorageProvider와 StorageObjectKey를 그대로 담는다. 저장소 객체를 확인하거나 열지 않는다.
-      - id: FL-03-22
-        given: >-
-          grant 발급 후 두 Range 요청 사이에 PENDING 파일이 QUARANTINE 단계에서 MALICIOUS로 바뀌거나,
-          미해제 MALICIOUS 파일의 대응 단계가 RESTRICT에서 QUARANTINE으로 바뀌거나, 상위 폴더가 TRASHING으로 바뀐다.
-        when: 세 변경을 각각 독립적으로 적용하고 같은 grant로 변경 전후 한 번씩 DOWNLOAD를 판정한다.
+          - Core 내부 대상에 StorageProvider와 StorageObjectKey를 그대로 담는다. 입력 조상 목록을 변경해도 결과는 유지된다.
+
+use_cases:
+  # FL-03 호출자의 책임을 실제 공유 경로로 검증한다. 기존 FL-03 케이스 ID는 추적을 위해 유지한다.
+  # RP-39로 읽은 파일의 식별자와 소속을 대조하고 CheckStatus가 성공한 경우에만 RP-40을 한 번 읽는다.
+  - id: SH-02
+    entrypoint: CreateShareLinkUseCase.ExecuteAsync
+    source: docs/use-cases/share-link-use-cases.md
+    cases:
+      - id: FL-03-01
+        given: 인가된 Space·Mount에서 요청한 파일과 조상이 모두 ACTIVE이고 검사는 PASSED다.
+        when: 파일 PublicId로 공유 링크를 생성한다.
         then:
-          - 요청마다 grant의 FileId로 RP-39를 다시 읽는다. 파일과 조상이 유효하면 매번 RP-40에서 현재 정책을 한 번 읽는다.
-          - 최초 판정은 모두 성공한다. 다음 판정은 탐지와 단계 상향 시 FILE_QUARANTINED, 조상 변경 시 FILE_INVALID_STATUS로 실패한다.
+          - IFileAccessReader.FindByPublicIdAsync에 인가된 MountId와 요청한 파일 PublicId를 한 번 전달한다. 내부 ID 조회와 별도 조상 조회는 0회다.
+          - IMalwareScanPolicyReader.ReadAsync를 한 번 호출하고 SHARE 판정을 통과한 파일을 대상으로 링크를 생성한다.
+      - id: FL-03-03
+        given: 파일이 없거나 폴더 PublicId를 지정해 RP-39가 null을 반환한다.
+        when: 해당 PublicId로 파일 공유를 요청한다.
+        then:
+          - RESOURCE_NOT_FOUND로 실패한다. 스캔 정책을 읽거나 링크를 등록하지 않는다.
+      - id: FL-03-04
+        given: 조회한 파일의 SpaceId·MountId가 인가 범위와 다르거나 파일 PublicId가 요청과 다르다.
+        when: 한 항목씩 불일치하는 상태에서 파일 공유를 요청한다.
+        then:
+          - RESOURCE_NOT_FOUND로 실패한다. 스캔 정책을 조회하지 않고 링크를 등록하지 않는다.
+
+  - id: SH-10
+    entrypoint: IssueShareDownloadGrantUseCase.ExecuteAsync
+    source: docs/use-cases/share-link-use-cases.md
+    cases:
       - id: FL-03-23
-        given: IFileAccessReader의 FindByPublicIdAsync 또는 FindByIdAsync가 DEPENDENCY_UNAVAILABLE을 반환한다.
-        when: 인가된 Mount와 파일 PublicId 경로, 유효한 grant의 내부 ID 경로로 각각 DOWNLOAD를 판정한다.
+        given: 유효한 링크에서 IFileAccessReader.FindByPublicIdAsync가 DEPENDENCY_UNAVAILABLE을 반환한다.
+        when: 공개 다운로드 grant를 요청한다.
         then:
-          - 포트의 DEPENDENCY_UNAVAILABLE을 그대로 전파한다. 다른 경로로 재조회하거나 스캔 정책을 읽지 않는다.
+          - 조회 오류를 그대로 전파한다. 내부 ID 재조회, 스캔 설정 조회, 저장소 확인 및 grant 등록은 0회다.
       - id: FL-03-24
         given: RP-39가 유효한 미해제 MALICIOUS 파일을 반환하고 IMalwareScanPolicyReader.ReadAsync가 DEPENDENCY_UNAVAILABLE을 반환한다.
-        when: 해당 파일의 DOWNLOAD를 판정한다.
+        when: 공개 다운로드 grant를 요청한다.
         then:
-          - DEPENDENCY_UNAVAILABLE로 실패한다. 스캔이 꺼진 기본 정책으로 대체하거나 FileAccessTarget을 반환하지 않는다.
-    open_questions:
-      - FileSourceAccessPolicy의 실제 메서드 시그니처는 무엇이며, RP-39·40 조회와 인가 범위·grant 대조는 어느 공통 호출 계층이 맡는가?
+          - DEPENDENCY_UNAVAILABLE을 그대로 전파한다. 기본 정책으로 대체하거나 저장소 확인·grant 등록을 진행하지 않는다.
+
+  - id: SH-11
+    entrypoint: ShareGrantStreamPolicy.CheckAsync
+    source: docs/use-cases/share-link-use-cases.md
+    cases:
+      - id: FL-03-02
+        given: 유효한 공유 grant의 FileId는 801이다. 공유 root 아래에 같은 내부 ID와 FilePublicId를 가진 파일이 있다.
+        when: 해당 grant로 스트림 접근을 검사한다.
+        then:
+          - IFileAccessReader.FindByIdAsync에 801을 한 번 전달한다. PublicId로 재조회하지 않는다.
+          - 최신 설정을 한 번 읽어 SHARE 규칙을 적용하고 접근을 허용한다.
+      - id: FL-03-05
+        given: FindByIdAsync가 반환한 파일의 내부 ID 또는 PublicId가 grant의 FileId 또는 FilePublicId와 다르다.
+        when: 식별자를 하나씩 다르게 두고 스트림 접근을 검사한다.
+        then:
+          - DOWNLOAD_FILE_UNAVAILABLE로 실패한다. PublicId 재조회, 스캔 정책 조회와 다운로드 시도 기록은 0회다.
+      - id: FL-03-22
+        given: >-
+          같은 공유 grant로 두 Range 요청을 보낸다. 그 사이 파일이 QUARANTINE 단계에서 MALICIOUS로 바뀌거나,
+          미해제 MALICIOUS 파일의 대응 단계가 WARN에서 RESTRICT로 바뀌거나, 상위 폴더가 TRASHING으로 바뀐다.
+        when: 세 변경을 각각 독립적으로 적용하고 변경 전후 한 번씩 접근을 검사한다.
+        then:
+          - 요청마다 grant의 FileId로 RP-39를 다시 읽는다. 파일과 조상이 유효하면 매번 RP-40에서 현재 정책을 한 번 읽는다.
+          - 최초에는 허용한다. 다음 요청은 공유 경로이므로 DOWNLOAD_FILE_UNAVAILABLE로 실패한다.
 
   # FL-06은 목록과 상세의 설계 ID가 같아 entrypoint로 구분하고 케이스 번호를 이어 쓴다.
   # FL-06·07의 관리자 상세·해제 조회는 docs/repositories/file-repositories.md의 RP-42와 Core의 IAdminFileReader.FindByPublicIdAsync를 따른다.
