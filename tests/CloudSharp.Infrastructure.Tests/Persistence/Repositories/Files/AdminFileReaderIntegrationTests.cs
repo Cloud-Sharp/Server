@@ -297,6 +297,52 @@ public sealed class AdminFileReaderIntegrationTests
         });
     }
 
+    [TestCase("DELETING")]
+    [TestCase("DELETED")]
+    public async Task ReadAsync_RP_43_DB_04_WithDeletingOrDeletedSpace_ShouldExcludeItsFilesBeforePaging(
+        string spaceStatus)
+    {
+        var createdAt = FolderRepositoryTestDatabase.CreatedAt;
+        var newest = await database!.InsertFileAsync(
+            database.MountId, null, "Newest", scanStatus: FileScanStatus.Malicious, createdAt: createdAt.AddMinutes(3));
+        var hidden = await database.InsertFileAsync(
+            database.ForeignMountId, null, "Hidden", scanStatus: FileScanStatus.Malicious, createdAt: createdAt.AddMinutes(2));
+        var oldest = await database.InsertFileAsync(
+            database.MountId, null, "Oldest visible", scanStatus: FileScanStatus.Malicious, createdAt: createdAt.AddMinutes(1));
+        await database.InsertFileAsync(
+            database.ForeignMountId, null, "Hidden tail", scanStatus: FileScanStatus.Malicious, createdAt: createdAt);
+        await ArchiveAsync(FolderRepositoryTestDatabase.SpaceId, database.MountId);
+        await using var sql = await database.OpenConnectionAsync();
+        await sql.ExecuteAsync("""
+            UPDATE spaces
+            SET status = @Status::space_status_t, deleting_at = @ChangedAt,
+                deleted_at = CASE WHEN @Status = 'DELETED' THEN @ChangedAt END, updated_at = @ChangedAt
+            WHERE id = @SpaceId
+            """, new
+            {
+                Status = spaceStatus,
+                ChangedAt = FolderRepositoryTestDatabase.UpdatedAt,
+                SpaceId = FolderRepositoryTestDatabase.OtherSpaceId,
+            });
+        await using var scope = database.CreateScope();
+
+        var first = FolderRepositoryAssertions.RequireSuccess(
+            await scope.AdminFiles.ReadAsync(FileScanStatus.Malicious, null, null, 1));
+        var last = FolderRepositoryAssertions.RequireSuccess(
+            await scope.AdminFiles.ReadAsync(FileScanStatus.Malicious, null, first.NextCursor, 1));
+        var detail = FolderRepositoryAssertions.RequireSuccess(
+            await scope.AdminFiles.FindByPublicIdAsync(hidden.PublicId!.Value));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Items.Single().FilePublicId, Is.EqualTo(newest.PublicId));
+            Assert.That(first.NextCursor, Is.EqualTo(KeysetCursor.Issue(newest.PublicId!.Value, createdAt.AddMinutes(3))));
+            Assert.That(last.Items.Single().FilePublicId, Is.EqualTo(oldest.PublicId));
+            Assert.That(last.NextCursor, Is.Null);
+            Assert.That(detail?.File.PublicId, Is.EqualTo(hidden.PublicId));
+        });
+    }
+
     private async Task ArchiveAsync(long spaceId, long mountId)
     {
         await using var sql = await database!.OpenConnectionAsync();

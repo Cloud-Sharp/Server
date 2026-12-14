@@ -375,7 +375,7 @@ contracts:
     interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IAdminFileReader.cs
     notes:
       - FL-06 기본 필터에 해당하는 MALICIOUS를 저장소 호출에 직접 넘긴다.
-      - 목록에서 PURGING·PURGED를 제외하며, RP-42 상세는 두 상태를 보존한다.
+      - 목록에서 PURGING·PURGED 파일과 DELETING·DELETED Space의 파일을 제외한다. RP-42 상세는 두 조건으로 거르지 않는다.
       - directory_entries.created_at DESC, public_id DESC로 정렬하고 공통 KeysetCursor를 사용한다.
     cases:
       - id: RP-43-DB-01
@@ -404,6 +404,16 @@ contracts:
         when: 한도 1로 첫 페이지를 읽고 독립 연결에서 F1의 두 행을 삭제·커밋한 뒤 앞서 받은 위치로 다음 페이지를 읽는다.
         then:
           - 다음 페이지는 F2를 반환하고 다음 위치는 없다. 기준 행이 삭제되어도 저장된 정렬 위치부터 이어 읽는다.
+      - id: RP-43-DB-04
+        given: >-
+          생성 시각이 최신인 순서로 미해제 MALICIOUS 파일 F1·F2·F3·F4가 있다. 파일 수명 주기는 모두 ACTIVE다.
+          F1·F3의 Space와 Mount는 ARCHIVED다. F2·F4는 다른 Space에 두고 그 상태를 DELETING과 DELETED로 나누어 시험한다.
+        when: >-
+          검사 상태를 MALICIOUS로 지정하고 해제 여부를 생략한 채 한도 1로 첫 페이지와 다음 페이지를 읽는다.
+          F2의 PublicId로 RP-42 상세도 조회한다.
+        then:
+          - 첫 페이지는 F1과 F1의 정렬 위치를 반환한다. 두 번째 페이지는 F3만 반환하고 다음 위치는 없다.
+          - F2·F4는 목록과 다음 페이지 유무 판정에서 모두 제외된다. 상세는 F2를 반환한다.
 
   - repository_id: RP-44
     entrypoint: IScanPendingFileReader.ReadAsync

@@ -1,6 +1,7 @@
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
@@ -87,6 +88,8 @@ internal sealed class AdminFileReader(AppDbContext dbContext) : IAdminFileReader
                     where entry.EntryType == DirectoryEntryType.File
                           && entry.Status != ContentLifecycleStatus.Purging
                           && entry.Status != ContentLifecycleStatus.Purged
+                          && space.Status != SpaceStatus.Deleting
+                          && space.Status != SpaceStatus.Deleted
                           && file.ScanStatus == scanStatus
                     select new
                     {
