@@ -6,6 +6,7 @@ using CloudSharp.Core.Policies.Authorization;
 using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using FluentResults;
+using ContentFile = CloudSharp.Core.Domain.Files.File;
 
 namespace CloudSharp.Core.UseCases.Files;
 
@@ -39,42 +40,63 @@ internal static class FileUseCaseSupport
         IMalwareScanPolicyReader scanPolicyReader,
         CancellationToken cancellationToken)
     {
-        var file = snapshot.File;
+        var fileResult = await ReadFileDtoAsync(
+            snapshot.File,
+            mount.Space.SpacePublicId,
+            mount.MountPublicId,
+            parentFolderPublicId,
+            ancestors,
+            annotationReader,
+            scanPolicyReader,
+            cancellationToken);
+        return fileResult.IsFailed
+            ? Result.Fail<FileResultDto>(fileResult.Errors)
+            : Result.Ok(new FileResultDto(fileResult.Value, snapshot.File.Version));
+    }
+
+    internal static async Task<Result<FileDto>> ReadFileDtoAsync(
+        ContentFile file,
+        Guid spacePublicId,
+        Guid mountPublicId,
+        Guid? parentFolderPublicId,
+        IReadOnlyList<ContentAncestorDto> ancestors,
+        IFileAnnotationReader annotationReader,
+        IMalwareScanPolicyReader scanPolicyReader,
+        CancellationToken cancellationToken)
+    {
         var annotationsResult = await annotationReader.ReadAsync([file.Id], cancellationToken);
         if (annotationsResult.IsFailed)
         {
-            return Result.Fail<FileResultDto>(annotationsResult.Errors);
+            return Result.Fail<FileDto>(annotationsResult.Errors);
         }
 
         var scanPolicyResult = await scanPolicyReader.ReadAsync(cancellationToken);
         if (scanPolicyResult.IsFailed)
         {
-            return Result.Fail<FileResultDto>(scanPolicyResult.Errors);
+            return Result.Fail<FileDto>(scanPolicyResult.Errors);
         }
 
         var annotations = GetAnnotationsOrEmpty(annotationsResult.Value, file.Id);
         var accessStatus = file.GetAccessStatus(scanPolicyResult.Value);
         var preview = FilePreviewPolicy.Evaluate(file.LifecycleStatus, accessStatus, annotations);
 
-        return Result.Ok(new FileResultDto(
-            new FileDto(
-                file.PublicId,
-                mount.Space.SpacePublicId,
-                mount.MountPublicId,
-                parentFolderPublicId,
-                ancestors,
-                file.Name,
-                file.SizeBytes,
-                file.MimeType,
-                file.Sha256Checksum?.ToLowerInvariant(),
-                file.LifecycleStatus,
-                new FileScanDto(file.ScanStatus),
-                accessStatus,
-                preview,
-                ProjectTags(annotations.Tags),
-                file.CreatedAt,
-                file.UpdatedAt),
-            file.Version));
+        return Result.Ok(new FileDto(
+            file.PublicId,
+            spacePublicId,
+            mountPublicId,
+            parentFolderPublicId,
+            ancestors,
+            file.Name,
+            file.SizeBytes,
+            file.MimeType,
+            file.Sha256Checksum?.ToLowerInvariant(),
+            file.LifecycleStatus,
+            new FileScanDto(file.ScanStatus),
+            accessStatus,
+            preview,
+            ProjectTags(annotations.Tags),
+            file.CreatedAt,
+            file.UpdatedAt));
     }
 
     internal static ContentError InvalidStatus() =>

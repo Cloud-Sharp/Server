@@ -60,7 +60,7 @@ public sealed class GetAdminFileUseCaseTests
         var dto = Success(result);
         var expected = ExpectedDetail(stored, Ancestors([root, parent]), FileAccessStatus.Quarantined,
             new FilePreviewDto(FilePreviewStatus.Blocked, null, false));
-        Assert.That(dto, Is.EqualTo(expected));
+        AssertDetail(dto, expected);
         Assert.That(harness.Files.FindReads.Single(), Is.EqualTo(stored.File.PublicId));
         Assert.That(harness.Ancestry.Reads.Single(), Is.EqualTo((stored.File.MountId, parent.Folder.Id)));
         Assert.That(harness.Annotations.Reads.Single(), Is.EqualTo(new[] { stored.File.Id }));
@@ -136,7 +136,7 @@ public sealed class GetAdminFileUseCaseTests
         };
         var expected = ExpectedDetail(stored, [], FileAccessStatus.Available,
             new FilePreviewDto(FilePreviewStatus.Available, "PDF", true), tags);
-        Assert.That(dto, Is.EqualTo(expected));
+        AssertDetail(dto, expected);
         Assert.That(dto.File.Sha256Checksum, Is.EqualTo(FileTestData.Checksum));
         Assert.That(harness.Ancestry.Reads, Is.Empty);
         Assert.That(dto.File.Ancestors, Is.Empty);
@@ -154,7 +154,7 @@ public sealed class GetAdminFileUseCaseTests
         var dto = Success(result);
         var expected = ExpectedDetail(stored, [], FileAccessStatus.Available,
             new FilePreviewDto(FilePreviewStatus.Pending, null, false));
-        Assert.That(dto, Is.EqualTo(expected));
+        AssertDetail(dto, expected);
         Assert.That(dto.File.Sha256Checksum, Is.Null);
         Assert.That(dto.File.Tags, Is.Empty);
         Assert.That(harness.Annotations.Reads.Single(), Is.EqualTo(new[] { stored.File.Id }));
@@ -175,7 +175,7 @@ public sealed class GetAdminFileUseCaseTests
         var dto = Success(result);
         var expected = ExpectedDetail(stored, [], FileAccessStatus.Available,
             new FilePreviewDto(FilePreviewStatus.Blocked, null, false));
-        Assert.That(dto, Is.EqualTo(expected));
+        AssertDetail(dto, expected);
         Assert.That(dto.File.LifecycleStatus, Is.EqualTo(status));
     }
 

@@ -122,6 +122,20 @@ internal static class AdminFileTestData
             file.Version);
     }
 
+    public static void AssertDetail(AdminFileResultDto actual, AdminFileResultDto expected)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(actual.MalwareReleasedAt, Is.EqualTo(expected.MalwareReleasedAt));
+            Assert.That(actual.Version, Is.EqualTo(expected.Version));
+            Assert.That(
+                actual.File with { Ancestors = [], Tags = [] },
+                Is.EqualTo(expected.File with { Ancestors = [], Tags = [] }));
+            Assert.That(actual.File.Ancestors, Is.EqualTo(expected.File.Ancestors));
+            Assert.That(actual.File.Tags, Is.EqualTo(expected.File.Tags));
+        });
+    }
+
     public static FileAnnotationSnapshot Annotation(
         string? previewKind = "IMAGE",
         bool hasThumbnail = true,
