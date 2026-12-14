@@ -8,6 +8,7 @@ using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.Policies.FileSafety;
 using CloudSharp.Core.UseCases.Files;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using CloudSharp.Core.UseCases.Shares.Dtos;
@@ -108,37 +109,45 @@ internal static class PublicShareAccessSupport
     }
 
     /// <summary>
-    /// 파일이 링크의 Mount·Space 안에서 ACTIVE이고 FL-03(SHARE)을 통과하는지 확인한다. 파일 링크는 대상 자신이어야 하고,
-    /// 폴더 링크는 조상 사슬에 공유 root이 있어야 한다. 공유 root 밖으로 옮긴 항목은 여기서 가려진다.
+    /// SH-10·11에서 공유 범위와 FL-03(SHARE)을 확인한다. 접근 거부는 호출 경로별로 가릴 수 있도록
+    /// null을 반환하고, 설정 조회 장애는 그대로 전파한다.
     /// </summary>
-    internal static bool IsShareableFile(
+    internal static async Task<Result<FileAccessTarget?>> ResolveSharedFileAsync(
         ShareLink link,
         FileAccessReadSnapshot? snapshot,
-        long? fileId,
         Guid filePublicId,
-        MalwareScanPolicy scanPolicy)
+        long? fileId,
+        IMalwareScanPolicyReader scanPolicyReader,
+        CancellationToken cancellationToken)
     {
         if (snapshot is not { File: var file }
             || (fileId is { } expectedId && file.Id != expectedId)
             || file.PublicId != filePublicId
             || file.MountId != link.MountId
             || file.SpaceId != link.SpaceId
-            || file.LifecycleStatus != ContentLifecycleStatus.Active
-            || snapshot.SpaceStatus is not (SpaceStatus.Active or SpaceStatus.Archived)
-            || snapshot.Ancestors.Any(ancestor => ancestor.Status != ContentLifecycleStatus.Active)
-            || file.CanShare(scanPolicy).IsFailed)
+            || FileSourceAccessPolicy.CheckStatus(snapshot).IsFailed)
         {
-            return false;
+            return Result.Ok<FileAccessTarget?>(null);
         }
 
-        return link.Target.Type == ShareLinkTargetType.File
-            ? link.Target.FileId == file.Id
-            : snapshot.Ancestors.Any(ancestor => ancestor.Id == link.Target.FolderId);
-    }
+        var policyResult = await scanPolicyReader.ReadAsync(cancellationToken);
+        if (policyResult.IsFailed)
+        {
+            return Result.Fail<FileAccessTarget?>(policyResult.Errors);
+        }
 
-    /// <summary>WARN 단계의 미해제 탐지 파일은 허용하되 방문자에게 경고를 보낸다.</summary>
-    internal static bool HasMalwareWarning(File file, MalwareScanPolicy scanPolicy) =>
-        file.GetAccessStatus(scanPolicy) == FileAccessStatus.Warning;
+        var access = FileSourceAccessPolicy.Evaluate(snapshot, FileAccessPurpose.Share, policyResult.Value);
+        if (access.IsFailed)
+        {
+            return Result.Ok<FileAccessTarget?>(null);
+        }
+
+        var target = access.Value;
+        var inScope = link.Target.Type == ShareLinkTargetType.File
+            ? link.Target.FileId == target.FileId
+            : link.Target.FolderId is long rootId && target.AncestorFolderIds.Contains(rootId);
+        return Result.Ok(inScope ? target : null);
+    }
 
     /// <summary>파일 링크의 공개 파일 항목이다. 공유가 막힌 파일은 링크 수준 404로 가린다.</summary>
     internal static async Task<Result<PublicShareFileEntryDto>> ReadFileEntryAsync(

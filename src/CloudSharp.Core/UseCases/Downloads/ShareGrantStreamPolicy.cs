@@ -78,15 +78,15 @@ public sealed class ShareGrantStreamPolicy
             return Result.Fail(fileResult.Errors);
         }
 
-        var policyResult = await ScanPolicyReader.ReadAsync(cancellationToken);
-        if (policyResult.IsFailed)
+        var link = snapshot.Link;
+        var access = await PublicShareAccessSupport.ResolveSharedFileAsync(
+            link, fileResult.Value, grant.FilePublicId, grant.FileId, ScanPolicyReader, cancellationToken);
+        if (access.IsFailed)
         {
-            return Result.Fail(policyResult.Errors);
+            return Result.Fail(access.Errors);
         }
 
-        var link = snapshot.Link;
-        if (!PublicShareAccessSupport.IsShareableFile(
-                link, fileResult.Value, grant.FileId, grant.FilePublicId, policyResult.Value))
+        if (access.Value is null)
         {
             return Result.Fail(FileUnavailable());
         }

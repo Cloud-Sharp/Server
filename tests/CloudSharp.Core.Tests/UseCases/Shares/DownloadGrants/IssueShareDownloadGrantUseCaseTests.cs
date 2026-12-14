@@ -47,6 +47,8 @@ public sealed class IssueShareDownloadGrantUseCaseTests
         Assert.That(result.Value.DownloadToken, Is.EqualTo(issued.PlainToken));
         Assert.That(result.Value.ExpiresAt, Is.EqualTo(Now.AddMinutes(5)));
         Assert.That(result.Value.MalwareWarning, Is.True);
+        Assert.That(harness.Files.PublicReads, Is.EqualTo(new[] { (link.MountId, file.PublicId) }));
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(1));
         Assert.That(grant.TokenHash.Value, Is.EqualTo(issued.HashedToken));
         Assert.That(grant.ShareLinkId, Is.EqualTo(link.Id));
         Assert.That(grant.PolicyVersion, Is.EqualTo(link.Version));
@@ -98,6 +100,48 @@ public sealed class IssueShareDownloadGrantUseCaseTests
         AssertError(result, ErrorCodes.ShareLink.ItemNotFound);
         Assert.That(storage.Checks, Is.Empty);
         Assert.That(harness.Grants.Registrations, Is.Empty);
+    }
+
+    [TestCase(TestName = "FL-03-20 {m}")]
+    public async Task ExecuteAsync_ShouldIssueWithoutWarningWhenScanningIsDisabled()
+    {
+        var harness = new PublicShareHarness();
+        var file = SeedSharedFile(harness, StoredLink(), scanStatus: FileScanStatus.Malicious);
+        harness.Scan.Policy = new(false, MalwareResponseLevel.Quarantine);
+
+        var result = await harness.Issue(new ObjectChecker()).ExecuteAsync(new(ShareToken, null, file.PublicId));
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(result.Value.MalwareWarning, Is.False);
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(1));
+    }
+
+    [TestCase(true, TestName = "FL-03-23 {m}(file)")]
+    [TestCase(false, TestName = "FL-03-24 {m}(scan policy)")]
+    public async Task ExecuteAsync_ShouldPropagateAccessReadFailureBeforeStorage(bool failFileRead)
+    {
+        var harness = new PublicShareHarness();
+        var file = SeedSharedFile(harness, StoredLink(), scanStatus: FileScanStatus.Malicious);
+        var failure = CommonError.DependencyUnavailable();
+        if (failFileRead)
+        {
+            harness.Files.Failure = failure;
+        }
+        else
+        {
+            harness.Scan.Failure = failure;
+        }
+        var storage = new ObjectChecker();
+
+        var result = await harness.Issue(storage).ExecuteAsync(new(ShareToken, null, file.PublicId));
+
+        Assert.That(result.Errors.Single(), Is.SameAs(failure));
+        Assert.That(harness.Files.PublicReads, Has.Count.EqualTo(1));
+        Assert.That(harness.Files.InternalReads, Is.Empty);
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(failFileRead ? 0 : 1));
+        Assert.That(storage.Checks, Is.Empty);
+        Assert.That(harness.Grants.Registrations, Is.Empty);
+        Assert.That(harness.Touches, Is.Empty);
     }
 
     [Test]

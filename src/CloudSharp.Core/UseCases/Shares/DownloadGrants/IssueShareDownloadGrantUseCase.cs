@@ -6,14 +6,14 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Common.Tokens;
+using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Downloads;
-using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.ShareLinks;
-using FluentResults;
+using CloudSharp.Core.Policies.FileSafety;
 using CloudSharp.Core.UseCases.Files;
 using CloudSharp.Core.UseCases.Files.Dtos;
 using CloudSharp.Core.UseCases.Shares.Dtos;
-using File = CloudSharp.Core.Domain.Files.File;
+using FluentResults;
 
 namespace CloudSharp.Core.UseCases.Shares.DownloadGrants;
 
@@ -115,23 +115,21 @@ public sealed class IssueShareDownloadGrantUseCase : IUseCase<IssueShareDownload
             return Result.Fail<ShareDownloadGrantDto>(readResult.Errors);
         }
 
-        var policyResult = await ScanPolicyReader!.ReadAsync(cancellationToken);
-        if (policyResult.IsFailed)
+        var access = await PublicShareAccessSupport.ResolveSharedFileAsync(
+            link, readResult.Value, input.FilePublicId, null, ScanPolicyReader, cancellationToken);
+        if (access.IsFailed)
         {
-            return Result.Fail<ShareDownloadGrantDto>(policyResult.Errors);
+            return Result.Fail<ShareDownloadGrantDto>(access.Errors);
         }
 
-        var scanPolicy = policyResult.Value;
-        var file = readResult.Value?.File;
-        if (file is null
-            || !PublicShareAccessSupport.IsShareableFile(link, readResult.Value, null, input.FilePublicId, scanPolicy))
+        if (access.Value is not { } file)
         {
             return Result.Fail<ShareDownloadGrantDto>(ShareLinkError.ItemNotFound());
         }
 
         if (input.Purpose == DownloadGrantPurpose.Preview)
         {
-            var previewResult = await ConfirmPreviewableAsync(file, scanPolicy, cancellationToken);
+            var previewResult = await ConfirmPreviewableAsync(file, cancellationToken);
             if (previewResult.IsFailed)
             {
                 return Result.Fail<ShareDownloadGrantDto>(previewResult.Errors);
@@ -164,8 +162,8 @@ public sealed class IssueShareDownloadGrantUseCase : IUseCase<IssueShareDownload
         var registration = new ShareDownloadGrantRegistration(
             Guid.CreateVersion7(),
             link.Id,
-            file.Id,
-            file.PublicId,
+            file.FileId,
+            file.FilePublicId,
             hashResult.Value,
             input.Purpose,
             link.Version,
@@ -181,25 +179,24 @@ public sealed class IssueShareDownloadGrantUseCase : IUseCase<IssueShareDownload
         return Result.Ok(new ShareDownloadGrantDto(
             issued.PlainToken,
             expiresAt,
-            PublicShareAccessSupport.HasMalwareWarning(file, scanPolicy)));
+            file.MalwareWarning));
     }
 
     /// <summary>PREVIEW grant는 미리보기 상태가 AVAILABLE이고 inline으로 열 수 있는 종류일 때만 발급한다.</summary>
     private async Task<Result> ConfirmPreviewableAsync(
-        File file,
-        MalwareScanPolicy scanPolicy,
+        FileAccessTarget file,
         CancellationToken cancellationToken)
     {
-        var annotationsResult = await Annotations!.ReadAsync([file.Id], cancellationToken);
+        var annotationsResult = await Annotations!.ReadAsync([file.FileId], cancellationToken);
         if (annotationsResult.IsFailed)
         {
             return Result.Fail(annotationsResult.Errors);
         }
 
         var preview = FilePreviewPolicy.Evaluate(
-            file.LifecycleStatus,
-            file.GetAccessStatus(scanPolicy),
-            FileUseCaseSupport.GetAnnotationsOrEmpty(annotationsResult.Value, file.Id));
+            ContentLifecycleStatus.Active,
+            file.AccessStatus,
+            FileUseCaseSupport.GetAnnotationsOrEmpty(annotationsResult.Value, file.FileId));
         return preview.Status == FilePreviewStatus.Available
             ? Result.Ok()
             : Result.Fail(new ContentError(

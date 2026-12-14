@@ -20,6 +20,115 @@ namespace CloudSharp.Core.Tests.UseCases.Downloads;
 [TestFixture]
 public sealed class ShareGrantStreamPolicyTests
 {
+    [TestCase(TestName = "FL-03-02 {m}")]
+    public async Task CheckAsync_ShouldReadGrantFileByInternalId()
+    {
+        var harness = new PublicShareHarness();
+        var grant = SeedGrant(harness, StoredLink());
+
+        var result = await harness.Stream.CheckAsync(grant);
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(harness.Files.InternalReads, Is.EqualTo(new[] { grant.FileId }));
+        Assert.That(harness.Files.PublicReads, Is.Empty);
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(1));
+    }
+
+    [TestCase(true, TestName = "FL-03-05 {m}(different public ID)")]
+    [TestCase(false, TestName = "FL-03-05 {m}(different internal ID)")]
+    public async Task CheckAsync_ShouldRejectGrantIdentityMismatchBeforeScan(bool changePublicId)
+    {
+        var harness = new PublicShareHarness();
+        var grant = SeedGrant(harness, StoredLink());
+        var mismatched = changePublicId
+            ? grant with { FilePublicId = PublicId(450_999) }
+            : grant with { FileId = grant.FileId + 1 };
+
+        var result = await harness.Stream.CheckAsync(mismatched);
+
+        AssertError(result, ErrorCodes.Download.FileUnavailable);
+        Assert.That(harness.Files.InternalReads, Is.EqualTo(new[] { mismatched.FileId }));
+        Assert.That(harness.Files.PublicReads, Is.Empty);
+        Assert.That(harness.Scan.ReadCount, Is.Zero);
+        Assert.That(harness.Grants.AttemptMarks, Is.Empty);
+    }
+
+    [TestCase(null, TestName = "FL-03-03 {m}(missing)")]
+    [TestCase(ContentLifecycleStatus.Purging, TestName = "FL-03-08 {m}{a}")]
+    [TestCase(ContentLifecycleStatus.Purged, TestName = "FL-03-08 {m}{a}")]
+    public async Task CheckAsync_ShouldMaskUnavailableFileBeforeScan(ContentLifecycleStatus? status)
+    {
+        var harness = new PublicShareHarness();
+        var grant = SeedGrant(harness, StoredLink());
+        harness.Files.Snapshot = status.HasValue
+            ? harness.Files.Snapshot! with { File = StoredFile(parent: FolderData.Snapshot(101), status: status.Value).File }
+            : null;
+
+        var result = await harness.Stream.CheckAsync(grant);
+
+        AssertError(result, ErrorCodes.Download.FileUnavailable);
+        Assert.That(harness.Scan.ReadCount, Is.Zero);
+        Assert.That(harness.Attempts, Is.Empty);
+    }
+
+    [TestCase(true, TestName = "FL-03-23 {m}(file)")]
+    [TestCase(false, TestName = "FL-03-24 {m}(scan policy)")]
+    public async Task CheckAsync_ShouldPropagateAccessReadFailureBeforeCounting(bool failFileRead)
+    {
+        var harness = new PublicShareHarness();
+        var grant = SeedGrant(harness, StoredLink());
+        var failure = CommonError.DependencyUnavailable();
+        if (failFileRead)
+        {
+            harness.Files.Failure = failure;
+        }
+        else
+        {
+            harness.Scan.Failure = failure;
+        }
+
+        var result = await harness.Stream.CheckAsync(grant);
+
+        Assert.That(result.Errors.Single(), Is.SameAs(failure));
+        Assert.That(harness.Files.InternalReads, Is.EqualTo(new[] { grant.FileId }));
+        Assert.That(harness.Files.PublicReads, Is.Empty);
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(failFileRead ? 0 : 1));
+        Assert.That(harness.Grants.AttemptMarks, Is.Empty);
+        Assert.That(harness.Attempts, Is.Empty);
+    }
+
+    [TestCase(false, TestName = "FL-03-22 {m}(more restrictive policy)")]
+    [TestCase(true, TestName = "FL-03-22 {m}(ancestor enters trash)")]
+    public async Task CheckAsync_ShouldReevaluateSharedFileForEachRange(bool trashAncestor)
+    {
+        var harness = new PublicShareHarness();
+        var grant = SeedGrant(harness, StoredLink()) with { AttemptRecorded = true };
+        var stream = harness.Stream;
+        var root = FolderData.Snapshot(101);
+        var parent = FolderData.Snapshot(102, parent: root);
+        var file = StoredFile(parent: parent, scanStatus: FileScanStatus.Malicious);
+        harness.Files.Snapshot = FileSnapshot(file, FolderData.AncestorChain(parent, [root]));
+        harness.Scan.Policy = new(true, MalwareResponseLevel.Warn);
+
+        var first = await stream.CheckAsync(grant);
+        if (trashAncestor)
+        {
+            var trashing = FolderData.Snapshot(102, parent: root, status: ContentLifecycleStatus.Trashing);
+            harness.Files.Snapshot = FileSnapshot(file, FolderData.AncestorChain(trashing, [root]));
+        }
+        else
+        {
+            harness.Scan.Policy = new(true, MalwareResponseLevel.Restrict);
+        }
+        var next = await stream.CheckAsync(grant);
+
+        Assert.That(first.IsSuccess, Is.True);
+        AssertError(next, ErrorCodes.Download.FileUnavailable);
+        Assert.That(harness.Files.InternalReads, Is.EqualTo(new[] { grant.FileId, grant.FileId }));
+        Assert.That(harness.Scan.ReadCount, Is.EqualTo(trashAncestor ? 1 : 2));
+        Assert.That(harness.Attempts, Is.Empty);
+    }
+
     [Test]
     public async Task CheckAsync_ShouldRecheckPolicyVersionOnEachRangeRequest()
     {

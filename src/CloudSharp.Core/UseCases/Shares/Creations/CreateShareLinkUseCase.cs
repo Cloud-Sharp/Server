@@ -14,10 +14,10 @@ using CloudSharp.Core.Common.Tokens;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Policies.Authorization;
-using FluentResults;
-using CloudSharp.Core.UseCases.Files;
+using CloudSharp.Core.Policies.FileSafety;
 using CloudSharp.Core.UseCases.Folders;
 using CloudSharp.Core.UseCases.Shares.Dtos;
+using FluentResults;
 using ShareTarget = CloudSharp.Core.Domain.ShareLinks.ShareLinkTarget;
 
 namespace CloudSharp.Core.UseCases.Shares.Creations;
@@ -242,17 +242,15 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
         if (snapshot is null
             || snapshot.File.PublicId != filePublicId
             || snapshot.File.MountId != mount.MountId
-            || snapshot.File.SpaceId != mount.Space.SpaceId
-            || snapshot.File.LifecycleStatus is ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged)
+            || snapshot.File.SpaceId != mount.Space.SpaceId)
         {
             return Result.Fail<ShareLinkTargetRead>(CommonError.ResourceNotFound());
         }
 
-        var file = snapshot.File;
-        if (file.LifecycleStatus != ContentLifecycleStatus.Active
-            || snapshot.Ancestors.Any(ancestor => ancestor.Status != ContentLifecycleStatus.Active))
+        var status = FileSourceAccessPolicy.CheckStatus(snapshot);
+        if (status.IsFailed)
         {
-            return Result.Fail<ShareLinkTargetRead>(FileUseCaseSupport.InvalidStatus());
+            return Result.Fail<ShareLinkTargetRead>(status.Errors);
         }
 
         var policyResult = await ScanPolicyReader!.ReadAsync(cancellationToken);
@@ -261,15 +259,16 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
             return Result.Fail<ShareLinkTargetRead>(policyResult.Errors);
         }
 
-        var shareResult = file.CanShare(policyResult.Value);
+        var shareResult = FileSourceAccessPolicy.Evaluate(snapshot, FileAccessPurpose.Share, policyResult.Value);
         if (shareResult.IsFailed)
         {
             return Result.Fail<ShareLinkTargetRead>(shareResult.Errors);
         }
 
+        var file = shareResult.Value;
         return Result.Ok(new ShareLinkTargetRead(
-            new ShareLinkTargetSnapshot(file.PublicId, file.Name, file.LifecycleStatus),
-            ShareTarget.File(mount.Space.SpaceId, mount.MountId, file.Id)));
+            new ShareLinkTargetSnapshot(file.FilePublicId, file.Name, ContentLifecycleStatus.Active),
+            ShareTarget.File(file.SpaceId, file.MountId, file.FileId)));
     }
 
     private readonly record struct ShareLinkTargetRead(
