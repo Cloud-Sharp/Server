@@ -88,7 +88,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             });
     }
 
-    /// <summary>항목과 Mount를 지우고 기본 Mount M·N·X를 다시 저장한다.</summary>
+    /// <summary>항목과 태그, Mount를 지우고 기본 Mount M·N·X를 다시 저장한다.</summary>
     public async Task ResetAsync()
     {
         await using var sql = await OpenConnectionAsync();
@@ -99,7 +99,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             WHERE id = ANY(@SpaceIds);
             """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
-            "TRUNCATE TABLE mount_user_grants, file_analyses, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
+            "TRUNCATE TABLE mount_user_grants, file_analyses, file_tags, tags, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
         var ids = (await sql.QueryAsync<(long Id, long SpaceId)>("""
             INSERT INTO mounts (public_id, space_id, name, visibility, created_at, updated_at)
             VALUES (@MountPublicId, @SpaceId, 'Mount M', 'PRIVATE', @CreatedAt, @CreatedAt),

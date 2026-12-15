@@ -71,7 +71,7 @@ RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Sha
   - FL-01: RP-36·38·40
   - FL-02: RP-36·37·38·40
   - CT-01~04: RP-38·40과 [Content Repository](content-repositories.md#저장소-계약)의 RP-45·47
-  - TG-07: RP-36·37·38과 Tag 포트
+  - TG-07: RP-36·37·38과 [Tag Repository](tag-repositories.md#저장소-계약)의 `ITagReader`·`IFileTagReader`·`IFileTagWriter`
   - TR-02~04·06·07: RP-36·37과 Trash 포트
   - SH-02·11은 RP-39·40, SH-08·09는 RP-38·40, SH-10은 RP-38·39·40이 필요하다. 모두 ShareLink 포트도 함께 필요하다.
   - RP-38(빈 값)과 RP-40(`Default`)이 구현되어, `files` 스키마와 RP-36·37만으로 FL-01·02를 연결할 수 있다.

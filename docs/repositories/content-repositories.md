@@ -24,11 +24,11 @@ RP-12·20·30~32·38·40은 다른 문서의 계약을 그대로 쓴다. 링크 
 
 ## 저장소 계약
 
-| ID    | 작업·Core 포트 | 주요 호출 경로·입력 | 결과와 계약 | 현황 |
-| ----- | --- | --- | --- | --- |
-| RP-45 | 위치 목록 조회 · [IContentChildrenReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentChildrenReader.cs) | CT-01·02 · Space·Mount 내부 ID, 부모 폴더 내부 ID(`null`은 최상위), cursor, 한도(1~100), 유형 필터, 정렬(`NAME`·`SIZE`·`UPDATED_AT`)과 방향 | 같은 Space·Mount의 그 위치에서 `ACTIVE`·`TRASHING`·`RESTORING` 항목을 유형으로 거르고 [목록 정렬](#목록-rp-4546)대로 한 페이지를 읽어 `ContentEntryReadPage`로 반환한다. 부모 폴더의 상태는 보지 않으며, 부모가 지정 Mount에 없으면 빈 페이지다. 다음 항목이 없으면 `NextCursor`는 `null`이다. 형식이 틀렸거나 요청한 정렬과 맞지 않는 cursor는 `CURSOR_INVALID`다. | 후속 · 스켈레톤 |
-| RP-46 | 공개 위치 목록 조회 · [IActiveContentChildrenReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IActiveContentChildrenReader.cs) | SH-09 · Space·Mount 내부 ID, 공유 root나 그 아래 폴더의 내부 ID(필수), RP-45와 같은 cursor·한도·유형·정렬·방향 | RP-45와 같은 정렬·cursor·snapshot 계약으로 `ACTIVE` 항목만 반환한다. 상태 조건을 적용한 뒤 페이지를 자르므로, 숨긴 `TRASHING`·`RESTORING` 항목 때문에 페이지가 덜 차지 않는다. 폴더가 공유 root 안에 있는지와 폴더·조상의 상태는 SH-09가 먼저 확인한다. root는 링크 접근 조회로, 하위 폴더는 RP-30·31로 확인한다. | 후속 · 스켈레톤 |
-| RP-47 | 콘텐츠 검색 · [IContentSearchReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentSearchReader.cs) | CT-03(경로의 Mount)·CT-04(읽을 수 있는 Mount 전체) · Space 내부 ID, Mount 내부 ID 집합(비어 있지 않음), `ContentSearchReadCriteria`, cursor, 한도(1~100) | Space ID와 Mount ID 집합 모두로 범위를 묶고, 이름·태그·유형·수명 주기 조건에 맞는 파일·폴더를 [검색 정렬](#검색-rp-47)대로 한 페이지 읽어 `ContentEntryReadPage`로 반환한다. 항목은 RP-45와 같은 snapshot이며, 부모가 있으면 부모 폴더의 내부 ID와 PublicId를 함께 담는다. 요청하지 않은 Mount의 항목이 섞이면 UseCase가 `InvalidOperationException`을 던진다. cursor 오류는 RP-45와 같다. | 후속 · 스켈레톤 |
+| ID    | 작업·Core 포트                                                                                                                                | 주요 호출 경로·입력                                                                                                                      | 결과와 계약                                                                                                                                                                                                                                                                               | 현황        |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
+| RP-45 | 위치 목록 조회 · [IContentChildrenReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentChildrenReader.cs)                | CT-01·02 · Space·Mount 내부 ID, 부모 폴더 내부 ID(`null`은 최상위), cursor, 한도(1~100), 유형 필터, 정렬(`NAME`·`SIZE`·`UPDATED_AT`)과 방향             | 같은 Space·Mount의 그 위치에서 `ACTIVE`·`TRASHING`·`RESTORING` 항목을 유형으로 거르고 [목록 정렬](#목록-rp-4546)대로 한 페이지를 읽어 `ContentEntryReadPage`로 반환한다. 부모 폴더의 상태는 보지 않으며, 부모가 지정 Mount에 없으면 빈 페이지다. 다음 항목이 없으면 `NextCursor`는 `null`이다. 형식이 틀렸거나 요청한 정렬과 맞지 않는 cursor는 `CURSOR_INVALID`다.                 | 후속 · 스켈레톤 |
+| RP-46 | 공개 위치 목록 조회 · [IActiveContentChildrenReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IActiveContentChildrenReader.cs) | SH-09 · Space·Mount 내부 ID, 공유 root나 그 아래 폴더의 내부 ID(필수), RP-45와 같은 cursor·한도·유형·정렬·방향                                             | RP-45와 같은 정렬·cursor·snapshot 계약으로 `ACTIVE` 항목만 반환한다. 상태 조건을 적용한 뒤 페이지를 자르므로, 숨긴 `TRASHING`·`RESTORING` 항목 때문에 페이지가 덜 차지 않는다. 폴더가 공유 root 안에 있는지와 폴더·조상의 상태는 SH-09가 먼저 확인한다. root는 링크 접근 조회로, 하위 폴더는 RP-30·31로 확인한다.                                                                  | 후속 · 스켈레톤 |
+| RP-47 | 콘텐츠 검색 · [IContentSearchReader](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentSearchReader.cs)                      | CT-03(경로의 Mount)·CT-04(읽을 수 있는 Mount 전체) · Space 내부 ID, Mount 내부 ID 집합(비어 있지 않음), `ContentSearchReadCriteria`, cursor, 한도(1~100) | Space ID와 Mount ID 집합 모두로 범위를 묶고, 이름·태그·유형·수명 주기 조건에 맞는 파일·폴더를 [검색 정렬](#검색-rp-47)대로 한 페이지 읽어 `ContentEntryReadPage`로 반환한다. 항목은 RP-45와 같은 snapshot이며, 부모가 있으면 부모 폴더의 내부 ID와 PublicId를 함께 담는다. 요청하지 않은 Mount의 항목이 섞이면 UseCase가 `InvalidOperationException`을 던진다. cursor 오류는 RP-45와 같다. | 후속 · 스켈레톤 |
 
 ## 목록 (RP-45·46)
 
@@ -40,7 +40,7 @@ RP-12·20·30~32·38·40은 다른 문서의 계약을 그대로 쓴다. 링크 
 - **항목.** 폴더는 `FolderEntryReadSnapshot`, 파일은 `files`와 조인해 크기·MIME·검사 상태·격리 해제 시각을 더한 `FileEntryReadSnapshot`이다. 둘 다 내부 ID, Mount ID, PublicId, 부모 PublicId(최상위는 `null`), 표시 이름, 수명 주기, `updated_at`을 담는다. [snapshot](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/ContentEntryReadSnapshot.cs)
   - 분석·태그·접근 상태·미리보기 상태는 담지 않는다. UseCase가 페이지의 파일 ID로 RP-38·40을 한 번씩 읽어 계산한다. 미리보기 규칙을 Infrastructure 쿼리에 두지 않기 위해서다. [Content 항목](../use-cases/content-use-cases.md#항목)
   - 목록 UseCase는 `ParentFolderId`를 읽지 않는다. 이 값은 검색이 조상 사슬을 읽을 때만 쓴다.
-- **cursor와 페이지.** cursor는 정렬 그룹, 정렬 값, PublicId를 담은 저장 계층 위치 토큰이며, 다음 페이지는 그 위치보다 뒤인 행만 읽는다. 요청자·route·조회 조건에 묶어 서명하는 일은 API의 [PageCursor](../../src/CloudSharp.Api/Contracts/Paging/PageCursor.cs)가 맡으므로, 저장소는 토큰 형식과 요청한 정렬에 맞는지만 확인한다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하다. RP-43처럼 `limit + 1`번째 행이 있을 때만 다음 cursor를 발급한다. 토큰 형식은 [제안 1](#저장소-제안)이다.
+- **cursor와 페이지.** cursor는 정렬 그룹, 정렬 값, PublicId를 담은 저장 계층 위치 토큰이며, 다음 페이지는 그 위치보다 뒤인 행만 읽는다. 요청자·route·조회 조건에 묶어 서명하는 일은 API의 [PageCursor](../../src/CloudSharp.Api/Contracts/Paging/PageCursor.cs)가 맡으므로, 저장소는 토큰 형식과 요청한 정렬에 맞는지만 확인한다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하다. RP-43처럼 `limit + 1`번째 행이 있을 때만 다음 cursor를 발급한다. 토큰 형식은 [기본값 1](#저장소-기본값)이다.
 - **부모 확인과 경합.** 부모 폴더의 존재·소속·상태는 CT-02가 RP-30으로, SH-09가 링크 접근 조회나 RP-30·31로 먼저 확인하며 저장소는 다시 보지 않는다. 확인과 목록 조회 사이에 휴지통 요청이 끼어들어도 이미 확인한 한 페이지를 보여 줄 뿐이며, 다음 페이지를 요청할 때 다시 확인한다.
 
 ## 검색 (RP-47)
@@ -81,25 +81,25 @@ Content 유즈케이스와 SH-09가 쓰지만 다른 문서가 계약을 정하�
 | `IMountAuthorizationService`(RP-23·12), `ISpaceAuthorizationService`(RP-12) | CT-01~03은 [Mount 인가 필터](../../src/CloudSharp.Api/Endpoints/Mounts/MountAuthorizationFilter.cs), CT-04는 [Space 인가 필터](../../src/CloudSharp.Api/Endpoints/Spaces/SpaceAuthorizationFilter.cs)가 유즈케이스 전에 호출 | [Mount Repository](mount-repositories.md#저장-선행-조건과-트랜잭션) · [Space Repository](space-repositories.md#저장소-계약) | 구현 · endpoint와 함께 연결 |
 | `IShareLinkAccessReader`, `IShareLinkDownloadCounter` | SH-09(링크 접근 조회, 접근 시각 갱신) | [Share Link 유즈케이스](../use-cases/share-link-use-cases.md#core-구현-계약) | 후속 · 스켈레톤 |
 
-## 저장소 제안
+## 저장소 기본값
 
-Content 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 제안하는 저장소 동작이다. 아직 확정하지 않았다. 정렬 인덱스는 Content 유즈케이스가 Repository 설계에 맡긴 항목이며, 정하면 `.llm/database/content.md`에 반영한다.
+Content 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 정한 저장소 동작이다. 모두 확정했다. 정렬 인덱스는 Content 유즈케이스가 Repository 설계에 맡긴 항목이며, `.llm/database/content.md`에 반영했다.
 
-| # | 항목 | 제안 | 고르지 않은 대안 |
+| # | 항목 | 결정 | 고르지 않은 대안 |
 |---|---|---|---|
 | 1 | cursor 토큰 형식 | RP-45~47이 함께 쓰는 Content 전용 위치 토큰을 `Repositories/Contents/`에 둔다. 버전, 정렬 그룹이나 일치 단계, 정렬 값(비교 이름·크기·`updated_at` 중 정렬에 맞는 하나), PublicId를 담는다. 그룹과 값의 종류가 요청한 정렬과 맞지 않으면 `CURSOR_INVALID`다. 공용 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)는 그대로 둔다. 한 도메인만 쓰는 helper는 그 도메인 폴더에 두는 저장소 규칙과 같다. | `KeysetCursor`를 그룹과 여러 값 종류로 넓힌다. 정렬 시각과 PublicId만 쓰는 다른 목록 reader의 형식 검사와 테스트까지 함께 바뀐다. |
-| 2 | `UPDATED_AT` 목록 인덱스 | `directory_entries`에 `(mount_id, parent_folder_id, entry_type, updated_at, public_id)` 부분 인덱스를 `ux_entries_parent_name_live`와 같은 수명 주기 조건으로 더한다. 기본 정렬이 `UPDATED_AT`이라 대부분의 첫 페이지가 이 순서다. 대신 인덱스 열을 바꾸지 않던 갱신(파일의 검사 판정·태그 변경 때의 `updated_at`·버전 갱신)도 HOT 갱신이 되지 못해 다른 인덱스까지 다시 쓴다. P2-08 벤치마크로 이득을 확인한 뒤 더한다. `NAME`은 기존 `idx_entries_mount_parent_live`를 쓴다. | 인덱스 없이 그 위치의 항목을 모두 읽어 정렬한다. 쓰기 비용은 없지만, 큰 폴더에서는 첫 페이지마다 위치 전체를 정렬한다. |
+| 2 | `UPDATED_AT` 목록 인덱스 | `directory_entries`에 `idx_entries_mount_parent_updated` `(mount_id, parent_folder_id, entry_type, updated_at, public_id)` 부분 인덱스를 `ux_entries_parent_name_live`와 같은 수명 주기 조건으로 둔다. 기본 정렬이 `UPDATED_AT`이라 대부분의 첫 페이지가 이 순서다. 파일의 검사 판정·태그 변경 때 `updated_at`을 갱신하면 HOT 갱신이 되지 못해 다른 인덱스까지 다시 쓴다. `NAME`은 기존 `idx_entries_mount_parent_live`를 쓴다. | 인덱스 없이 그 위치의 항목을 모두 읽어 정렬한다. 쓰기 비용은 없지만, 큰 폴더에서는 첫 페이지마다 위치 전체를 정렬한다. |
 | 3 | `SIZE` 정렬 | 새 인덱스 없이 그 위치의 파일을 `files`와 조인해 크기순으로 정렬한다. 비용이 그 위치의 파일 수에 비례하므로 P2-08 벤치마크로 확인하고, 목표를 넘으면 크기를 `directory_entries`에 복제해 인덱스를 둔다. 파일 크기는 생성 후 바뀌지 않아 복제 값이 어긋날 일이 없다. | (a) 처음부터 크기를 복제하고 인덱스를 둔다. 폴더 행에는 쓰지 않는 열과 쓰기 비용이 생긴다. (b) `files`에 부모 폴더를 복제한다. 이동할 때마다 함께 바꿔야 한다. |
 
 ## 선행 변경
 
-- **포트 주석.** `IContentChildrenReader`의 주석은 읽는 상태를 `ACTIVE`·`TRASHING`으로 적고 있다. Trash 기본값 4에 따라 `RESTORING`을 더한다. `IContentNameConflictReader`의 주석은 이미 고쳤다. [Trash 선행 변경](../use-cases/trash-use-cases.md#선행-변경)
-- **유즈케이스 문서.** Content·Share Link 유즈케이스 문서는 공개 탐색의 `ACTIVE` 조건을 `IContentChildrenReader`에 더한다고 적었다. 코드는 같은 책임을 별도 포트 RP-46으로 나눴으므로, 두 문서의 포트 설명을 이에 맞춘다.
-- **태그 조건.** `tags`·`file_tags`는 테이블 설계만 있고 EF 엔티티가 없다. RP-47의 태그 조건은 두 테이블을 매핑한 뒤 구현하며, Tag 저장소·RP-38 태그 projection과 같은 P2-08 작업이다. [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)
+- **태그 조건.** `tags`·`file_tags`의 EF 매핑은 있다. RP-47의 태그 조건은 [Tag Repository](tag-repositories.md#조회)와 같은 기준(삭제되지 않은 연결이 `ACTIVE` Tag를 가리킴)으로 두 테이블을 읽으며, Tag 저장소·RP-38 태그 projection과 같은 P2-08 작업이다. [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)
+- **인덱스.** 기본값 2의 `UPDATED_AT` 인덱스를 [DirectoryEntryConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/DirectoryEntryConfiguration.cs)과 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)에 반영했다. [목록 SQL 벤치마크](../../benchmarks/sql/README.md#목록-인덱스)에서 유형별로 페이지를 자를 때 최상위는 `parent_folder_id IS NULL`과 함께 `ORDER BY parent_folder_id DESC, updated_at DESC, public_id DESC`를 써야 위치 전체 재정렬을 피했다. 기본값 3의 크기 복제는 벤치마크가 목표를 넘을 때만 한다.
 - **등록.** 구현을 마친 포트만 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록한다. 스켈레톤을 등록하면 `DEPENDENCY_UNAVAILABLE` 결과가 예외로 바뀐다. RP-12·20·30~32·38·40은 이미 등록되어 있다. 유즈케이스별로 더 필요한 포트는 다음과 같다.
   - CT-01·02: RP-45
   - CT-03·04: RP-47
   - SH-09: RP-46과 ShareLink 포트
+- **설계 문서와 주석(반영함).** 기본값 2·3을 [콘텐츠 테이블](../../.llm/database/content.md#인덱스)의 `directory_entries` 인덱스와 [Content 유즈케이스](../use-cases/content-use-cases.md#선행-변경)의 스키마·성능 항목에 반영했다. Content·[Share Link](../use-cases/share-link-use-cases.md#선행-변경) 유즈케이스 문서의 공개 탐색 포트 설명은 RP-46에 맞췄다. `IContentChildrenReader` 주석에는 [Trash 기본값 4](../use-cases/trash-use-cases.md#선행-변경)에 따라 `RESTORING`을 더했다.
 
 ## 정할 것
 

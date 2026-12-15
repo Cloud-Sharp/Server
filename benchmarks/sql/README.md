@@ -76,6 +76,28 @@ dotnet run --project benchmarks/sql -- db down
 | `TEMP_SPILL` | 정렬이나 해시가 디스크로 넘친다. | 정렬할 행을 줄이거나 `work_mem`을 검토한다. |
 | `DUPLICATE_SUBPLAN` | 같은 서브쿼리가 여러 곳에서 각각 실행된다. | SELECT와 WHERE에 같은 식을 반복하지 않는다. |
 
+## 목록 인덱스
+
+[listing-indexes](Scenarios/ListingIndexes/ListingIndexesScenario.cs)는 RP-45·46·48의 조회 계약을 SQL로 재현한다. 포트 구현 전의 측정이며 API 지연 시간과 RP-47 검색은 측정하지 않는다.
+
+```powershell
+dotnet run --project benchmarks/sql -- run listing-indexes --variant without-listing-indexes
+```
+
+기준선은 EF 모델의 두 인덱스를 사용한다. 비교할 때는 두 인덱스를 제거하고 같은 데이터를 읽은 뒤 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)로 복원한다. RP-45·46은 `idx_entries_mount_parent_updated`, RP-48은 `idx_tags_space_status_created` 사용 여부와 공유 버퍼 접근 상한을 확인한다.
+
+PostgreSQL 17.11에서 Space 하나에 항목 100만 건과 태그 1만 건을 넣고, 다른 Space에 항목 5만 건과 태그 1천 건을 추가했다. 한 페이지는 다음 항목을 포함해 101행이다. 워밍업 1회 뒤 5회 실행한 서버 시간 중앙값과 해당 실행의 공유 버퍼 hit/read를 비교했다.
+
+| 조회 | 인덱스 추가 전 → 후 (ms) | 버퍼 hit/read 전 → 후 |
+|---|---:|---:|
+| RP-45 최상위 첫 페이지 | 6.147 → 0.487 | 1,361/0 → 511/0 |
+| RP-45 파일 10만 개 폴더 첫 페이지 | 46.681 → 0.503 | 4,236/0 → 417/0 |
+| RP-46 같은 폴더의 파일 중간 페이지 | 18.005 → 0.475 | 2,350/0 → 416/0 |
+| RP-48 태그 첫 페이지 | 2.559 → 0.132 | 181/0 → 4/0 |
+| RP-48 태그 중간 페이지 | 1.419 → 0.157 | 181/0 → 6/0 |
+
+RP-45 최상위에서 `parent_folder_id IS NULL`만 두고 변경 시각과 PublicId로 정렬하면 PostgreSQL이 19,030행을 읽고 유형별로 정렬했다. 유형별 `ORDER BY` 맨 앞에 같은 방향의 `parent_folder_id`를 두면 결과 순서를 유지하면서 인덱스에서 한 페이지씩만 읽었다. RP-48 두 케이스의 `SEQ_SCAN_LARGE` 경고도 인덱스 추가 후 사라졌다. 콘텐츠 인덱스의 쓰기 비용은 별도 검증 대상이다.
+
 ## 시나리오 작성
 
 `Scenarios/<Name>/`에 `<Name>Scenario.cs`와 `seed.sql`을 둔다. `SqlBenchScenario`를 상속하고 매개변수 없는 생성자를 두면 자동으로 등록된다. [FolderPortsScenario](Scenarios/FolderPorts/FolderPortsScenario.cs)가 예시다.

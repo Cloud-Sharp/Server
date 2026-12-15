@@ -15,6 +15,7 @@ using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Domain.Users;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
@@ -75,6 +76,7 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<DirectoryEntryType>(DirectoryEntryTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<TagStatus>(TagStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
@@ -135,6 +137,7 @@ public static class PersistenceServiceCollectionExtensions
     internal const string DirectoryEntryTypeEnumName = "directory_entry_type_t";
     internal const string ContentLifecycleStatusEnumName = "content_lifecycle_status_t";
     internal const string FileScanStatusEnumName = "file_scan_status_t";
+    internal const string TagStatusEnumName = "tag_status_t";
     internal const string AnalysisTypeEnumName = "analysis_type_t";
     internal const string AnalysisStatusEnumName = "analysis_status_t";
 }

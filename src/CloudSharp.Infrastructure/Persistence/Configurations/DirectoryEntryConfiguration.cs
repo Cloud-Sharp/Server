@@ -78,6 +78,9 @@ public sealed class DirectoryEntryConfiguration : IEntityTypeConfiguration<Direc
         builder.HasIndex(entry => new { entry.MountId, entry.ParentFolderId, entry.EntryType, entry.NormalizedName })
             .HasFilter(LiveEntryFilter)
             .HasDatabaseName("idx_entries_mount_parent_live");
+        builder.HasIndex(entry => new { entry.MountId, entry.ParentFolderId, entry.EntryType, entry.UpdatedAt, entry.PublicId })
+            .HasFilter(LiveEntryFilter)
+            .HasDatabaseName("idx_entries_mount_parent_updated");
         builder.HasIndex(entry => new { entry.MountId, entry.Status, entry.Id })
             .HasDatabaseName("idx_entries_mount_status");
         builder.HasIndex(entry => new { entry.SpaceId, entry.Status, entry.Id })
