@@ -11,6 +11,7 @@ using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
+using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
@@ -144,16 +145,17 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         DateTimeOffset? createdAt = null,
         DateTimeOffset? updatedAt = null,
         DateTimeOffset? trashedAt = null,
-        DateTimeOffset? purgedAt = null)
+        DateTimeOffset? purgedAt = null,
+        Guid? publicId = null)
     {
         var created = createdAt ?? CreatedAt;
         DateTimeOffset? trashed = RequiresTrashedAt(status) ? trashedAt ?? TrashedAt : null;
         DateTimeOffset? purged = status == ContentLifecycleStatus.Purged ? purgedAt ?? PurgedAt : null;
-        var publicId = Guid.CreateVersion7();
+        var folderPublicId = publicId ?? Guid.CreateVersion7();
         await using var sql = await OpenConnectionAsync();
         var id = await sql.QuerySingleAsync<long>(FolderInsertSql, new
         {
-            PublicId = publicId,
+            PublicId = folderPublicId,
             MountId = mountId,
             ParentFolderId = parentFolderId,
             Name = name,
@@ -166,7 +168,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             TrashedAt = trashed,
             PurgedAt = purged,
         });
-        return new SeededEntry(id, publicId);
+        return new SeededEntry(id, folderPublicId);
     }
 
     public async Task<SeededEntry> InsertFileAsync(
@@ -378,6 +380,10 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
+        // Content 포트는 아직 프로덕션 DI에 등록되지 않았다. 실제 등록이 생기면 TryAdd가 그 등록을 우선한다.
+        services.TryAddScoped<IContentChildrenReader, ContentChildrenReader>();
+        services.TryAddScoped<IActiveContentChildrenReader, ActiveContentChildrenReader>();
+        services.TryAddScoped<IContentSearchReader, ContentSearchReader>();
         return services.BuildServiceProvider();
     }
 
@@ -481,6 +487,10 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFileAnnotationReader FileAnnotations => scope.ServiceProvider.GetRequiredService<IFileAnnotationReader>();
     public IFileAccessReader FileAccess => scope.ServiceProvider.GetRequiredService<IFileAccessReader>();
     public IMalwareScanPolicyReader MalwareScanPolicies => scope.ServiceProvider.GetRequiredService<IMalwareScanPolicyReader>();
+    public IContentChildrenReader Children => scope.ServiceProvider.GetRequiredService<IContentChildrenReader>();
+    public IActiveContentChildrenReader ActiveChildren =>
+        scope.ServiceProvider.GetRequiredService<IActiveContentChildrenReader>();
+    public IContentSearchReader ContentSearch => scope.ServiceProvider.GetRequiredService<IContentSearchReader>();
     public ITagListReader TagLists => scope.ServiceProvider.GetRequiredService<ITagListReader>();
     public ITagReader Tags => scope.ServiceProvider.GetRequiredService<ITagReader>();
     public ITagNameConflictReader TagNameConflicts => scope.ServiceProvider.GetRequiredService<ITagNameConflictReader>();
