@@ -116,6 +116,38 @@ public sealed class TagNameConflictReaderIntegrationTests
         await AssertNamesAsync(readerScope, reportExpected: false, draftExpected: true);
     }
 
+    [Test]
+    public async Task ExistsAsync_RP_52_DB_03_ReaderOnlyCompanion_ShouldPreserveTransactionVisibility()
+    {
+        var seeded = await data!.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "Report",
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var changedAt = FolderRepositoryTestDatabase.CreatedAt.AddHours(1);
+        await using var writerScope = database!.CreateScope();
+        await using var writerTransaction = await writerScope.Context.Database.BeginTransactionAsync();
+        var locked = FolderRepositoryAssertions.RequireSuccess(
+            await writerScope.Tags.ReadForUpdateAsync(FolderRepositoryTestDatabase.SpaceId, [seeded.PublicId])).Single();
+        var observedVersion = locked.Version;
+        await using var readerScope = database.CreateScope();
+
+        await AssertNamesAsync(writerScope, reportExpected: true, draftExpected: false);
+        await AssertNamesAsync(readerScope, reportExpected: true, draftExpected: false);
+
+        FolderRepositoryAssertions.AssertSuccess(locked.Rename("Draft", changedAt));
+        await AssertNamesAsync(writerScope, reportExpected: true, draftExpected: false);
+        await AssertNamesAsync(readerScope, reportExpected: true, draftExpected: false);
+
+        Assert.That(await data.UpdateTagInScopeAsync(writerScope, locked, observedVersion), Is.EqualTo(1));
+        await AssertNamesAsync(writerScope, reportExpected: false, draftExpected: true);
+        await AssertNamesAsync(readerScope, reportExpected: true, draftExpected: false);
+
+        await writerTransaction.CommitAsync();
+
+        await AssertNamesAsync(readerScope, reportExpected: false, draftExpected: true);
+    }
+
     private static async Task AssertNamesAsync(
         FolderRepositoryScope scope,
         bool reportExpected,

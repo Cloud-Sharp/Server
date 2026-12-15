@@ -274,6 +274,58 @@ public sealed class FileAnalysisAutoTagReaderIntegrationTests
     }
 
     [Test]
+    public async Task FindByKeyForShareAsync_RP_57_DB_05_ReaderOnlyCompanion_ShouldReturnDeletedTagAfterCommit()
+    {
+        var seeded = await data!.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "Image",
+            createdByUserId: null,
+            autoTagKey: TagRepositoryTestData.ImageKey,
+            version: 5,
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var deletedAt = FolderRepositoryTestDatabase.CreatedAt.AddHours(1);
+        await using var holderScope = database!.CreateScope();
+        await using var holderTransaction = await holderScope.Context.Database.BeginTransactionAsync();
+        var holderPid = await holderScope.GetBackendPidAsync();
+        var locked = FolderRepositoryAssertions.RequireSuccess(
+            await holderScope.Tags.ReadForUpdateAsync(
+                FolderRepositoryTestDatabase.SpaceId, [seeded.PublicId])).Single();
+
+        await using var waiterScope = database.CreateScope();
+        await using var waiter = await TagRepositoryLocking.StartWaiterAsync(
+            waiterScope,
+            ct => waiterScope.AutoTagReader.FindByKeyForShareAsync(
+                FolderRepositoryTestDatabase.SpaceId, TagRepositoryTestData.ImageKey, ct));
+        await using var observer = await database.OpenConnectionAsync();
+        await TagRepositoryLocking.WaitUntilBlockedByAsync(observer, waiter, holderPid);
+
+        FolderRepositoryAssertions.AssertSuccess(locked.Delete(deletedAt));
+        Assert.That(await data.UpdateTagInScopeAsync(holderScope, locked, expectedVersion: 5), Is.EqualTo(1));
+        await holderTransaction.CommitAsync();
+
+        var returned = FolderRepositoryAssertions.RequireSuccess(
+            await waiter.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout));
+        await waiter.CommitAsync();
+
+        await using var sql = await database.OpenConnectionAsync();
+        var row = await data.ReadTagAsync(sql, seeded.Id);
+        Assert.That(returned, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(returned!.Status, Is.EqualTo(TagStatus.Deleted));
+            Assert.That(returned.AutoTagKey, Is.EqualTo(TagRepositoryTestData.ImageKey));
+            Assert.That(returned.Version, Is.EqualTo(6));
+            Assert.That(returned.DeletedAt, Is.EqualTo(deletedAt));
+            Assert.That(row.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Deleted)));
+            Assert.That(row.Version, Is.EqualTo(6));
+            Assert.That(row.AutoTagKey, Is.EqualTo(TagRepositoryTestData.ImageKey));
+            Assert.That(row.DeletedAt, Is.EqualTo(deletedAt));
+        });
+        TagRepositoryTestData.AssertTagMatchesRow(returned, row);
+    }
+
+    [Test]
     public async Task FindActiveByNameForUpdateAsync_RP_57_DB_06_WithoutActiveTransaction_ShouldPropagateInvalidOperationException()
     {
         await data!.InsertTagAsync(FolderRepositoryTestDatabase.SpaceId, "Image");
@@ -464,6 +516,90 @@ public sealed class FileAnalysisAutoTagReaderIntegrationTests
         });
     }
 
+    [Test]
+    public async Task FindActiveByNameForUpdateAsync_RP_57_DB_09_ReaderOnlyCompanion_ShouldPreserveLockCompatibilityAndCommittedKey()
+    {
+        var seeded = await data!.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "Image",
+            color: "#111111",
+            version: 5,
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        await using var holderScope = database!.CreateScope();
+        await using var holderTransaction = await holderScope.Context.Database.BeginTransactionAsync();
+        var holderPid = await holderScope.GetBackendPidAsync();
+        var locked = FolderRepositoryAssertions.RequireSuccess(
+            await holderScope.AutoTagReader.FindActiveByNameForUpdateAsync(
+                FolderRepositoryTestDatabase.SpaceId, "IMAGE"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(locked, Is.Not.Null);
+            Assert.That(locked!.Id, Is.EqualTo(seeded.Id));
+            Assert.That(locked.Version, Is.EqualTo(5));
+            Assert.That(locked.AutoTagKey, Is.Null);
+        });
+
+        await using (var keyShare = await database.OpenConnectionAsync())
+        await using (var keyShareTransaction = await keyShare.BeginTransactionAsync())
+        {
+            var acquired = await TagRepositoryLocking.TryLockAsync(
+                keyShare, seeded.Id, TagLockProbe.KeyShare, keyShareTransaction)
+                .WaitAsync(FolderRepositoryTestDatabase.Timeout);
+            Assert.That(acquired, Is.Null);
+            await keyShareTransaction.CommitAsync();
+        }
+
+        await using (var share = await database.OpenConnectionAsync())
+        await using (var shareTransaction = await share.BeginTransactionAsync())
+        {
+            var unavailable = await TagRepositoryLocking.TryLockAsync(
+                share, seeded.Id, TagLockProbe.Share, shareTransaction)
+                .WaitAsync(FolderRepositoryTestDatabase.Timeout);
+            Assert.That(unavailable, Is.EqualTo(TagRepositoryLocking.LockNotAvailable));
+            await shareTransaction.RollbackAsync();
+        }
+
+        await using var waiterScope = database.CreateScope();
+        await using var waiter = await TagRepositoryLocking.StartWaiterAsync(
+            waiterScope,
+            ct => waiterScope.Tags.ReadForUpdateAsync(
+                FolderRepositoryTestDatabase.SpaceId, [seeded.PublicId], ct));
+        await using var observer = await database.OpenConnectionAsync();
+        await TagRepositoryLocking.WaitUntilBlockedByAsync(observer, waiter, holderPid);
+
+        FolderRepositoryAssertions.AssertSuccess(locked!.AssignAutoTagKey(TagRepositoryTestData.ImageKey));
+        Assert.That(await data.UpdateTagInScopeAsync(holderScope, locked, expectedVersion: 5), Is.EqualTo(1));
+        await holderTransaction.CommitAsync();
+
+        var returned = FolderRepositoryAssertions.RequireSuccess(
+            await waiter.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout)).Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(returned.AutoTagKey, Is.EqualTo(TagRepositoryTestData.ImageKey));
+            Assert.That(returned.Version, Is.EqualTo(5));
+            Assert.That(returned.UpdatedAt, Is.EqualTo(FolderRepositoryTestDatabase.CreatedAt));
+            Assert.That(returned.Name, Is.EqualTo("Image"));
+        });
+        var observedVersion = returned.Version;
+        var renamedAt = FolderRepositoryTestDatabase.CreatedAt.AddHours(1);
+        FolderRepositoryAssertions.AssertSuccess(returned.UpdateNameAndColor("Photos", null, renamedAt));
+        Assert.That(await data.UpdateTagInScopeAsync(waiterScope, returned, observedVersion), Is.EqualTo(1));
+        await waiter.CommitAsync();
+
+        await using var sql = await database.OpenConnectionAsync();
+        var stored = await data.ReadTagAsync(sql, seeded.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored.Name, Is.EqualTo("Photos"));
+            Assert.That(stored.NormalizedName, Is.EqualTo("PHOTOS"));
+            Assert.That(stored.Version, Is.EqualTo(6));
+            Assert.That(stored.AutoTagKey, Is.EqualTo(TagRepositoryTestData.ImageKey));
+            Assert.That(stored.UpdatedAt, Is.EqualTo(renamedAt));
+            Assert.That(stored.DeletedAt, Is.Null);
+        });
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task FindActiveByNameForUpdateAsync_RP_57_DB_10_AfterRenameOrDeleteCommit_ShouldRecheckAndReturnNull(
@@ -509,6 +645,79 @@ public sealed class FileAnalysisAutoTagReaderIntegrationTests
             WHERE space_id = @SpaceId AND normalized_name = 'IMAGE'
               AND status = 'ACTIVE'::tag_status_t
             """, new { SpaceId = FolderRepositoryTestDatabase.SpaceId });
+        var stored = await data.ReadTagAsync(sql, seeded.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(activeWithImageName, Is.Zero);
+            Assert.That(stored.Version, Is.EqualTo(6));
+        });
+        if (deleteInsteadOfRename)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(stored.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Deleted)));
+                Assert.That(stored.DeletedAt, Is.EqualTo(changedAt));
+            });
+        }
+        else
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(stored.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Active)));
+                Assert.That(stored.Name, Is.EqualTo("Photos"));
+                Assert.That(stored.NormalizedName, Is.EqualTo("PHOTOS"));
+            });
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task FindActiveByNameForUpdateAsync_RP_57_DB_10_ReaderOnlyCompanion_ShouldRecheckAndReturnNull(
+        bool deleteInsteadOfRename)
+    {
+        var seeded = await data!.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "Image",
+            version: 5,
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var changedAt = FolderRepositoryTestDatabase.CreatedAt.AddHours(1);
+        await using var holderScope = database!.CreateScope();
+        await using var holderTransaction = await holderScope.Context.Database.BeginTransactionAsync();
+        var holderPid = await holderScope.GetBackendPidAsync();
+        var locked = FolderRepositoryAssertions.RequireSuccess(
+            await holderScope.Tags.ReadForUpdateAsync(
+                FolderRepositoryTestDatabase.SpaceId, [seeded.PublicId])).Single();
+
+        await using var waiterScope = database.CreateScope();
+        await using var waiter = await TagRepositoryLocking.StartWaiterAsync(
+            waiterScope,
+            ct => waiterScope.AutoTagReader.FindActiveByNameForUpdateAsync(
+                FolderRepositoryTestDatabase.SpaceId, "IMAGE", ct));
+        await using var observer = await database.OpenConnectionAsync();
+        await TagRepositoryLocking.WaitUntilBlockedByAsync(observer, waiter, holderPid);
+
+        FolderRepositoryAssertions.AssertSuccess(
+            deleteInsteadOfRename ? locked.Delete(changedAt) : locked.Rename("Photos", changedAt));
+        Assert.That(await data.UpdateTagInScopeAsync(holderScope, locked, expectedVersion: 5), Is.EqualTo(1));
+        await holderTransaction.CommitAsync();
+
+        var found = FolderRepositoryAssertions.RequireSuccess(
+            await waiter.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout));
+        await waiter.CommitAsync();
+
+        Assert.That(found, Is.Null);
+        await using var sql = await database.OpenConnectionAsync();
+        var activeWithImageName = await sql.QuerySingleAsync<long>("""
+            SELECT COUNT(*) FROM tags
+            WHERE space_id = @SpaceId AND normalized_name = @NormalizedName
+              AND status = @Status::tag_status_t
+            """, new
+        {
+            SpaceId = FolderRepositoryTestDatabase.SpaceId,
+            NormalizedName = "IMAGE",
+            Status = FolderRepositoryTestDatabase.ToLabel(TagStatus.Active),
+        });
         var stored = await data.ReadTagAsync(sql, seeded.Id);
         Assert.Multiple(() =>
         {

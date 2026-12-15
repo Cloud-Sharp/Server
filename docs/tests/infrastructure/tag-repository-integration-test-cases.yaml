@@ -1,5 +1,6 @@
 # 유즈케이스 근거는 docs/use-cases/tag-use-cases.md와 docs/use-cases/file-analysis-use-cases.md의 FA-02다.
-# RP-48~57은 스켈레톤이다. 기대 결과는 Tag Repository 설계와 Core 포트를 따른다.
+# RP-48~52, RP-54, RP-57 reader는 구현·등록했다. RP-53·55·56 writer는 스켈레톤이다. 기대 결과는 Tag Repository 설계와 Core 포트를 따른다.
+# RP-51-DB-04·05, RP-52-DB-03, RP-57-DB-05·09·10은 기존 cross-repository 시나리오를 유지하고, writer를 매개변수화된 SQL로 대신한 reader-only companion도 같은 순서와 기대 결과를 검증한다.
 # 케이스와 입력 변형마다 현재 EF 모델로 만든 PostgreSQL 데이터와 FK 참조 행을 격리한다.
 # 시각은 마이크로초 단위 UTC다. 삭제 시각은 생성 시각 이후로 두고, Tag의 삭제 시각은 수정 시각을 넘지 않는다.
 # A·B·C는 독립 scope와 연결을 쓴다. 잠금 조회와 쓰기는 트랜잭션 밖 호출을 시험할 때를 제외하고 READ COMMITTED에서 실행한다.

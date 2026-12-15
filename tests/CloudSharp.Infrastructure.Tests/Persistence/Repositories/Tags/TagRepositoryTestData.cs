@@ -312,6 +312,30 @@ internal sealed class TagRepositoryTestData(FolderRepositoryTestDatabase databas
         return ToFileVersionRow(rows.Single());
     }
 
+    public Task<int> UpdateTagInScopeAsync(
+        FolderRepositoryScope scope,
+        Tag tag,
+        long expectedVersion) =>
+        scope.ExecuteSqlAsync("""
+            UPDATE tags
+            SET name = @Name, normalized_name = @NormalizedName, color = @Color,
+                status = @Status::tag_status_t, auto_tag_key = @AutoTagKey,
+                version = @Version, updated_at = @UpdatedAt, deleted_at = @DeletedAt
+            WHERE id = @Id AND version = @ExpectedVersion
+            """, new
+        {
+            tag.Id,
+            tag.Name,
+            tag.NormalizedName,
+            tag.Color,
+            Status = FolderRepositoryTestDatabase.ToLabel(tag.Status),
+            tag.AutoTagKey,
+            tag.Version,
+            tag.UpdatedAt,
+            tag.DeletedAt,
+            ExpectedVersion = expectedVersion,
+        });
+
     private static async Task<List<object>> QueryDynamicInScopeAsync(
         FolderRepositoryScope scope,
         string sql,

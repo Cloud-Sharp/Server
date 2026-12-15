@@ -626,6 +626,92 @@ public sealed class TagReaderIntegrationTests
         }
     }
 
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task ReadActiveForShareAsync_RP_51_DB_04_ReaderOnlyCompanion_ShouldRecheckStateAfterWaiting(
+        bool merge,
+        bool rollback)
+    {
+        var t = await data!.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "T",
+            version: 5,
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var u = await data.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "U",
+            version: 7,
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var changedAt = FolderRepositoryTestDatabase.CreatedAt.AddHours(1);
+        await using var holderScope = database!.CreateScope();
+        await using var holderTransaction = await holderScope.Context.Database.BeginTransactionAsync();
+        var holderPid = await holderScope.GetBackendPidAsync();
+        var requested = merge ? new[] { t.PublicId, u.PublicId } : [t.PublicId];
+        var locked = FolderRepositoryAssertions.RequireSuccess(
+            await holderScope.Tags.ReadForUpdateAsync(FolderRepositoryTestDatabase.SpaceId, requested));
+        var lockedT = locked.Single(tag => tag.Id == t.Id);
+        var lockedU = merge ? locked.Single(tag => tag.Id == u.Id) : null;
+
+        await using var waiterScope = database.CreateScope();
+        await using var waiter = await TagRepositoryLocking.StartWaiterAsync(
+            waiterScope,
+            ct => waiterScope.Tags.ReadActiveForShareAsync(FolderRepositoryTestDatabase.SpaceId, [t.PublicId], ct));
+        await using var observer = await database.OpenConnectionAsync();
+        await TagRepositoryLocking.WaitUntilBlockedByAsync(observer, waiter, holderPid);
+
+        FolderRepositoryAssertions.AssertSuccess(
+            merge ? lockedT.MergeInto(lockedU!, changedAt) : lockedT.Delete(changedAt));
+        Assert.That(await data.UpdateTagInScopeAsync(holderScope, lockedT, expectedVersion: 5), Is.EqualTo(1));
+
+        if (rollback)
+        {
+            await holderTransaction.RollbackAsync();
+        }
+        else
+        {
+            await holderTransaction.CommitAsync();
+        }
+
+        var shared = FolderRepositoryAssertions.RequireSuccess(
+            await waiter.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout));
+        await waiter.CommitAsync();
+
+        await using var sql = await database.OpenConnectionAsync();
+        var tRow = await data.ReadTagAsync(sql, t.Id);
+        var uRow = await data.ReadTagAsync(sql, u.Id);
+        if (rollback)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(shared, Has.Count.EqualTo(1));
+                Assert.That(shared[0].Id, Is.EqualTo(t.Id));
+                Assert.That(shared[0].Version, Is.EqualTo(5));
+                Assert.That(shared[0].Status, Is.EqualTo(TagStatus.Active));
+                Assert.That(tRow.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Active)));
+                Assert.That(tRow.Version, Is.EqualTo(5));
+                Assert.That(tRow.DeletedAt, Is.Null);
+                Assert.That(uRow.Version, Is.EqualTo(7));
+            });
+        }
+        else
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(shared, Is.Empty);
+                Assert.That(tRow.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Deleted)));
+                Assert.That(tRow.Version, Is.EqualTo(6));
+                Assert.That(tRow.DeletedAt, Is.EqualTo(changedAt));
+                Assert.That(tRow.UpdatedAt, Is.EqualTo(changedAt));
+                Assert.That(uRow.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Active)));
+                Assert.That(uRow.Version, Is.EqualTo(7));
+            });
+        }
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task ReadActiveForShareAsync_RP_51_DB_05_AfterSharedLockHolderCommitsLink_ShouldBulkUpdateNewLink(
@@ -696,6 +782,148 @@ public sealed class TagReaderIntegrationTests
         FolderRepositoryAssertions.AssertSuccess(
             await waiterScope.TagWriter.UpdateAsync(lockedT, expectedVersion: observedVersion));
         FolderRepositoryAssertions.AssertSuccess(await waiterScope.UnitOfWork.SaveChangesAsync());
+        await waiter.CommitAsync();
+
+        await using var sql = await database.OpenConnectionAsync();
+        var links = await data.ReadFileTagsAsync(sql, file.Id);
+        var liveLinks = links.Where(link => link.DeletedAt is null).ToArray();
+        var fileState = await data.ReadFileVersionAsync(sql, file.Id);
+        var tRow = await data.ReadTagAsync(sql, t.Id);
+        var uRow = await data.ReadTagAsync(sql, u.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(fileState.Version, Is.EqualTo(6));
+            Assert.That(fileState.UpdatedAt, Is.EqualTo(markTime));
+            Assert.That(tRow.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Deleted)));
+            Assert.That(tRow.Version, Is.EqualTo(2));
+            Assert.That(tRow.DeletedAt, Is.EqualTo(deletedAt));
+            Assert.That(uRow.Status, Is.EqualTo(FolderRepositoryTestDatabase.ToLabel(TagStatus.Active)));
+            Assert.That(uRow.Version, Is.EqualTo(1));
+            Assert.That(links, Has.Count.EqualTo(1));
+            Assert.That(links[0].Id, Is.EqualTo(originalLinkId));
+            Assert.That(links[0].CreatedByUserId, Is.EqualTo(FolderRepositoryTestDatabase.UserId));
+            Assert.That(links[0].CreatedAt, Is.EqualTo(markTime));
+        });
+        if (merge)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(liveLinks, Has.Length.EqualTo(1));
+                Assert.That(liveLinks[0].TagId, Is.EqualTo(u.Id));
+                Assert.That(liveLinks[0].DeletedAt, Is.Null);
+                Assert.That(links.Any(link => link.TagId == t.Id && link.DeletedAt is null), Is.False);
+            });
+        }
+        else
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(liveLinks, Is.Empty);
+                Assert.That(links[0].TagId, Is.EqualTo(t.Id));
+                Assert.That(links[0].DeletedAt, Is.EqualTo(deletedAt));
+                Assert.That(links.Any(link => link.TagId == t.Id && link.DeletedAt is null), Is.False);
+            });
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ReadActiveForShareAsync_RP_51_DB_05_ReaderOnlyCompanion_ShouldIncludeCommittedLinkInLaterMutation(
+        bool merge)
+    {
+        var t = await data!.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "T",
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var u = await data.InsertTagAsync(
+            FolderRepositoryTestDatabase.SpaceId,
+            "U",
+            createdAt: FolderRepositoryTestDatabase.CreatedAt,
+            updatedAt: FolderRepositoryTestDatabase.CreatedAt);
+        var file = await database!.InsertFileAsync(database.MountId, null, "File", version: 5);
+        var markTime = FolderRepositoryTestDatabase.UpdatedAt.AddMinutes(30);
+        var deletedAt = markTime.AddMinutes(30);
+        await using var holderScope = database.CreateScope();
+        await using var holderTransaction = await holderScope.Context.Database.BeginTransactionAsync();
+        var holderPid = await holderScope.GetBackendPidAsync();
+        var heldTag = FolderRepositoryAssertions.RequireSuccess(
+            await holderScope.Tags.ReadActiveForShareAsync(FolderRepositoryTestDatabase.SpaceId, [t.PublicId])).Single();
+
+        await using var waiterScope = database.CreateScope();
+        await using var waiter = await TagRepositoryLocking.StartWaiterAsync(
+            waiterScope,
+            ct => waiterScope.Tags.ReadForUpdateAsync(
+                FolderRepositoryTestDatabase.SpaceId,
+                merge ? [t.PublicId, u.PublicId] : [t.PublicId],
+                ct));
+        await using var observer = await database.OpenConnectionAsync();
+        await TagRepositoryLocking.WaitUntilBlockedByAsync(observer, waiter, holderPid);
+
+        var fileSnapshot = FolderRepositoryAssertions.RequireSuccess(
+            await holderScope.FileReader.ReadAsync(database.MountId, file.PublicId!.Value));
+        Assert.That(fileSnapshot, Is.Not.Null);
+        FolderRepositoryAssertions.AssertSuccess(fileSnapshot!.File.MarkTagsChanged(markTime));
+        var newLink = FileTag.Reconstitute(
+            0,
+            FolderRepositoryTestDatabase.SpaceId,
+            database.MountId,
+            file.Id,
+            heldTag.Id,
+            FolderRepositoryTestDatabase.UserId,
+            markTime,
+            deletedAt: null);
+        Assert.That(await holderScope.ExecuteSqlAsync("""
+            INSERT INTO file_tags
+                (space_id, mount_id, file_id, tag_id, created_by_user_id, created_at, deleted_at)
+            VALUES
+                (@SpaceId, @MountId, @FileId, @TagId, @CreatedByUserId, @CreatedAt, @DeletedAt)
+            """, new
+        {
+            newLink.SpaceId,
+            newLink.MountId,
+            newLink.FileId,
+            newLink.TagId,
+            newLink.CreatedByUserId,
+            newLink.CreatedAt,
+            newLink.DeletedAt,
+        }), Is.EqualTo(1));
+        Assert.That(await holderScope.ExecuteSqlAsync("""
+            UPDATE directory_entries
+            SET version = @Version, updated_at = @UpdatedAt
+            WHERE id = @FileId AND version = @ExpectedVersion
+            """, new
+        {
+            FileId = file.Id,
+            fileSnapshot.File.Version,
+            fileSnapshot.File.UpdatedAt,
+            ExpectedVersion = 5,
+        }), Is.EqualTo(1));
+        await holderTransaction.CommitAsync();
+
+        var locked = FolderRepositoryAssertions.RequireSuccess(
+            await waiter.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout));
+        var originalLinkId = await observer.QuerySingleAsync<long>(
+            "SELECT id FROM file_tags WHERE file_id = @FileId", new { FileId = file.Id });
+
+        var lockedT = locked.Single(tag => tag.Id == t.Id);
+        var lockedU = merge ? locked.Single(tag => tag.Id == u.Id) : null;
+        var observedVersion = lockedT.Version;
+        FolderRepositoryAssertions.AssertSuccess(
+            merge ? lockedT.MergeInto(lockedU!, deletedAt) : lockedT.Delete(deletedAt));
+        var changedLinks = merge
+            ? await waiterScope.ExecuteSqlAsync("""
+                UPDATE file_tags
+                SET tag_id = @TargetTagId
+                WHERE tag_id = @SourceTagId AND deleted_at IS NULL
+                """, new { TargetTagId = lockedU!.Id, SourceTagId = t.Id })
+            : await waiterScope.ExecuteSqlAsync("""
+                UPDATE file_tags
+                SET deleted_at = @DeletedAt
+                WHERE tag_id = @SourceTagId AND deleted_at IS NULL
+                """, new { DeletedAt = deletedAt, SourceTagId = t.Id });
+        Assert.That(changedLinks, Is.EqualTo(1));
+        Assert.That(await data.UpdateTagInScopeAsync(waiterScope, lockedT, observedVersion), Is.EqualTo(1));
         await waiter.CommitAsync();
 
         await using var sql = await database.OpenConnectionAsync();
