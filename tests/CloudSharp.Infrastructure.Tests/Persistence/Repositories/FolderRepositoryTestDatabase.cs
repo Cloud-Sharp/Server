@@ -1,13 +1,18 @@
 using System.Data;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Infrastructure.Persistence.DbContext;
+using CloudSharp.Infrastructure.Persistence.Repositories.FileAnalyses;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
+using CloudSharp.Infrastructure.Persistence.Repositories.Tags;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
@@ -375,6 +380,13 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
+        services.TryAddScoped<ITagListReader, TagListReader>();
+        services.TryAddScoped<ITagReader, TagReader>();
+        services.TryAddScoped<ITagNameConflictReader, TagNameConflictReader>();
+        services.TryAddScoped<ITagWriter, TagWriter>();
+        services.TryAddScoped<IFileTagReader, FileTagReader>();
+        services.TryAddScoped<IFileTagWriter, FileTagWriter>();
+        services.TryAddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
         return services.BuildServiceProvider();
     }
 
@@ -402,6 +414,9 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         new PostgresEnumNameTranslator().TranslateMemberName(analysisType.ToString());
 
     internal static string ToLabel(FileAnalysisStatus status) =>
+        new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
+
+    internal static string ToLabel(TagStatus status) =>
         new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
 
     internal static bool RequiresTrashedAt(ContentLifecycleStatus status) =>
@@ -475,6 +490,13 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFileAnnotationReader FileAnnotations => scope.ServiceProvider.GetRequiredService<IFileAnnotationReader>();
     public IFileAccessReader FileAccess => scope.ServiceProvider.GetRequiredService<IFileAccessReader>();
     public IMalwareScanPolicyReader MalwareScanPolicies => scope.ServiceProvider.GetRequiredService<IMalwareScanPolicyReader>();
+    public ITagListReader TagLists => scope.ServiceProvider.GetRequiredService<ITagListReader>();
+    public ITagReader Tags => scope.ServiceProvider.GetRequiredService<ITagReader>();
+    public ITagNameConflictReader TagNameConflicts => scope.ServiceProvider.GetRequiredService<ITagNameConflictReader>();
+    public ITagWriter TagWriter => scope.ServiceProvider.GetRequiredService<ITagWriter>();
+    public IFileTagReader FileTags => scope.ServiceProvider.GetRequiredService<IFileTagReader>();
+    public IFileTagWriter FileTagWriter => scope.ServiceProvider.GetRequiredService<IFileTagWriter>();
+    public IFileAnalysisAutoTagReader AutoTagReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisAutoTagReader>();
     public IUnitOfWork UnitOfWork => scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
     public ITransactionExecutor Executor => scope.ServiceProvider.GetRequiredService<ITransactionExecutor>();
 
