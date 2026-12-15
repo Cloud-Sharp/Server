@@ -79,29 +79,34 @@ internal sealed class TagListReader(AppDbContext dbContext) : ITagListReader
             cancellationToken);
     }
 
+    // 행 값 비교는 인덱스 범위 조건이 되어 cursor 위치와 관계없이 경계부터 읽는다.
+    // a < x OR (a = x AND b < y)로 펼치면 cursor 앞의 행을 모두 읽고 버린다(Tag Repository 기본값 4).
     private static IQueryable<TagEntity> ApplyContinuation(
         IQueryable<TagEntity> query,
         TagListCursor.Position position,
         TagListSort sort,
         bool descending)
     {
+        var publicId = position.PublicId;
         if (sort == TagListSort.Name)
         {
             var normalizedName = position.NormalizedName!;
-            var publicId = position.PublicId;
             return descending
-                ? query.Where(tag => string.Compare(tag.NormalizedName, normalizedName) < 0
-                    || (tag.NormalizedName == normalizedName && tag.PublicId.CompareTo(publicId) < 0))
-                : query.Where(tag => string.Compare(tag.NormalizedName, normalizedName) > 0
-                    || (tag.NormalizedName == normalizedName && tag.PublicId.CompareTo(publicId) > 0));
+                ? query.Where(tag => EF.Functions.LessThan(
+                    ValueTuple.Create(tag.NormalizedName, tag.PublicId),
+                    ValueTuple.Create(normalizedName, publicId)))
+                : query.Where(tag => EF.Functions.GreaterThan(
+                    ValueTuple.Create(tag.NormalizedName, tag.PublicId),
+                    ValueTuple.Create(normalizedName, publicId)));
         }
 
         var createdAt = position.CreatedAt!.Value;
-        var boundaryPublicId = position.PublicId;
         return descending
-            ? query.Where(tag => tag.CreatedAt < createdAt
-                || (tag.CreatedAt == createdAt && tag.PublicId.CompareTo(boundaryPublicId) < 0))
-            : query.Where(tag => tag.CreatedAt > createdAt
-                || (tag.CreatedAt == createdAt && tag.PublicId.CompareTo(boundaryPublicId) > 0));
+            ? query.Where(tag => EF.Functions.LessThan(
+                ValueTuple.Create(tag.CreatedAt, tag.PublicId),
+                ValueTuple.Create(createdAt, publicId)))
+            : query.Where(tag => EF.Functions.GreaterThan(
+                ValueTuple.Create(tag.CreatedAt, tag.PublicId),
+                ValueTuple.Create(createdAt, publicId)));
     }
 }

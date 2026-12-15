@@ -98,6 +98,28 @@ PostgreSQL 17.11에서 Space 하나에 항목 100만 건과 태그 1만 건을 �
 
 RP-45 최상위에서 `parent_folder_id IS NULL`만 두고 변경 시각과 PublicId로 정렬하면 PostgreSQL이 19,030행을 읽고 유형별로 정렬했다. 유형별 `ORDER BY` 맨 앞에 같은 방향의 `parent_folder_id`를 두면 결과 순서를 유지하면서 인덱스에서 한 페이지씩만 읽었다. RP-48 두 케이스의 `SEQ_SCAN_LARGE` 경고도 인덱스 추가 후 사라졌다. 콘텐츠 인덱스의 쓰기 비용은 별도 검증 대상이다.
 
+## Tag 포트
+
+[tag-ports](Scenarios/TagPorts/TagPortsScenario.cs)는 Tag reader(RP-48~52·54·57)를 실제 포트로 호출한다. Space 하나에 Tag 2만 개(ACTIVE 17,143개, 이름 순서는 heap 순서와 무관)를 넣었다. 98개 Space를 합치면 Tag는 12만 개이고, 파일 20만 개와 연결 96만 행(8%는 제거된 연결)이 있다.
+
+```powershell
+dotnet run --project benchmarks/sql -- run tag-ports
+```
+
+2026-12 검토에서 RP-48의 cursor 조건을 `a < x OR (a = x AND b < y)`에서 행 값 비교 `(a, b) < (x, y)`로 바꿨다([Tag Repository 기본값 4](../../docs/repositories/tag-repositories.md#저장소-기본값)). 펼친 조건은 인덱스 범위 조건이 되지 못했다. 그래서 Index Cond가 `space_id`·`status`에 그쳤고, cursor 앞의 행을 모두 heap에서 읽어 필터로 버렸다(8,552~16,286행). 행 값 비교는 그대로 Index Cond가 된다. `NAME`은 `ux_tags_space_name`에 비교 이름만 있으므로 PostgreSQL이 `normalized_name >= x`를 경계로 쓰고 행 전체를 다시 확인한다. 워밍업 1회 뒤 5회 실행한 서버 시간 중앙값과, 그 실행의 공유 버퍼 hit을 비교했다(read는 모두 0).
+
+| 조회 (한 페이지 101행) | 변경 전 → 후 (ms) | 버퍼 전 → 후 |
+|---|---:|---:|
+| CREATED_AT 내림차순, 중간 페이지 | 3.183 → 0.205 | 1,289 → 18 |
+| CREATED_AT 내림차순, 오래된 쪽 5% 지점 | 6.976 → 0.187 | 2,434 → 18 |
+| CREATED_AT 오름차순, 중간 페이지 | 2.589 → 0.160 | 1,179 → 18 |
+| NAME 오름차순, 중간 페이지 | 3.627 → 0.314 | 8,715 → 105 |
+| NAME 내림차순, 중간 페이지 | 3.657 → 0.345 | 8,788 → 107 |
+
+`NAME` 페이지의 105 버퍼는 행마다 heap을 한 번씩 읽어서 생기며 첫 페이지와 같다. `a <= x`를 중복으로 더하는 대안은 깊은 페이지에서 플래너가 Bitmap 스캔 뒤 정렬을 골라 118 버퍼였다.
+
+같은 검토에서 `idx_tags_space_status_name`을 지운 변형을 쟀는데, 어떤 케이스의 계획과 버퍼도 바뀌지 않아 EF 모델에서 뺐다([기본값 5](../../docs/repositories/tag-repositories.md#저장소-기본값)). 활성 Tag의 이름 조회는 모두 부분 유일 인덱스 `ux_tags_space_name`을 쓴다. EF가 FK마다 만든 인덱스 5개도 reader는 쓰지 않는다(`no-ef-fk-indexes` 변형). 남길지는 writer와 삭제 흐름의 FK 확인을 구현할 때 정한다.
+
 ## 시나리오 작성
 
 `Scenarios/<Name>/`에 `<Name>Scenario.cs`와 `seed.sql`을 둔다. `SqlBenchScenario`를 상속하고 매개변수 없는 생성자를 두면 자동으로 등록된다. [FolderPortsScenario](Scenarios/FolderPorts/FolderPortsScenario.cs)가 예시다.

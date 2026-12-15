@@ -52,8 +52,9 @@ RP-08·12·29·31·36·37·38은 다른 문서의 계약을 그대로 쓴다. TG
 ## 조회
 
 - **목록(RP-48).** `space_id`와 `status = 'ACTIVE'`로 거른다. `NAME`은 비교 이름, `CREATED_AT`은 생성 시각으로 정렬하고, 같은 값은 PublicId에 같은 방향을 적용한다.
-  - `NAME`은 `idx_tags_space_status_name`을 쓴다. `ACTIVE` Tag끼리는 비교 이름이 유일하므로(`ux_tags_space_name`) PublicId까지 비교할 일이 없다.
+  - `NAME`은 활성 이름 부분 유일 인덱스 `ux_tags_space_name`을 쓴다([기본값 5](#저장소-기본값)). `ACTIVE` Tag끼리는 비교 이름이 유일하므로 PublicId까지 비교할 일이 없다.
   - `CREATED_AT`은 기본 정렬이며 [기본값 2](#저장소-기본값)의 `idx_tags_space_status_created`를 쓴다. 같은 시각의 Tag는 PublicId로 순서를 정하므로 cursor도 `(created_at, public_id)`를 함께 비교한다.
+  - cursor 조건은 정렬 값과 PublicId의 행 값 비교다. 오름차순은 `>`, 내림차순은 `<`를 쓴다. PostgreSQL이 이 조건을 인덱스 범위 조건으로 쓰므로 cursor 위치와 관계없이 경계부터 한 페이지만 읽는다([기본값 4](#저장소-기본값)).
   - cursor는 정렬 값과 PublicId를 담은 저장 계층 위치 토큰이다. 요청자·route·`sort`·`direction`에 묶어 서명하는 일은 API의 [PageCursor](../../src/CloudSharp.Api/Contracts/Paging/PageCursor.cs)가 맡으므로, 저장소는 토큰 형식과 요청한 정렬에 맞는지만 확인한다. RP-43처럼 `limit + 1`번째 행이 있을 때만 다음 cursor를 발급한다. 토큰 형식은 [기본값 1](#저장소-기본값)이다.
 - **단건(RP-49).** 공용 `ExecuteReadAsync`와 `AsNoTracking`으로 `ux_tags_public_id`에서 찾고, `space_id`가 다르면 `null`이다.
 - **이름(RP-52).** `space_id`, `normalized_name`, `status = 'ACTIVE'`, 제외할 ID로 찾으며 `ux_tags_space_name`과 같은 조건이다. 비교 이름은 Core가 trim과 `ToUpperInvariant`로 만들어 넘기므로 저장소는 다시 바꾸지 않는다.
@@ -99,18 +100,20 @@ Tag 유즈케이스가 쓰지만 다른 문서나 후속 구현이 계약을 정
 
 ## 저장소 기본값
 
-Tag 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 정한 저장소 동작이다. 모두 확정했다. `CREATED_AT` 정렬 인덱스는 Tag 유즈케이스가 Repository 설계에 맡긴 항목이며, `.llm/database/content.md`에 반영했다.
+Tag 유즈케이스와 `.llm` 설계가 정하지 않았거나, SQL 측정으로 바꾼 저장소 동작이다. 모두 확정했다. `CREATED_AT` 정렬 인덱스는 Tag 유즈케이스가 Repository 설계에 맡긴 항목이다. 기본값 2·4·5는 `.llm/database/content.md`에 반영했다.
 
 | # | 항목 | 결정 | 고르지 않은 대안 |
 |---|---|---|---|
 | 1 | cursor 토큰 형식 | RP-48 전용 위치 토큰을 `Repositories/Tags/`에 둔다. 버전, 정렬 값(`NAME`은 비교 이름, `CREATED_AT`은 생성 시각), PublicId를 담는다. 값의 종류가 요청한 정렬과 맞지 않으면 `CURSOR_INVALID`다. 공용 `KeysetCursor`는 그대로 둔다. [Content 기본값 1](content-repositories.md#저장소-기본값)과 같은 규칙이다. | (a) `KeysetCursor`에 문자열 정렬 값을 더해 공용으로 쓴다. 시각만 쓰는 다른 목록 reader의 형식 검사와 테스트까지 함께 바뀐다. (b) Content 전용 토큰을 공용으로 올려 함께 쓴다. Tag에는 필요 없는 그룹·일치 단계 필드가 딸려 온다. |
-| 2 | `CREATED_AT` 목록 인덱스 | `tags`에 `idx_tags_space_status_created` `(space_id, status, created_at, public_id)`를 더한다. 기본 정렬이라 대부분의 첫 페이지가 이 순서다. `created_at`은 바뀌지 않고 Tag 쓰기는 드물어서 쓰기 비용이 작다. 이름 정렬용 `idx_tags_space_status_name`과 같은 모양이다. | 인덱스 없이 Space의 `ACTIVE` Tag를 모두 읽어 정렬한다. Tag가 적은 동안은 충분하지만, Space당 Tag 수에는 상한이 없다. |
+| 2 | `CREATED_AT` 목록 인덱스 | `tags`에 `idx_tags_space_status_created` `(space_id, status, created_at, public_id)`를 더한다. 기본 정렬이라 대부분의 첫 페이지가 이 순서다. `created_at`은 바뀌지 않고 Tag 쓰기는 드물어서 쓰기 비용이 작다. 이름 정렬은 별도 인덱스 없이 `ux_tags_space_name`을 쓴다(기본값 5). | 인덱스 없이 Space의 `ACTIVE` Tag를 모두 읽어 정렬한다. Tag가 적은 동안은 충분하지만, Space당 Tag 수에는 상한이 없다. |
 | 3 | 연결 이동 방식 | 겹치는 원본 연결을 제거한 뒤, 남은 원본 연결의 `tag_id`만 대상으로 바꾼다. 행과 생성자·시각이 그대로 남는다. | 원본 연결을 모두 제거하고 대상 연결을 새로 넣으며 생성자와 시각을 복사한다. 옮긴 수만큼 제거된 행이 더 쌓인다. |
+| 4 | 목록 cursor 조건 | 정렬 값과 PublicId를 행 값으로 비교한다. `CREATED_AT` 내림차순이면 `(created_at, public_id) < (@t, @id)`다. EF에서는 Npgsql의 `EF.Functions.LessThan`·`GreaterThan`에 `ValueTuple.Create(...)` 두 개를 넘긴다. PostgreSQL이 이 조건을 인덱스 범위 조건으로 써서 경계부터 한 페이지만 읽는다. Tag 2만 개인 Space의 중간·깊은 페이지가 1,179~8,788 버퍼에서 18~107 버퍼가 되었다. [Tag 포트 SQL 벤치마크](../../benchmarks/sql/README.md#tag-포트) | (a) `a < x OR (a = x AND b < y)`로 펼친다. 인덱스 범위 조건이 되지 못해 Index Cond가 `space_id`·`status`에 그치고, cursor 앞의 행을 모두 heap에서 읽어 필터로 버린다. (b) (a)에 `a <= x`를 중복해서 더한다. 범위는 생기지만 플래너가 Bitmap 스캔 뒤 정렬을 고를 수 있다(깊은 페이지 118 버퍼). |
+| 5 | `NAME` 목록 인덱스 | 활성 이름 부분 유일 인덱스 `ux_tags_space_name`을 쓰고, `idx_tags_space_status_name` `(space_id, status, normalized_name)`은 두지 않는다. `NAME` 목록과 RP-52·57의 이름 조회가 모두 `status = 'ACTIVE'`를 리터럴로 걸러 플래너가 부분 인덱스를 고른다. 이미 만든 DB에서는 [인덱스 제거 SQL](../../ops/migrations/drop_tag_status_name_index.sql)로 지운다. | 인덱스를 남긴다. 지워도 어떤 reader의 계획과 버퍼도 바뀌지 않았고, Tag 생성·이름 변경·삭제마다 갱신되며 Tag 12만 행에서 7.8 MB를 차지한다. |
 
 ## 선행 변경
 
 - **저장 오류 변환.** Tag 유즈케이스가 정한 세 유일성 위반의 변환을 [EfCoreUnitOfWork](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreUnitOfWork.cs)에 더하고 [저장 오류 변환](../../src/CloudSharp.Infrastructure/Persistence/Transactions/README.md#저장-오류-변환) 표에도 적는다. 오류 코드는 Core에 이미 있다. [Tag 선행 변경](../use-cases/tag-use-cases.md#선행-변경)
-- **스키마.** `tags`·`file_tags`의 EF 엔티티·Configuration과 `tag_status_t` 매핑은 있다. 기본값 2의 `idx_tags_space_status_created`를 [TagConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/TagConfiguration.cs)과 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)에 반영했다. 두 테이블 자체를 만드는 migration은 남아 있다. [목록 SQL 벤치마크](../../benchmarks/sql/README.md#목록-인덱스)
+- **스키마.** `tags`·`file_tags`의 EF 엔티티·Configuration과 `tag_status_t` 매핑은 있다. 기본값 2의 `idx_tags_space_status_created`를 [TagConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/TagConfiguration.cs)과 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)에 반영했다. 기본값 5대로 `idx_tags_space_status_name`을 TagConfiguration에서 뺐고, 그 인덱스가 있는 DB용 [제거 SQL](../../ops/migrations/drop_tag_status_name_index.sql)을 더했다. 두 테이블 자체를 만드는 migration은 남아 있다. [목록 SQL 벤치마크](../../benchmarks/sql/README.md#목록-인덱스)
 - **태그 표시.** TG-07은 저장한 뒤 RP-38로 응답의 태그를 읽는다. RP-38이 빈 사전을 반환하는 동안에는 저장한 태그가 응답과 FL-01에 나오지 않으므로, 늦어도 RP-54·55와 함께 RP-38의 태그 projection을 구현한다. [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)
 - **등록(reader 반영함).** RP-48~52, RP-54, RP-57 reader를 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록했다. RP-53·55·56 writer는 스켈레톤이므로 등록하지 않는다. 스켈레톤을 등록하면 `DEPENDENCY_UNAVAILABLE` 결과가 예외로 바뀐다. RP-08·12·29·31·36~39, Unit of Work, 실행기, `IClock`은 이미 등록되어 있다. 유즈케이스별 reader 등록 상태와 더 필요한 포트는 다음과 같다.
   - TG-01: RP-48(등록함)
@@ -120,7 +123,7 @@ Tag 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 정한
   - TG-05·06: `ITagReader`(등록함), RP-53, `IFileTagWriter`
   - TG-07: `ITagReader`·RP-54(등록함), `IFileTagWriter`과 RP-38의 태그 projection
   - TG-08: RP-57(등록함)과 RP-53~55. FA-02의 FileAnalysis 저장소·Outbox writer와 함께 연결한다(P3-09).
-- **설계 문서(반영함).** 기본값 2·3을 [콘텐츠 테이블](../../.llm/database/content.md#tags)의 `tags` 인덱스와 `file_tags` 병합 설명에 반영했다. [Tag 유즈케이스](../use-cases/tag-use-cases.md#선행-변경)의 스키마 항목과 병합의 연결 이동에도 반영했다.
+- **설계 문서(반영함).** 기본값 2·3·5를 [콘텐츠 테이블](../../.llm/database/content.md#tags)의 `tags` 인덱스와 `file_tags` 병합 설명에 반영했고, 기본값 4의 cursor 조건도 `tags` 인덱스 설명에 적었다. [Tag 유즈케이스](../use-cases/tag-use-cases.md#선행-변경)의 스키마 항목과 병합의 연결 이동에도 반영했다.
 
 ## 정할 것
 
@@ -128,7 +131,7 @@ Tag 유즈케이스의 [추가로 정할 항목](../use-cases/tag-use-cases.md#�
 
 - **큰 Tag의 삭제·병합.** RP-56의 집합 갱신 한 문장이 수십만 연결에서 걸리는 시간을 P2-08 벤치마크로 재고, 길면 Worker batch로 나눌지 정한다.
 - **연결과 Tag의 보존 기간.** RP-55·56은 연결을 지우지 않고 `deleted_at`만 기록하므로 행이 쌓인다. 정리 시점을 정하면 그 정리 포트를 더한다.
-- **Space당 Tag 수.** 상한이 없어 RP-48의 페이지와 기본값 2의 효과가 Tag 수에 달려 있다.
+- **Space당 Tag 수.** 상한이 없다. 기본값 2·4를 적용한 뒤 Tag 2만 개에서 잰 RP-48의 한 페이지 비용은 cursor 위치와 관계없이 첫 페이지와 같았다.
 
 ## 검증 기준
 
@@ -142,3 +145,5 @@ PostgreSQL 통합 테스트로 다음을 확인한다.
 - **연결.** RP-54는 그 파일의 삭제되지 않은 연결만 반환한다. 같은 연결의 동시 추가는 `FILE_TAG_CONFLICT`다. 제거한 연결은 `deleted_at`이 기록되고 행이 남는다.
 - **일괄.** `RemoveByTagAsync`는 그 Tag의 삭제되지 않은 연결만 제거한다. `MergeByTagAsync`는 옮긴 연결의 생성자와 시각을 보존하고, 대상 연결이 있던 파일에서는 원본 연결만 제거한다. 두 원본이 같은 파일에 붙어 있어도 유일성 위반이 없다. 두 메서드 모두 파일 버전을 바꾸지 않으며, 롤백하면 연결이 모두 남는다.
 - **자동 태그 조회.** 키 조회는 `DELETED` Tag도 반환하고, 이름 조회는 `ACTIVE` Tag만 반환한다. 키 조회가 잡은 Tag는 삭제·병합의 잠금과 충돌한다.
+
+SQL 계획은 [sqlbench `tag-ports`](../../benchmarks/sql/README.md#tag-포트)가 고정한다. 각 reader가 쓰는 인덱스와 RP-48 cursor 페이지의 공유 버퍼 상한을 확인한다.

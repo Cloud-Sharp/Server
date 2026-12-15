@@ -63,8 +63,7 @@ public sealed class TagConfiguration : IEntityTypeConfiguration<TagEntity>
             .IsUnique()
             .HasFilter("auto_tag_key IS NOT NULL")
             .HasDatabaseName("ux_tags_space_auto_tag_key");
-        builder.HasIndex(tag => new { tag.SpaceId, tag.Status, tag.NormalizedName })
-            .HasDatabaseName("idx_tags_space_status_name");
+        // NAME 목록과 이름 조회는 ux_tags_space_name을 쓰므로 (space_id, status, normalized_name) 인덱스는 두지 않는다.
         builder.HasIndex(tag => new { tag.SpaceId, tag.Status, tag.CreatedAt, tag.PublicId })
             .HasDatabaseName("idx_tags_space_status_created");
         builder.HasIndex(tag => tag.DeletedAt)

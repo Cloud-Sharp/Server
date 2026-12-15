@@ -42,8 +42,7 @@ public sealed class TagConfigurationTests
                 "CREATE UNIQUE INDEX ux_tags_space_name ON tags (space_id, normalized_name) WHERE status = 'ACTIVE'"));
             Assert.That(script, Does.Contain(
                 "CREATE UNIQUE INDEX ux_tags_space_auto_tag_key ON tags (space_id, auto_tag_key) WHERE auto_tag_key IS NOT NULL"));
-            Assert.That(script, Does.Contain(
-                "CREATE INDEX idx_tags_space_status_name ON tags (space_id, status, normalized_name)"));
+            Assert.That(script, Does.Not.Contain("idx_tags_space_status_name"));
             Assert.That(script, Does.Contain(
                 "CREATE INDEX idx_tags_space_status_created ON tags (space_id, status, created_at, public_id)"));
             Assert.That(script, Does.Contain("CREATE INDEX idx_tags_deleted_at ON tags (deleted_at) WHERE status = 'DELETED'"));
