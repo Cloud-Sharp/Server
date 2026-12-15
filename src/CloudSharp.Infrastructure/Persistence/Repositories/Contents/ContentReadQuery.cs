@@ -37,7 +37,7 @@ internal static class ContentReadQuery
             return InvalidCursor();
         }
 
-        var request = new QueryRequest(
+        var spec = new QuerySpec(
             spaceId,
             [mountId],
             parentFolderId,
@@ -48,7 +48,7 @@ internal static class ContentReadQuery
             descending,
             IncludeParentId: false);
         return dbContext.ExecuteReadAsync(
-            (context, ct) => ReadPageAsync(context, request, position, limit, ct),
+            (context, ct) => ReadPageAsync(context, spec, position, limit, ct),
             cancellationToken);
     }
 
@@ -78,7 +78,7 @@ internal static class ContentReadQuery
             return InvalidCursor();
         }
 
-        var request = new QueryRequest(
+        var spec = new QuerySpec(
             spaceId,
             mountIds.Distinct().ToArray(),
             ParentFolderId: null,
@@ -89,24 +89,24 @@ internal static class ContentReadQuery
             criteria.Descending,
             IncludeParentId: true);
         return dbContext.ExecuteReadAsync(
-            (context, ct) => ReadPageAsync(context, request, position, limit, ct),
+            (context, ct) => ReadPageAsync(context, spec, position, limit, ct),
             cancellationToken);
     }
 
     private static async Task<ContentEntryReadPage> ReadPageAsync(
         AppDbContext context,
-        QueryRequest request,
+        QuerySpec spec,
         ContentPositionCursor.Position? position,
         int limit,
         CancellationToken cancellationToken)
     {
-        List<object> parameters = [new NpgsqlParameter<long>("space_id", request.SpaceId)];
+        List<object> parameters = [new NpgsqlParameter<long>("space_id", spec.SpaceId)];
         var filters = new List<string> { "entry.space_id = @space_id" };
-        if (request.Search is null)
+        if (spec.Search is null)
         {
             filters.Add("entry.mount_id = @mount_id");
-            parameters.Add(new NpgsqlParameter<long>("mount_id", request.MountIds[0]));
-            if (request.ParentFolderId is { } parentId)
+            parameters.Add(new NpgsqlParameter<long>("mount_id", spec.MountIds[0]));
+            if (spec.ParentFolderId is { } parentId)
             {
                 filters.Add("entry.parent_folder_id = @parent_folder_id");
                 parameters.Add(new NpgsqlParameter<long>("parent_folder_id", parentId));
@@ -116,16 +116,16 @@ internal static class ContentReadQuery
                 filters.Add("entry.parent_folder_id IS NULL");
             }
 
-            filters.Add(request.ActiveOnly
+            filters.Add(spec.ActiveOnly
                 ? "entry.lifecycle_status = 'ACTIVE'::content_lifecycle_status_t"
                 : "entry.lifecycle_status IN ('ACTIVE', 'TRASHING', 'RESTORING')");
         }
         else
         {
             long[]? tagIds = null;
-            if (request.Search.TagPublicIds.Count > 0)
+            if (spec.Search.TagPublicIds.Count > 0)
             {
-                tagIds = await ReadActiveTagIdsAsync(context, request.SpaceId, request.Search.TagPublicIds, cancellationToken);
+                tagIds = await ReadActiveTagIdsAsync(context, spec.SpaceId, spec.Search.TagPublicIds, cancellationToken);
                 if (tagIds is null)
                 {
                     return new ContentEntryReadPage([], null);
@@ -135,19 +135,19 @@ internal static class ContentReadQuery
             filters.Add("entry.mount_id = ANY (@mount_ids)");
             parameters.Add(new NpgsqlParameter("mount_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint)
             {
-                Value = request.MountIds,
+                Value = spec.MountIds,
             });
             filters.Add("entry.lifecycle_status = @lifecycle_status::content_lifecycle_status_t");
-            parameters.Add(new NpgsqlParameter("lifecycle_status", LifecycleLabel(request.Search.LifecycleStatus)));
-            AddSearchFilters(filters, parameters, request.Search, tagIds);
+            parameters.Add(new NpgsqlParameter("lifecycle_status", LifecycleLabel(spec.Search.LifecycleStatus)));
+            AddSearchFilters(filters, parameters, spec.Search, tagIds);
         }
 
-        AddTypeFilter(filters, parameters, request.Type);
-        var relevanceStage = request.Sort == ContentReadSort.Relevance
+        AddTypeFilter(filters, parameters, spec.Type);
+        var relevanceStage = spec.Sort == ContentReadSort.Relevance
             ? "CASE WHEN entry.normalized_name = @normalized_text THEN 1 WHEN strpos(entry.normalized_name, @normalized_text) = 1 THEN 2 ELSE 3 END"
             : "0";
         var continuation = position is { } cursor
-            ? BuildContinuation(request.Sort, request.Descending, cursor, parameters)
+            ? BuildContinuation(spec.Sort, spec.Descending, cursor, parameters)
             : string.Empty;
         parameters.Add(new NpgsqlParameter<int>("page_size", limit + 1));
 
@@ -180,13 +180,13 @@ internal static class ContentReadQuery
                    relevance_stage AS "RelevanceStage"
             FROM matches
             {continuation}
-            ORDER BY {BuildOrderBy(request.Sort, request.Descending)}
+            ORDER BY {BuildOrderBy(spec.Sort, spec.Descending)}
             LIMIT @page_size
             """;
         var rows = await context.Database
             .SqlQueryRaw<ContentEntryRow>(sql, parameters.ToArray())
             .ToArrayAsync(cancellationToken);
-        return CreatePage(rows, request.Sort, request.IncludeParentId, limit);
+        return CreatePage(rows, spec.Sort, spec.IncludeParentId, limit);
     }
 
     // 태그 조건의 Tag를 먼저 내부 ID로 바꾼다. 하나라도 없거나 ACTIVE가 아니면 일치하는 파일이 없으므로 null이다.
@@ -527,7 +527,7 @@ internal static class ContentReadQuery
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
     };
 
-    private sealed record QueryRequest(
+    private sealed record QuerySpec(
         long SpaceId,
         long[] MountIds,
         long? ParentFolderId,
