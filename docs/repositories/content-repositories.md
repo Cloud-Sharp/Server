@@ -53,6 +53,9 @@ RP-12·20·30~32·38·40은 다른 문서의 계약을 그대로 쓴다. 링크 
   - `Sort`는 생략 기본값을 채운 정렬이며, `RELEVANCE`는 `q`가 있을 때만 온다.
 - **이름.** `Terms`가 모두 `normalized_name`에 부분 문자열로 들어 있으면 순서와 관계없이 일치한다. LIKE 특수 문자(`%`·`_`와 escape 문자)는 escape해 글자 그대로 비교한다. 이름과 검색어는 Core가 같은 방식으로 정규화했으므로 `upper`·`ILIKE`로 대소문자를 다시 바꾸지 않는다. `NormalizedText`가 `null`이면 이름 조건이 없다. [Content 일치 규칙](../use-cases/content-use-cases.md#일치-규칙)
 - **태그.** `TagPublicIds`가 있으면 그 Tag가 모두 붙은 파일만 남기며 폴더는 나오지 않는다. 붙어 있다는 것은 RP-38의 태그 projection처럼, 삭제되지 않은 `file_tags` 연결이 `ACTIVE` Tag를 가리킨다는 뜻이다. 사용자가 붙인 태그와 자동 태그를 구분하지 않는다. 없는 Tag, `DELETED` Tag, 다른 Space의 Tag가 하나라도 있으면 일치하는 파일이 없으므로 빈 페이지다.
+  - 먼저 `TagPublicIds`를 같은 Space의 `ACTIVE` Tag 내부 ID로 바꾼다. 찾은 Tag가 요청보다 적으면 항목을 읽지 않고 빈 페이지를 반환한다.
+  - 그다음 내부 ID로 `idx_file_tags_tag_mount_file`을 읽어 그 Tag가 모두 붙은 파일 ID를 모으고, 그 파일의 항목만 읽는다. 항목마다 연결을 확인하지 않는다([기본값 4](#저장소-기본값)).
+  - 두 조회는 트랜잭션 없이 따로 읽는다. 그 사이에 Tag가 삭제·병합되어도, 그 Tag를 가리키던 삭제되지 않은 연결은 같은 트랜잭션에서 제거되거나 대상 Tag로 옮겨진다([Tag Repository RP-56](tag-repositories.md#저장)). 그래서 삭제된 Tag로 파일이 일치하지 않는다.
 - **유형·수명 주기.** `Type`으로 `entry_type`을 거르고, `lifecycle_status`가 `LifecycleStatus`와 같은 항목만 읽는다. 조상 폴더의 상태는 반영하지 않는다.
 - **정렬.** [Content 정렬](../use-cases/content-use-cases.md#정렬)을 따른다.
   - `RELEVANCE`는 일치 단계, `updated_at` 내림차순, PublicId 내림차순이다. 단계는 `normalized_name`이 `NormalizedText`와 같으면 1, `NormalizedText`로 시작하면 2, 그 밖이면 3이다. 폴더 그룹을 두지 않고 `Descending`은 쓰지 않는다.
@@ -77,34 +80,34 @@ Content 유즈케이스와 SH-09가 쓰지만 다른 문서가 계약을 정하�
 | RP-30 `IFolderReader` | CT-02(부모 폴더), SH-09(지정한 폴더) | [Folder Repository](folder-repositories.md#저장소-계약) | 구현 |
 | RP-31 `IFolderAncestryReader` | SH-09(공유 root 안인지와 조상 상태) | [Folder Repository](folder-repositories.md#저장소-계약) | 구현 |
 | RP-32 `IFolderAncestryBatchReader` | CT-03·04(검색 항목의 `ancestors`) | [Folder Repository](folder-repositories.md#저장소-계약) | 구현 |
-| RP-38 `IFileAnnotationReader` | CT-01~04, SH-09(미리보기·태그) | [File Repository](file-repositories.md#저장소-계약) | 빈 사전 반환 · 분석·태그 projection 후속 |
+| RP-38 `IFileAnnotationReader` | CT-01~04, SH-09(미리보기·태그) | [File Repository](file-repositories.md#저장소-계약) | 태그 projection 구현 · 분석 projection 후속 |
 | RP-40 `IMalwareScanPolicyReader` | CT-01~04, SH-09(접근 상태) | [File Repository](file-repositories.md#저장소-계약) | `Default` 반환 · 설정 저장소 후속 |
 | `IMountAuthorizationService`(RP-23·12), `ISpaceAuthorizationService`(RP-12) | CT-01~03은 [Mount 인가 필터](../../src/CloudSharp.Api/Endpoints/Mounts/MountAuthorizationFilter.cs), CT-04는 [Space 인가 필터](../../src/CloudSharp.Api/Endpoints/Spaces/SpaceAuthorizationFilter.cs)가 유즈케이스 전에 호출 | [Mount Repository](mount-repositories.md#저장-선행-조건과-트랜잭션) · [Space Repository](space-repositories.md#저장소-계약) | 구현 · endpoint와 함께 연결 |
 | `IShareLinkAccessReader`, `IShareLinkDownloadCounter` | SH-09(링크 접근 조회, 접근 시각 갱신) | [Share Link 유즈케이스](../use-cases/share-link-use-cases.md#core-구현-계약) | 구현 · 등록 |
 
 ## 저장소 기본값
 
-Content 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 정한 저장소 동작이다. 모두 확정했다. 정렬 인덱스는 Content 유즈케이스가 Repository 설계에 맡긴 항목이며, `.llm/database/content.md`에 반영했다.
+Content 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 정한 저장소 동작이다. 모두 확정했다. 정렬 인덱스는 Content 유즈케이스가 Repository 설계에 맡긴 항목이며, `.llm/database/content.md`에 반영했다. 태그 조건의 쿼리(기본값 4)는 SQL 측정으로 정했고 같은 문서에 반영했다.
 
 | # | 항목 | 결정 | 고르지 않은 대안 |
 |---|---|---|---|
 | 1 | cursor 토큰 형식 | RP-45~47이 함께 쓰는 Content 전용 위치 토큰을 `Repositories/Contents/`에 둔다. 버전, 정렬 종류(`NAME`·`SIZE`·`UPDATED_AT`·`RELEVANCE`), 정렬 그룹이나 일치 단계, 정렬 값(비교 이름·크기·`updated_at` 중 정렬에 맞는 하나), PublicId를 담는다. 정렬 종류가 요청한 정렬과 다르거나, 그룹·단계와 값의 종류가 정렬 종류와 맞지 않으면 `CURSOR_INVALID`다. 폴더 그룹의 `NAME`·`SIZE` 토큰이나 `RELEVANCE`·`UPDATED_AT` 토큰처럼 값의 종류가 같은 토큰도 정렬 종류로 구분한다. 방향과 유형 필터는 담지 않는다. 공용 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)는 그대로 둔다. 한 도메인만 쓰는 helper는 그 도메인 폴더에 두는 저장소 규칙과 같다. | (a) `KeysetCursor`를 그룹과 여러 값 종류로 넓힌다. 정렬 시각과 PublicId만 쓰는 다른 목록 reader의 형식 검사와 테스트까지 함께 바뀐다. (b) 정렬 종류 없이 값의 종류로만 정렬을 구분한다. 폴더 그룹의 `NAME`·`SIZE` 토큰과 `RELEVANCE`·`UPDATED_AT` 토큰을 구분하지 못한다. |
 | 2 | `UPDATED_AT` 목록 인덱스 | `directory_entries`에 `idx_entries_mount_parent_updated` `(mount_id, parent_folder_id, entry_type, updated_at, public_id)` 부분 인덱스를 `ux_entries_parent_name_live`와 같은 수명 주기 조건으로 둔다. 기본 정렬이 `UPDATED_AT`이라 대부분의 첫 페이지가 이 순서다. 파일의 검사 판정·태그 변경 때 `updated_at`을 갱신하면 HOT 갱신이 되지 못해 다른 인덱스까지 다시 쓴다. `NAME`은 기존 `idx_entries_mount_parent_live`를 쓴다. | 인덱스 없이 그 위치의 항목을 모두 읽어 정렬한다. 쓰기 비용은 없지만, 큰 폴더에서는 첫 페이지마다 위치 전체를 정렬한다. |
 | 3 | `SIZE` 정렬 | 새 인덱스 없이 그 위치의 파일을 `files`와 조인해 크기순으로 정렬한다. 비용이 그 위치의 파일 수에 비례하므로 P2-08 벤치마크로 확인하고, 목표를 넘으면 크기를 `directory_entries`에 복제해 인덱스를 둔다. 파일 크기는 생성 후 바뀌지 않아 복제 값이 어긋날 일이 없다. | (a) 처음부터 크기를 복제하고 인덱스를 둔다. 폴더 행에는 쓰지 않는 열과 쓰기 비용이 생긴다. (b) `files`에 부모 폴더를 복제한다. 이동할 때마다 함께 바꿔야 한다. |
+| 4 | 태그 조건 쿼리 | 요청한 Tag PublicId를 먼저 같은 Space의 `ACTIVE` Tag 내부 ID로 바꾸고, 하나라도 없으면 항목을 읽지 않고 빈 페이지로 끝낸다. 항목 조건은 내부 ID로 `file_tags`를 읽는 `entry.id IN (...)` 하위 쿼리다. Tag가 하나면 `link.tag_id = @tag_id`로 그 Tag의 파일을 모으고, 여럿이면 `link.tag_id = ANY(@tag_ids)`를 `file_id`로 묶어 `COUNT(DISTINCT link.tag_id)`가 Tag 수와 같은 파일만 남긴다. 내부 ID를 값으로 넘겨야 PostgreSQL이 `file_tags.tag_id` 통계로 Tag별 연결 수를 추정한다. 그래서 연결이 적은 Tag는 그 파일만 찾아가고, 연결이 많은 Tag는 항목을 한 번 읽어 해시로 맞춘다. Mount 1(파일 15만 개)에서 50개를 읽을 때 연결 19개인 Tag는 1,053,852 → 160 버퍼, 2.2만 개인 Tag는 1,164,287 → 4,182 버퍼, 두 Tag는 1,693,056 → 13,097 버퍼였다. [RP-47 태그 조건 SQL 벤치마크](../../benchmarks/sql/README.md#rp-47-태그-조건) | (a) 항목마다 그 파일의 연결을 세는 상관 하위 쿼리. 범위의 모든 항목에서 Tag와 연결을 다시 찾아, 검색어가 없으면 한 페이지에 105만~169만 버퍼를 읽는다. (b) Tag 조인과 `GROUP BY`·`HAVING`을 한 문장에 둔다. PostgreSQL이 `HAVING`을 통과할 행 수를 추정하지 못해, 연결이 많은 Tag도 파일마다 항목을 따로 찾는다. 2.2만 개 Tag에 17.7만 버퍼를 읽고, 검색어와 함께 쓰면 (a)의 1.4만보다 많은 8.9만 버퍼를 읽는다. (c) Tag마다 `IN` 하위 쿼리를 둔다. 두 Tag까지는 가장 적게 읽지만, Tag 10개에서 계획에만 32 ms가 든다. |
 
 ## 선행 변경
 
-- **태그 조건.** `tags`·`file_tags`의 EF 매핑은 있다. RP-47의 태그 조건은 [Tag Repository](tag-repositories.md#조회)와 같은 기준(삭제되지 않은 연결이 `ACTIVE` Tag를 가리킴)으로 두 테이블을 읽으며, Tag 저장소·RP-38 태그 projection과 같은 P2-08 작업이다. [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)
+- **태그 조건.** `tags`·`file_tags`의 EF 매핑은 있다. RP-47의 태그 조건은 [Tag Repository](tag-repositories.md#조회)와 같은 기준(삭제되지 않은 연결이 `ACTIVE` Tag를 가리킴)으로 두 테이블을 읽으며, Tag 저장소·RP-38 태그 projection과 같은 P2-08 작업이다. 쿼리 형태는 [기본값 4](#저장소-기본값)다. [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)
 - **인덱스.** 기본값 2의 `UPDATED_AT` 인덱스를 [DirectoryEntryConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/DirectoryEntryConfiguration.cs)과 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)에 반영했다. [목록 SQL 벤치마크](../../benchmarks/sql/README.md#목록-인덱스)에서 유형별로 페이지를 자를 때 최상위는 `parent_folder_id IS NULL`과 함께 `ORDER BY parent_folder_id DESC, updated_at DESC, public_id DESC`를 써야 위치 전체 재정렬을 피했다. 기본값 3의 크기 복제는 벤치마크가 목표를 넘을 때만 한다.
 - **등록(반영함).** RP-45~47을 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록했다. RP-12·20·30~32·38·40도 등록되어 있다. CT-01~04는 구현된 Content reader를 사용하며, SH-09는 RP-46 외에 ShareLink 접근·기록 포트와 endpoint 연결이 남아 있다. 구현하지 않은 ShareLink 스켈레톤은 등록하지 않는다.
 - **설계 문서와 주석(반영함).** 기본값 2·3을 [콘텐츠 테이블](../../.llm/database/content.md#인덱스)의 `directory_entries` 인덱스와 [Content 유즈케이스](../use-cases/content-use-cases.md#선행-변경)의 스키마·성능 항목에 반영했다. Content·[Share Link](../use-cases/share-link-use-cases.md#선행-변경) 유즈케이스 문서의 공개 탐색 포트 설명은 RP-46에 맞췄다. `IContentChildrenReader` 주석에는 [Trash 기본값 4](../use-cases/trash-use-cases.md#선행-변경)에 따라 `RESTORING`을 더했다.
 
 ## 정할 것
 
-- **검색 인덱스와 쿼리 계획.** [Content의 추가로 정할 항목](../use-cases/content-use-cases.md#추가로-정할-항목)에서 검색 색인 방식과 짧은 검색어·한글 처리를 정한 뒤, P2-08의 100만 건 벤치마크와 [SQL 벤치마크](../../benchmarks/sql/README.md)로 정한다. 후보는 다음과 같다.
+- **검색 인덱스와 쿼리 계획.** [Content의 추가로 정할 항목](../use-cases/content-use-cases.md#추가로-정할-항목)에서 검색 색인 방식과 짧은 검색어·한글 처리를 정한 뒤, P2-08의 100만 건 벤치마크와 [SQL 벤치마크](../../benchmarks/sql/README.md)로 정한다. 태그 조건은 `file_tags (tag_id, mount_id, file_id)`에서 시작하도록 [기본값 4](#저장소-기본값)에서 정했다. 남은 후보는 다음과 같다.
   - 3단계(포함): `normalized_name`의 `pg_trgm` GIN 인덱스. 3자 미만 검색어에는 쓰이지 않고, DB의 `LC_CTYPE`에 따라 한글을 단어 문자로 보지 않을 수 있다.
   - 1·2단계(같음·접두): `normalized_name`의 B-tree. 접두 비교에 쓰려면 패턴 연산자 클래스(`varchar_pattern_ops`)나 `C` collation이 필요하다.
-  - 태그만으로 검색: 설계된 `file_tags (tag_id, mount_id, file_id) WHERE deleted_at IS NULL`에서 시작해 항목과 조인한다.
   - Space 범위의 `UPDATED_AT`·`NAME` 정렬: Mount 집합 조건과 정렬을 함께 처리할 인덱스가 없어, 일치 항목이 많으면 정렬 비용이 커진다.
 
 ## 검증 기준
@@ -121,3 +124,4 @@ PostgreSQL 통합 테스트로 다음을 확인한다.
 - **검색 상태·정렬.** `ACTIVE`·`TRASHING` 조건은 정확히 그 상태만 반환한다. `RELEVANCE`는 같음·접두·포함 순이고 단계 안에서는 `updated_at`·PublicId 내림차순이다. `NAME`·`SIZE`·`UPDATED_AT`은 목록과 같은 순서다.
 - **부모 ID.** 부모가 있는 항목은 부모 폴더의 내부 ID와 PublicId가 같은 폴더를 가리키고, 최상위 항목은 둘 다 `null`이다.
 - **성능.** Space당 100만 건에서 목록과 검색(1~2자·한글 검색어 포함)이 p95 1초 이하인지 P2-08 벤치마크로 확인한다.
+- **태그 조건의 SQL 계획.** [sqlbench `tag-ports`](../../benchmarks/sql/README.md#rp-47-태그-조건)가 고정한다. `idx_file_tags_tag_mount_file` 사용과 공유 버퍼 상한, 없는 Tag가 있으면 항목을 읽지 않는지 확인한다.

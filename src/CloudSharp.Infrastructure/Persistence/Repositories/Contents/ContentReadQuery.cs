@@ -1,6 +1,7 @@
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.UseCases.Contents;
 using CloudSharp.Core.UseCases.Contents.Listings;
 using CloudSharp.Core.UseCases.Contents.Searches;
@@ -121,6 +122,16 @@ internal static class ContentReadQuery
         }
         else
         {
+            long[]? tagIds = null;
+            if (request.Search.TagPublicIds.Count > 0)
+            {
+                tagIds = await ReadActiveTagIdsAsync(context, request.SpaceId, request.Search.TagPublicIds, cancellationToken);
+                if (tagIds is null)
+                {
+                    return new ContentEntryReadPage([], null);
+                }
+            }
+
             filters.Add("entry.mount_id = ANY (@mount_ids)");
             parameters.Add(new NpgsqlParameter("mount_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint)
             {
@@ -128,7 +139,7 @@ internal static class ContentReadQuery
             });
             filters.Add("entry.lifecycle_status = @lifecycle_status::content_lifecycle_status_t");
             parameters.Add(new NpgsqlParameter("lifecycle_status", LifecycleLabel(request.Search.LifecycleStatus)));
-            AddSearchFilters(filters, parameters, request.Search);
+            AddSearchFilters(filters, parameters, request.Search, tagIds);
         }
 
         AddTypeFilter(filters, parameters, request.Type);
@@ -178,10 +189,28 @@ internal static class ContentReadQuery
         return CreatePage(rows, request.Sort, request.IncludeParentId, limit);
     }
 
+    // 태그 조건의 Tag를 먼저 내부 ID로 바꾼다. 하나라도 없거나 ACTIVE가 아니면 일치하는 파일이 없으므로 null이다.
+    private static async Task<long[]?> ReadActiveTagIdsAsync(
+        AppDbContext context,
+        long spaceId,
+        IReadOnlyCollection<Guid> tagPublicIds,
+        CancellationToken cancellationToken)
+    {
+        var requested = tagPublicIds.Distinct().ToArray();
+        var tagIds = await context.Tags.AsNoTracking()
+            .Where(tag => tag.SpaceId == spaceId
+                && tag.Status == TagStatus.Active
+                && requested.Contains(tag.PublicId))
+            .Select(tag => tag.Id)
+            .ToArrayAsync(cancellationToken);
+        return tagIds.Length == requested.Length ? tagIds : null;
+    }
+
     private static void AddSearchFilters(
         ICollection<string> filters,
         ICollection<object> parameters,
-        ContentSearchReadCriteria criteria)
+        ContentSearchReadCriteria criteria,
+        long[]? tagIds)
     {
         if (criteria.NormalizedText is not null)
         {
@@ -196,30 +225,44 @@ internal static class ContentReadQuery
             }
         }
 
-        if (criteria.TagPublicIds.Count == 0)
+        if (tagIds is null)
         {
             return;
         }
 
-        var tagPublicIds = criteria.TagPublicIds.Distinct().ToArray();
+        // 항목마다 연결을 세지 않고, Tag 내부 ID로 idx_file_tags_tag_mount_file을 읽어 모은 파일의 항목만 남긴다.
+        // 내부 ID를 값으로 넘겨야 PostgreSQL이 file_tags.tag_id 통계로 연결 수를 추정한다. HAVING을 지나는 행 수는
+        // 추정하지 못하므로 Tag 하나는 묶지 않는다(Content Repository 기본값 4).
         filters.Add("entry.entry_type = 'FILE'::directory_entry_type_t");
-        filters.Add("""
-            (SELECT COUNT(DISTINCT tag.public_id)
-             FROM file_tags AS link
-             JOIN tags AS tag ON tag.id = link.tag_id AND tag.space_id = link.space_id
-             WHERE link.file_id = entry.id
-               AND link.mount_id = entry.mount_id
-               AND link.space_id = entry.space_id
-               AND link.deleted_at IS NULL
-               AND tag.space_id = @space_id
-               AND tag.status = 'ACTIVE'::tag_status_t
-               AND tag.public_id = ANY (@tag_public_ids)) = @tag_count
-            """);
-        parameters.Add(new NpgsqlParameter("tag_public_ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+        if (tagIds.Length == 1)
         {
-            Value = tagPublicIds,
+            filters.Add("""
+                entry.id IN (
+                    SELECT link.file_id
+                    FROM file_tags AS link
+                    WHERE link.tag_id = @tag_id
+                      AND link.mount_id = ANY (@mount_ids)
+                      AND link.deleted_at IS NULL)
+                """);
+            parameters.Add(new NpgsqlParameter<long>("tag_id", tagIds[0]));
+            return;
+        }
+
+        filters.Add("""
+            entry.id IN (
+                SELECT link.file_id
+                FROM file_tags AS link
+                WHERE link.tag_id = ANY (@tag_ids)
+                  AND link.mount_id = ANY (@mount_ids)
+                  AND link.deleted_at IS NULL
+                GROUP BY link.file_id
+                HAVING COUNT(DISTINCT link.tag_id) = @tag_count)
+            """);
+        parameters.Add(new NpgsqlParameter("tag_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint)
+        {
+            Value = tagIds,
         });
-        parameters.Add(new NpgsqlParameter<int>("tag_count", tagPublicIds.Length));
+        parameters.Add(new NpgsqlParameter<int>("tag_count", tagIds.Length));
     }
 
     private static string BuildContinuation(

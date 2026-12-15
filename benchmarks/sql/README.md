@@ -100,7 +100,7 @@ RP-45 최상위에서 `parent_folder_id IS NULL`만 두고 변경 시각과 Publ
 
 ## Tag 포트
 
-[tag-ports](Scenarios/TagPorts/TagPortsScenario.cs)는 Tag reader(RP-48~52·54·57)를 실제 포트로 호출한다. Space 하나에 Tag 2만 개(ACTIVE 17,143개, 이름 순서는 heap 순서와 무관)를 넣었다. 98개 Space를 합치면 Tag는 12만 개이고, 파일 20만 개와 연결 96만 행(8%는 제거된 연결)이 있다.
+[tag-ports](Scenarios/TagPorts/TagPortsScenario.cs)는 Tag reader(RP-48~52·54·57)와, Tag 테이블을 읽는 RP-38 태그 표시·RP-47 태그 조건을 실제 포트로 호출한다. Space 하나에 Tag 2만 개(ACTIVE 17,143개, 이름 순서는 heap 순서와 무관)를 넣었다. 98개 Space를 합치면 Tag는 12만 개이고, 파일 20만 개와 연결 96만 행(8%는 제거된 연결)이 있다.
 
 ```powershell
 dotnet run --project benchmarks/sql -- run tag-ports
@@ -119,6 +119,30 @@ dotnet run --project benchmarks/sql -- run tag-ports
 `NAME` 페이지의 105 버퍼는 행마다 heap을 한 번씩 읽어서 생기며 첫 페이지와 같다. `a <= x`를 중복으로 더하는 대안은 깊은 페이지에서 플래너가 Bitmap 스캔 뒤 정렬을 골라 118 버퍼였다.
 
 같은 검토에서 `idx_tags_space_status_name`을 지운 변형을 쟀는데, 어떤 케이스의 계획과 버퍼도 바뀌지 않아 EF 모델에서 뺐다([기본값 5](../../docs/repositories/tag-repositories.md#저장소-기본값)). 활성 Tag의 이름 조회는 모두 부분 유일 인덱스 `ux_tags_space_name`을 쓴다. EF가 FK마다 만든 인덱스 5개도 reader는 쓰지 않는다(`no-ef-fk-indexes` 변형). 남길지는 writer와 삭제 흐름의 FK 확인을 구현할 때 정한다.
+
+RP-38 태그 표시는 연결을 `ux_file_tags_file_tag_live`의 index-only scan으로 읽고(인접 파일 100개의 연결 436행에 7 버퍼), Tag를 Memoize 뒤 `pk_tags`로 3 버퍼씩 찾는다. 파일 100개 페이지가 1,033(인접)~1,255(흩어짐) 버퍼이며 대부분 Tag 조회다. 투영 열을 담은 `tags (id) INCLUDE (...) WHERE status = 'ACTIVE'` 커버링 인덱스는 1,033 → 1,034 버퍼로 줄이지 못해 두지 않았다. visibility map이 갱신되지 않아 연결을 heap에서 읽으면 1,330·1,698 버퍼가 된다.
+
+### RP-47 태그 조건
+
+2026-12 검토에서 RP-47 검색의 태그 조건을 바꿨다([Content Repository 기본값 4](../../docs/repositories/content-repositories.md#저장소-기본값)). 이전 조건은 항목마다 그 파일의 연결을 세는 상관 하위 쿼리였다. Mount의 모든 항목에서 `ux_tags_public_id`와 `ux_file_tags_file_tag_live`를 다시 찾았고, 태그로 파일을 모으는 `idx_file_tags_tag_mount_file`은 쓰지 않았다. 지금은 Tag 내부 ID를 먼저 읽고, 그 ID로 `idx_file_tags_tag_mount_file`을 읽어 모은 파일의 항목만 남긴다. 요청한 Tag가 하나라도 없으면 두 번째 쿼리를 보내지 않는다.
+
+Mount 1(파일 15만 개)에서 50개를 읽었다. 워밍업 1회 뒤 5회 실행한 서버 시간 중앙값과 그 실행의 공유 버퍼 hit이며(read는 모두 0), 변경 후는 두 문장의 합이다.
+
+| 검색 | 변경 전 → 후 (ms) | 버퍼 전 → 후 |
+|---|---:|---:|
+| 연결 19개인 Tag | 430.275 → 0.278 | 1,053,852 → 160 |
+| 같은 Tag, Mount 2개(CT-04) | 595.041 → 0.294 | 1,407,544 → 184 |
+| 연결 2.2만 개인 Tag | 535.07 → 42.976 | 1,164,287 → 4,182 |
+| 두 Tag(2.2만·1.1만 개) | 722.48 → 23.035 | 1,693,056 → 13,097 |
+| 검색어 `123`과 2.2만 개 Tag | 31.253 → 21.918 | 13,515 → 4,182 |
+| 2.2만 개 Tag와 `DELETED` Tag(빈 페이지) | 587.387 → 0.03 | 1,225,863 → 5 |
+
+Tag가 하나면 `HAVING` 없이 `link.tag_id = @tag_id`만 둔다. 다른 두 안은 psql로 쟀다.
+
+- Tag 조인과 `GROUP BY`·`HAVING`을 한 문장에 두는 안은 `HAVING`을 통과할 행 수를 추정하지 못했다. 그래서 2.2만 개 Tag에서도 파일마다 항목을 따로 찾아 176,999 버퍼를 읽었다. 검색어와 함께 쓰면 이전 조건보다 많은 89,331 버퍼였다.
+- Tag마다 `IN` 하위 쿼리를 두는 안은 두 Tag에서 5,156 버퍼로 가장 적었다. 하지만 Tag 10개에서 계획에만 32 ms가 들었다.
+
+2.2만 개 Tag의 `SEQ_SCAN_LARGE`는 이 seed에서 Mount 1이 `directory_entries`의 75%라서 순차 스캔이 싸다고 본 계획이다. 해시 조인 뒤 정렬한 51행에만 `files`를 붙인다.
 
 ## 시나리오 작성
 

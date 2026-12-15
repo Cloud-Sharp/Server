@@ -94,7 +94,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 ### 성능과 관측
 
 - 목록과 검색은 Space당 항목 100만 건에서 p95 1초 이하여야 한다(기획서 12.1). P2-08의 100만 건 벤치마크로 확인하며 1~2자 검색어와 한글 검색어를 포함한다.
-- 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있으며, 제안은 PostgreSQL의 콘텐츠 테이블을 직접 조회하는 것이다. 목록 정렬의 인덱스는 [Content Repository 기본값 2·3](../repositories/content-repositories.md#저장소-기본값)에서 정했다. 부분 문자열 검색의 인덱스와 쿼리 계획은 그 문서의 [정할 것](../repositories/content-repositories.md#정할-것)에 남아 있다.
+- 검색 색인 방식은 [추가로 정할 항목](#추가로-정할-항목)에 남아 있으며, 제안은 PostgreSQL의 콘텐츠 테이블을 직접 조회하는 것이다. 목록 정렬의 인덱스는 [Content Repository 기본값 2·3](../repositories/content-repositories.md#저장소-기본값), 태그 조건의 쿼리는 같은 문서의 기본값 4에서 정했다. 부분 문자열 검색의 인덱스와 쿼리 계획은 그 문서의 [정할 것](../repositories/content-repositories.md#정할-것)에 남아 있다.
 - 검색어와 태그 조건은 로그에 남기지 않는다. 유즈케이스 로깅 데코레이터는 입력을 기록하지 않고, HTTP 로그는 query string 원문을 남기지 않는다. 2초 이상 걸린 검색은 느린 요청 Warning으로 남긴다. [로깅 지침](../../.llm/log/logging.md) · [유즈케이스 로깅](../adr/use-case-logging-decorator.md)
 
 ## 오류 계약
