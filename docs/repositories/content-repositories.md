@@ -40,7 +40,8 @@ RP-12·20·30~32·38·40은 다른 문서의 계약을 그대로 쓴다. 링크 
 - **항목.** 폴더는 `FolderEntryReadSnapshot`, 파일은 `files`와 조인해 크기·MIME·검사 상태·격리 해제 시각을 더한 `FileEntryReadSnapshot`이다. 둘 다 내부 ID, Mount ID, PublicId, 부모 PublicId(최상위는 `null`), 표시 이름, 수명 주기, `updated_at`을 담는다. [snapshot](../../src/CloudSharp.Core/Abstractions/Persistence/Contents/ContentEntryReadSnapshot.cs)
   - 분석·태그·접근 상태·미리보기 상태는 담지 않는다. UseCase가 페이지의 파일 ID로 RP-38·40을 한 번씩 읽어 계산한다. 미리보기 규칙을 Infrastructure 쿼리에 두지 않기 위해서다. [Content 항목](../use-cases/content-use-cases.md#항목)
   - 목록 UseCase는 `ParentFolderId`를 읽지 않는다. 이 값은 검색이 조상 사슬을 읽을 때만 쓴다.
-- **cursor와 페이지.** cursor는 정렬 그룹, 정렬 값, PublicId를 담은 저장 계층 위치 토큰이며, 다음 페이지는 그 위치보다 뒤인 행만 읽는다. 요청자·route·조회 조건에 묶어 서명하는 일은 API의 [PageCursor](../../src/CloudSharp.Api/Contracts/Paging/PageCursor.cs)가 맡으므로, 저장소는 토큰 형식과 요청한 정렬에 맞는지만 확인한다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하다. RP-43처럼 `limit + 1`번째 행이 있을 때만 다음 cursor를 발급한다. 토큰 형식은 [기본값 1](#저장소-기본값)이다.
+- **cursor와 페이지.** cursor는 정렬 종류, 정렬 그룹, 정렬 값, PublicId를 담은 저장 계층 위치 토큰이며, 다음 페이지는 그 위치보다 뒤인 행만 읽는다. 요청자·route·조회 조건에 묶어 서명하는 일은 API의 [PageCursor](../../src/CloudSharp.Api/Contracts/Paging/PageCursor.cs)가 맡으므로, 저장소는 토큰 형식과 요청한 정렬에 맞는지만 확인한다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하다.
+  - 유형 필터는 토큰에 담지 않으므로, 토큰의 그룹이 요청한 유형과 달라도 `CURSOR_INVALID`가 아니라 위치로 해석한다. `type=FILE`에 폴더 그룹 토큰을 넘기면 파일 그룹의 처음부터 읽는다. 폴더 그룹이 방향과 관계없이 먼저이므로, `type=FOLDER`에 파일 그룹 토큰을 넘기면 그 위치 뒤에 폴더가 없어 빈 페이지다. RP-43처럼 `limit + 1`번째 행이 있을 때만 다음 cursor를 발급한다. 토큰 형식은 [기본값 1](#저장소-기본값)이다.
 - **부모 확인과 경합.** 부모 폴더의 존재·소속·상태는 CT-02가 RP-30으로, SH-09가 링크 접근 조회나 RP-30·31로 먼저 확인하며 저장소는 다시 보지 않는다. 확인과 목록 조회 사이에 휴지통 요청이 끼어들어도 이미 확인한 한 페이지를 보여 줄 뿐이며, 다음 페이지를 요청할 때 다시 확인한다.
 
 ## 검색 (RP-47)
@@ -58,7 +59,7 @@ RP-12·20·30~32·38·40은 다른 문서의 계약을 그대로 쓴다. 링크 
   - `NAME`·`SIZE`·`UPDATED_AT`은 [목록](#목록-rp-4546)과 같은 순서다. 검색에는 여러 위치의 항목이 섞이므로 비교 이름이 같은 항목이 생기며, 이때 PublicId로 순서를 정한다.
   - CT-04도 Mount를 구분하지 않고 하나의 순서로 정렬한다. PublicId는 Mount가 달라도 겹치지 않는다.
 - **항목.** RP-45와 같은 snapshot이다. 부모가 있는 항목은 `ParentFolderId`(부모 폴더 내부 ID)와 `ParentFolderPublicId`를 함께 담고, 최상위 항목은 둘 다 `null`이다. UseCase는 페이지의 부모 ID 집합으로 RP-32를 한 번 부르고, 사슬이 없거나 사슬의 첫 폴더가 `ParentFolderPublicId`와 다르면 요청 전체를 404로 끝낸다. 그래서 두 값은 같은 부모 폴더를 가리켜야 한다. [검색 페이지 조립](../../src/CloudSharp.Core/UseCases/Contents/Searches/ContentSearchPageReader.cs)
-- **cursor와 페이지.** 목록과 같은 위치 토큰과 발급 규칙을 쓴다. `RELEVANCE`는 정렬 그룹 대신 일치 단계를 담는다.
+- **cursor와 페이지.** 목록과 같은 위치 토큰과 발급 규칙을 쓴다. `NAME`·`SIZE`·`UPDATED_AT`에서 그룹과 유형 필터가 다른 토큰도 목록과 같이 위치로 해석한다. `RELEVANCE`는 정렬 그룹 대신 일치 단계를 담는다. `RELEVANCE`와 `UPDATED_AT` 토큰은 값이 모두 `updated_at`이므로 토큰의 정렬 종류로 구분한다.
 
 ## 트랜잭션과 일관성
 
@@ -87,7 +88,7 @@ Content 유즈케이스와 `.llm` 설계가 정하지 않아 이 문서에서 �
 
 | # | 항목 | 결정 | 고르지 않은 대안 |
 |---|---|---|---|
-| 1 | cursor 토큰 형식 | RP-45~47이 함께 쓰는 Content 전용 위치 토큰을 `Repositories/Contents/`에 둔다. 버전, 정렬 그룹이나 일치 단계, 정렬 값(비교 이름·크기·`updated_at` 중 정렬에 맞는 하나), PublicId를 담는다. 그룹과 값의 종류가 요청한 정렬과 맞지 않으면 `CURSOR_INVALID`다. 공용 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)는 그대로 둔다. 한 도메인만 쓰는 helper는 그 도메인 폴더에 두는 저장소 규칙과 같다. | `KeysetCursor`를 그룹과 여러 값 종류로 넓힌다. 정렬 시각과 PublicId만 쓰는 다른 목록 reader의 형식 검사와 테스트까지 함께 바뀐다. |
+| 1 | cursor 토큰 형식 | RP-45~47이 함께 쓰는 Content 전용 위치 토큰을 `Repositories/Contents/`에 둔다. 버전, 정렬 종류(`NAME`·`SIZE`·`UPDATED_AT`·`RELEVANCE`), 정렬 그룹이나 일치 단계, 정렬 값(비교 이름·크기·`updated_at` 중 정렬에 맞는 하나), PublicId를 담는다. 정렬 종류가 요청한 정렬과 다르거나, 그룹·단계와 값의 종류가 정렬 종류와 맞지 않으면 `CURSOR_INVALID`다. 폴더 그룹의 `NAME`·`SIZE` 토큰이나 `RELEVANCE`·`UPDATED_AT` 토큰처럼 값의 종류가 같은 토큰도 정렬 종류로 구분한다. 방향과 유형 필터는 담지 않는다. 공용 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)는 그대로 둔다. 한 도메인만 쓰는 helper는 그 도메인 폴더에 두는 저장소 규칙과 같다. | (a) `KeysetCursor`를 그룹과 여러 값 종류로 넓힌다. 정렬 시각과 PublicId만 쓰는 다른 목록 reader의 형식 검사와 테스트까지 함께 바뀐다. (b) 정렬 종류 없이 값의 종류로만 정렬을 구분한다. 폴더 그룹의 `NAME`·`SIZE` 토큰과 `RELEVANCE`·`UPDATED_AT` 토큰을 구분하지 못한다. |
 | 2 | `UPDATED_AT` 목록 인덱스 | `directory_entries`에 `idx_entries_mount_parent_updated` `(mount_id, parent_folder_id, entry_type, updated_at, public_id)` 부분 인덱스를 `ux_entries_parent_name_live`와 같은 수명 주기 조건으로 둔다. 기본 정렬이 `UPDATED_AT`이라 대부분의 첫 페이지가 이 순서다. 파일의 검사 판정·태그 변경 때 `updated_at`을 갱신하면 HOT 갱신이 되지 못해 다른 인덱스까지 다시 쓴다. `NAME`은 기존 `idx_entries_mount_parent_live`를 쓴다. | 인덱스 없이 그 위치의 항목을 모두 읽어 정렬한다. 쓰기 비용은 없지만, 큰 폴더에서는 첫 페이지마다 위치 전체를 정렬한다. |
 | 3 | `SIZE` 정렬 | 새 인덱스 없이 그 위치의 파일을 `files`와 조인해 크기순으로 정렬한다. 비용이 그 위치의 파일 수에 비례하므로 P2-08 벤치마크로 확인하고, 목표를 넘으면 크기를 `directory_entries`에 복제해 인덱스를 둔다. 파일 크기는 생성 후 바뀌지 않아 복제 값이 어긋날 일이 없다. | (a) 처음부터 크기를 복제하고 인덱스를 둔다. 폴더 행에는 쓰지 않는 열과 쓰기 비용이 생긴다. (b) `files`에 부모 폴더를 복제한다. 이동할 때마다 함께 바꿔야 한다. |
 
@@ -115,7 +116,7 @@ PostgreSQL 통합 테스트로 다음을 확인한다.
 
 - **목록 범위·상태.** 다른 Space·Mount·위치의 항목은 나오지 않으며, 최상위(`null`)와 폴더 하위는 서로 다른 위치다. RP-45는 `ACTIVE`·`TRASHING`·`RESTORING`을, RP-46은 `ACTIVE`만 반환하고, 둘 다 `TRASHED`·`PURGING`·`PURGED`는 반환하지 않는다. 조상이 `TRASHING`이어도 `ACTIVE` 항목은 나온다. 다른 Mount의 폴더 ID로 조회하면 빈 페이지다.
 - **목록 정렬.** 세 정렬과 두 방향 모두 `type=ALL`에서 폴더 그룹이 먼저다. `SIZE`에서 폴더는 이름순이다. 같은 `updated_at`·크기는 PublicId에 같은 방향을 적용한다. `type`이 `FILE`·`FOLDER`이면 그 유형만 나온다.
-- **cursor.** 동률과 그룹 경계를 지나는 페이지에서도 누락과 중복이 없고, 마지막 페이지의 `NextCursor`는 `null`이다. 페이지 사이에 항목을 추가·삭제하거나 이름을 바꿔도 다음 페이지를 읽는다. 형식이 틀린 cursor와 다른 정렬의 cursor는 `CURSOR_INVALID`다. RP-46은 숨긴 항목이 끼어 있어도 페이지를 한도까지 채운다.
+- **cursor.** 동률과 그룹 경계를 지나는 페이지에서도 누락과 중복이 없고, 마지막 페이지의 `NextCursor`는 `null`이다. 페이지 사이에 항목을 추가·삭제하거나 이름을 바꿔도 다음 페이지를 읽는다. 형식이 틀린 cursor와 다른 정렬의 cursor는 값의 종류가 같아도 `CURSOR_INVALID`다. 그룹이 유형 필터와 다른 cursor는 위치로 해석해, `FILE`에서는 파일의 처음부터 읽고 `FOLDER`에서는 빈 페이지다. RP-46은 숨긴 항목이 끼어 있어도 페이지를 한도까지 채운다.
 - **항목.** 파일 snapshot은 크기, MIME, 검사 상태, 격리 해제 시각을 그대로 담는다. 폴더·파일 모두 부모 PublicId(최상위는 `null`)와 `updated_at`을 담는다.
 - **검색 범위.** Mount 집합 밖의 Mount와 다른 Space에 있는 같은 이름의 항목은 나오지 않는다. 여러 Mount의 항목을 하나의 순서로 반환한다.
 - **일치.** 대소문자만 다른 검색어, 순서를 바꾼 여러 검색어, 글자 그대로 비교하는 `%`·`_`·escape 문자, 확장자 검색을 확인한다. MIME 형식처럼 이름 밖의 값과만 맞는 항목은 나오지 않는다.

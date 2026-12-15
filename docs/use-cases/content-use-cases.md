@@ -22,7 +22,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 목록에는 그 위치의 이름을 점유한 항목, 즉 DB 이름 유일성 인덱스가 다루는 `ACTIVE`·`TRASHING`·`RESTORING` 항목이 나온다. 검색 열에서 기본값 `ACTIVE`는 API 설계를 따르고, `TRASHING`만 더 허용하며 `TRASHED`를 휴지통 목록에 맡기는 것은 [기본값 3](#검색-기본값)에서 정했다. 복원 중인 `RESTORING`은 잠깐이므로 검색하지 않는다([Trash 기본값 4](trash-use-cases.md#휴지통-기본값)).
 
 - **읽기 전용.** 트랜잭션과 잠금을 쓰지 않으며 응답에 ETag나 항목 버전을 담지 않는다. 항목을 바꾸려면 상세(FD-02·FL-01)로 ETag를 받는다.
-- **페이지.** [공통 cursor 계약](../../.llm/api/common-contract.md#7-cursor-pagination)을 따른다. `limit`은 기본 50, 1~100이고 페이지마다 바꿀 수 있다. 다음 항목이 없으면 `nextCursor`는 null이며 전체 개수는 주지 않는다. 저장 계층은 정렬 그룹(또는 일치 단계)·정렬 값·PublicId를 담은 위치 토큰을 만든다. API의 `PageCursor`가 이 토큰을 요청자·route와, `cursor`·`limit`을 뺀 조회 조건에 묶어 서명한다. 다른 조건에 재사용하면 400 `CURSOR_INVALID`다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하며 keyset 기준으로 이어서 읽는다.
+- **페이지.** [공통 cursor 계약](../../.llm/api/common-contract.md#7-cursor-pagination)을 따른다. `limit`은 기본 50, 1~100이고 페이지마다 바꿀 수 있다. 다음 항목이 없으면 `nextCursor`는 null이며 전체 개수는 주지 않는다. 저장 계층은 정렬 종류·정렬 그룹(또는 일치 단계)·정렬 값·PublicId를 담은 위치 토큰을 만든다. API의 `PageCursor`가 이 토큰을 요청자·route와, `cursor`·`limit`을 뺀 조회 조건에 묶어 서명한다. 다른 조건에 재사용하면 400 `CURSOR_INVALID`다. 페이지 사이에 항목이 추가·삭제되거나 이름이 바뀌어도 cursor는 유효하며 keyset 기준으로 이어서 읽는다.
 - **최신 권한.** 페이지마다 필터가 최신 권한을 다시 평가한다. CT-04는 읽을 수 있는 Mount 집합도 페이지마다 다시 계산한다. 권한을 잃은 Mount의 항목은 다음 페이지부터 빠지고, 새로 읽을 수 있게 된 Mount의 항목은 cursor 위치 뒤의 것만 나온다.
 
 ## 유즈케이스 목록

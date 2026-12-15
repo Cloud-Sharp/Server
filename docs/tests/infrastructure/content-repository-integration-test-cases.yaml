@@ -1,0 +1,326 @@
+# 유즈케이스 근거는 docs/use-cases/content-use-cases.md(CT-01~04)와 docs/use-cases/share-link-use-cases.md(SH-09)다.
+# RP-45~47은 구현 전이므로 Content Repository 설계와 Core 포트를 기준으로 한다. 공통 조회 오류는 docs/repositories/persistence-repositories.md를 따른다.
+# 케이스와 입력 변형마다 현재 EF 모델로 만든 PostgreSQL 데이터를 격리한다. FK 참조 행과 files·folders 행을 함께 저장한다.
+# 시각은 마이크로초 단위 UTC다. 상태에 맞춰 trashed_at·purged_at을 두고 created_at ≤ trashed_at ≤ purged_at ≤ updated_at을 지킨다.
+# 별도 지정이 없으면 Space S의 Mount M, ACTIVE 항목, type ALL, cursor null, limit 50으로 호출한다. 목록 기본 정렬은 UPDATED_AT 내림차순이다.
+# A와 B는 독립 scope와 연결을 쓴다. 포트는 트랜잭션 없이 호출하고 경합에는 시간 상한을 둔다.
+# 빈 페이지도 성공한 ContentEntryReadPage다. Items는 비어 있고 NextCursor는 null이다.
+# 순회는 직전 페이지의 NextCursor를 그대로 넘긴다. 다음 항목이 있을 때만 토큰이 있고 마지막 페이지에서는 null이다.
+# 토큰은 저장 계층의 위치다. 요청자·경로·조회 조건에 대한 서명 검증은 API의 PageCursor가 맡는다.
+# Space당 100만 건에서 목록·검색(1~2자와 한글 검색어 포함)의 p95 1초 이하 목표는 P2-08 벤치마크에서 검증한다.
+contracts:
+  - repository_id: RP-45
+    entrypoint: IContentChildrenReader.ReadAsync
+    provider: PostgreSQL
+    use_case: [CT-01, CT-02]
+    source: docs/repositories/content-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentChildrenReader.cs
+    cases:
+      - id: RP-45-DB-01
+        given: >-
+          M 최상위에 폴더 P와 파일 F, P 아래에 폴더 Q와 파일 G, Q 아래에 파일 H가 있다.
+          S의 다른 Mount N과 다른 Space의 Mount에도 같은 이름의 트리를 둔다.
+        when: >-
+          S와 M에서 parentFolderId에 null, P의 내부 ID, N에 있는 폴더의 내부 ID, 없는 ID를 각각 넘긴다.
+          다른 Space ID와 M을 조합해 최상위와 P 아래도 조회한다.
+        then:
+          - 최상위에는 [P, F]만, P 아래에는 [Q, G]만 나온다. ParentFolderPublicId는 각각 null과 P의 PublicId다.
+          - 다른 Mount의 부모, 없는 부모, Space가 맞지 않는 호출은 모두 빈 페이지를 반환한다.
+      - id: RP-45-DB-02
+        given: >-
+          폴더 P 바로 아래에 ACTIVE·TRASHING·RESTORING·TRASHED·PURGING·PURGED마다 이름이 다른 폴더와 파일을 하나씩 둔다.
+          P가 ACTIVE인 경우, P가 TRASHING인 경우, P는 ACTIVE이고 그 부모가 TRASHING인 경우를 준비한다.
+        when: P의 내부 ID로 ALL, FOLDER, FILE을 각각 limit 3으로 순회한다.
+        then:
+          - 세 변형 모두 ACTIVE·TRASHING·RESTORING만 원래 상태로 나온다. ALL은 6개, FOLDER와 FILE은 해당 유형 3개씩이다.
+          - ALL은 두 페이지, 단일 유형은 한 페이지다. TRASHED·PURGING·PURGED는 Items와 다음 페이지 판정에서 빠진다.
+      - id: RP-45-DB-03
+        given: >-
+          P 아래에 폴더 Docs와 파일 Photo.jpg·Empty를 두고 각 항목의 created_at과 updated_at을 다르게 한다.
+          Photo.jpg는 4294967296바이트, image/jpeg, MALICIOUS이며 생성과 수정 사이에 격리를 해제했다.
+          Empty는 0바이트, SKIPPED이며 MIME과 해제 시각이 null이다.
+        when: P 아래를 조회하고 독립 연결에서 directory_entries와 files의 저장값을 읽는다.
+        then:
+          - Docs는 FolderEntryReadSnapshot이고 두 파일은 FileEntryReadSnapshot이다. 모두 ParentFolderPublicId가 P의 PublicId다.
+          - Id, MountId, PublicId, Name, LifecycleStatus, UpdatedAt은 각 directory_entries 행과 일치한다. Name은 표시 이름이다.
+          - SizeBytes, MimeType, ScanStatus, MalwareReleasedAt은 null을 포함해 해당 files 행과 일치한다.
+          - ParentFolderId는 검색만 쓰는 값이라 목록의 계약이 아니므로 검증하지 않는다.
+      - id: RP-45-DB-04
+        given: >-
+          한 위치에 폴더 D1·D2(alphaDoc·ZuluDoc)와 파일 F1~F4(ableDoc·BirdDoc·cedarDoc·DoveDoc)를 둔다.
+          파일 크기는 차례로 0, 9, 9, 4294967296바이트다. updated_at은 D1·D2·F1·F4가 t이고 F3는 1마이크로초 전, F2는 1마이크로초 후다.
+          PublicId는 D2 < D1, F4 < F3 < F2 < F1이고 내부 ID는 각 그룹에서 그 역순이다.
+        when: >-
+          최상위와 P 아래를 각각 준비한다. NAME·SIZE·UPDATED_AT 양방향에서 ALL은 limit 1·2·3으로,
+          FOLDER와 FILE은 limit 1로 끝까지 순회한다.
+        then:
+          - NAME 오름차순은 [D1, D2, F1, F2, F3, F4], 내림차순은 [D2, D1, F4, F3, F2, F1]이다.
+          - SIZE 오름차순은 [D1, D2, F1, F3, F2, F4], 내림차순은 [D2, D1, F4, F2, F3, F1]이다.
+          - UPDATED_AT 오름차순은 [D2, D1, F3, F4, F1, F2], 내림차순은 [D1, D2, F2, F1, F4, F3]이다.
+          - 단일 유형은 위 순서에서 그 유형만 남긴 결과다. 동점과 폴더·파일 경계에서도 매 페이지가 한도까지 차고 누락·중복이 없다.
+      - id: RP-45-DB-05
+        given: limit 1과 100 각각에 대해 P 아래에 파일을 0개, limit개, limit + 1개 둔다. P 아래에 폴더와 TRASHED 파일도 둔다.
+        when: FILE로 첫 페이지를 읽고 NextCursor가 있으면 다음 페이지를 읽는다.
+        then:
+          - 0개면 빈 페이지다. 정확히 limit개면 모두 한 페이지에 나오고 NextCursor는 null이다.
+          - limit + 1개면 첫 페이지에 limit개와 NextCursor가 있고 둘째 페이지에는 남은 한 개만 나오며 NextCursor는 null이다.
+      - id: RP-45-DB-06
+        given: M 최상위의 파일은 Able·Bird·Dove·Wolf다. A가 NAME 오름차순, limit 2로 Able·Bird를 읽었다.
+        when: >-
+          B가 기준 행 Bird의 files·directory_entries 행을 지우거나 이름을 Zebra로 바꾸는 두 변형을 둔다. 두 경우 모두 Dove를 Ant로 바꾸고
+          Bee와 Cat을 추가해 커밋한다. A가 기존 NextCursor로 limit을 3으로 바꿔 이어 읽는다.
+        then:
+          - 비교 이름 BIRD 뒤부터 읽는다. 삭제한 경우 [Cat, Wolf], 이름을 바꾼 경우 [Cat, Wolf, Zebra]가 나오고 NextCursor는 null이다.
+          - 앞쪽으로 이동한 Ant와 새로 추가된 Bee는 나오지 않는다.
+      - id: RP-45-DB-07
+        given: P 아래에 폴더 두 개와 파일 두 개가 있다. 세 정렬에서 limit 1로 폴더와 파일을 끝점으로 하는 토큰을 각각 얻는다.
+        when: >-
+          해석할 수 없는 문자열, 지원하지 않는 버전, 알 수 없는 정렬 종류나 그룹, 정렬 종류·그룹·정렬 값·PublicId 중 하나가 빠진 토큰을 각각 넘긴다.
+          파일의 SIZE 토큰을 NAME에, NAME 토큰을 UPDATED_AT에, UPDATED_AT 토큰을 SIZE에 넘긴다.
+          값의 종류가 같은 폴더 그룹의 NAME 토큰을 SIZE에, SIZE 토큰을 NAME에 넘긴다.
+          SIZE에서 폴더 그룹에 바이트 수를, 파일 그룹에 비교 이름을 넣은 토큰도 각각 넘긴다.
+        then:
+          - 모두 CURSOR_INVALID를 반환한다. 빈 페이지나 첫 페이지를 반환하지 않는다.
+          - 폴더 그룹의 NAME·SIZE 토큰은 값이 같아도 토큰의 정렬 종류로 거부한다.
+      - id: RP-45-DB-08
+        given: A가 트랜잭션에서 P 아래의 파일 Old의 이름·비교 이름·수정 시각을 바꾼 뒤 커밋을 보류한다.
+        when: B가 P 아래를 읽는다. A가 커밋한 뒤 B가 같은 scope에서 첫 페이지를 다시 읽는다.
+        then:
+          - 첫 호출은 A의 커밋 전에 끝난다. 첫 스냅샷은 Old와 이전 수정 시각을 유지하고 두 번째에는 새 이름과 시각이 담긴다.
+          - B의 ChangeTracker에 조회한 항목이 남지 않는다.
+      - id: RP-45-DB-09
+        given: M 최상위에 파일이 있다. A가 트랜잭션에서 directory_entries 테이블에 ACCESS EXCLUSIVE 잠금을 잡는다.
+        when: >-
+          B가 최상위를 조회하고 관찰 연결에서 pg_blocking_pids로 B의 대기를 확인한다.
+          한 변형에서는 B의 CancellationToken을 취소하고 다른 변형에서는 B의 테스트용 PostgreSQL 세션을 종료한다.
+        then:
+          - 취소 시 OperationCanceledException이 전파된다. 세션 종료 시 DEPENDENCY_UNAVAILABLE을 반환한다.
+      - id: RP-45-DB-10
+        given: >-
+          전용 DB에서 file_scan_status_t에 CLR FileScanStatus에 없는 라벨을 추가하고 커밋한다.
+          M 최상위에 그 라벨을 scan_status로 갖는 ACTIVE 파일을 저장한다.
+        when: M 최상위를 조회한다.
+        then:
+          - 검사 상태 변환 예외가 호출자에게 전파된다. 해당 파일을 누락하거나 DEPENDENCY_UNAVAILABLE로 바꾸지 않는다.
+      - id: RP-45-DB-11
+        given: >-
+          P 아래에 폴더 D1·D2와 파일 F1·F2가 있다. NAME 오름차순과 내림차순 각각에서 ALL, limit 1로 순회해
+          첫 폴더 페이지의 폴더 그룹 토큰과 첫 파일 페이지의 파일 그룹 토큰을 얻는다.
+        when: 같은 정렬과 방향에서 폴더 그룹 토큰을 FILE에, 파일 그룹 토큰을 FOLDER에 넘긴다.
+        then:
+          - CURSOR_INVALID가 아니다. 토큰의 그룹은 위치로 해석한다.
+          - FILE은 파일 그룹의 처음부터 읽어 오름차순은 [F1, F2], 내림차순은 [F2, F1]을 반환하고 NextCursor는 null이다.
+          - FOLDER는 그 위치 뒤에 폴더가 없으므로 빈 페이지이며 NextCursor는 null이다.
+
+  - repository_id: RP-46
+    entrypoint: IActiveContentChildrenReader.ReadActiveAsync
+    provider: PostgreSQL
+    use_case: [SH-09]
+    source: docs/repositories/content-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Contents/IActiveContentChildrenReader.cs
+    notes:
+      - SH-09가 공유 범위와 폴더 상태를 먼저 확인한다. 포트에는 공유 root 또는 그 하위 폴더의 내부 ID를 넘긴다.
+    cases:
+      - id: RP-46-DB-01
+        given: >-
+          M 최상위에 공유 폴더 R과 파일 F, R 아래에 폴더 P와 파일 G, P 아래에 폴더 Q와 파일 H가 있다.
+          S의 다른 Mount N과 다른 Space의 Mount에도 같은 트리를 둔다.
+        when: S와 M에서 R, P, N의 폴더, 없는 폴더의 내부 ID로 각각 조회한다. 다른 Space ID와 M으로 R 아래도 읽는다.
+        then:
+          - R에서는 [P, G], P에서는 [Q, H]만 반환한다. 각 항목의 ParentFolderPublicId는 조회한 폴더의 PublicId다.
+          - 다른 Mount의 부모, 없는 부모, Space가 맞지 않는 호출은 모두 빈 페이지를 반환한다.
+      - id: RP-46-DB-02
+        given: >-
+          R 아래에 이름순으로 폴더 D1~D3와 파일 F1~F5가 있다. D2·F2·F3·F4만 ACTIVE이고 D1·F1은 TRASHING, D3·F5는 RESTORING이다.
+          TRASHED·PURGING·PURGED인 폴더와 파일도 둔다.
+        when: NAME 오름차순, limit 2로 순회한다. ACTIVE 항목이 하나도 없는 변형도 읽는다.
+        then:
+          - 첫 페이지는 [D2, F2]와 NextCursor를, 둘째는 [F3, F4]와 null을 반환한다. 숨긴 항목은 한도와 다음 페이지 판정에서 빠진다.
+          - ACTIVE 항목이 없으면 첫 호출이 빈 페이지를 반환한다.
+      - id: RP-46-DB-03
+        given: >-
+          RP-45-DB-03의 P 아래에 격리를 해제하지 않은 MALICIOUS 파일 Blocked도 둔다.
+          SH-09의 확인 직후 P 또는 P의 조상이 TRASHING으로 바뀌고 자식은 모두 ACTIVE인 경우를 각각 준비한다.
+        when: P의 내부 ID로 ReadActiveAsync를 호출한다.
+        then:
+          - Docs·Photo.jpg·Empty의 스냅샷 타입과 필드는 RP-45-DB-03의 기대값과 일치한다.
+          - Blocked도 FileEntryReadSnapshot으로 나오며 ScanStatus는 MALICIOUS, MalwareReleasedAt은 null이다.
+      - id: RP-46-DB-04
+        given: 공유 폴더 R 아래에 RP-45-DB-04의 여섯 항목을 같은 정렬 값과 PublicId 순서로 저장한다.
+        when: R에서 NAME·SIZE·UPDATED_AT 양방향으로 ALL은 limit 1·2·3, FOLDER와 FILE은 limit 1로 순회한다.
+        then:
+          - 유형별 결과는 RP-45-DB-04의 여섯 순서와 일치한다. 동점과 그룹 경계에서 누락·중복이 없고 마지막 NextCursor만 null이다.
+      - id: RP-46-DB-05
+        given: R 아래에 ACTIVE 파일 Able·Bird·Dove·Wolf가 있다. A가 NAME 오름차순, limit 2로 Able·Bird를 읽었다.
+        when: B가 Bird를 TRASHING으로 바꾸고 Dove를 Ant로 바꾼 뒤 Bee와 Cat을 추가해 커밋한다. A가 기존 NextCursor로 이어 읽는다.
+        then:
+          - 기준 행이 숨겨져도 [Cat, Wolf]를 반환하고 NextCursor는 null이다. 첫 페이지의 Bird는 ACTIVE로 남는다.
+      - id: RP-46-DB-06
+        given: R 아래에 RP-45-DB-07과 같이 폴더와 파일을 두고 ReadActiveAsync로 유효한 토큰을 얻는다.
+        when: RP-45-DB-07의 형식 오류와 정렬 불일치 입력을 각각 R에 넘긴다.
+        then:
+          - 모든 호출이 CURSOR_INVALID를 반환한다.
+      - id: RP-46-DB-07
+        given: A가 트랜잭션에서 R 아래의 유일한 ACTIVE 파일 F를 TRASHING으로 바꾼 뒤 커밋을 보류한다.
+        when: B가 R 아래를 읽는다. A가 커밋한 뒤 B가 같은 scope에서 첫 페이지를 다시 읽는다.
+        then:
+          - 첫 호출은 커밋 전에 끝나고 ACTIVE인 F를 반환한다. 재조회는 빈 페이지이며 첫 스냅샷의 상태는 그대로다.
+          - B의 ChangeTracker에 조회한 항목이 남지 않는다.
+      - id: RP-46-DB-08
+        given: R 아래에 ACTIVE 파일이 있다. A가 RP-45-DB-09처럼 directory_entries 테이블을 잠근다.
+        when: B가 R 아래를 조회한다. RP-45-DB-09와 같이 대기를 확인한 뒤 호출 취소와 테스트 세션 종료를 각각 수행한다.
+        then:
+          - 취소 시 OperationCanceledException이 전파된다. 세션 종료 시 DEPENDENCY_UNAVAILABLE을 반환한다.
+      - id: RP-46-DB-09
+        given: 전용 DB의 R 아래에 RP-45-DB-10과 같이 변환할 수 없는 검사 상태의 ACTIVE 파일을 둔다.
+        when: R의 내부 ID로 ReadActiveAsync를 호출한다.
+        then:
+          - 검사 상태 변환 예외가 호출자에게 전파된다.
+      - id: RP-46-DB-10
+        given: >-
+          R 아래에 ACTIVE 폴더 D1·D2와 ACTIVE 파일 F1·F2, TRASHING 파일 F0을 둔다. 이름순은 D1 < D2 < F0 < F1 < F2다.
+          RP-45-DB-11과 같이 ReadActiveAsync로 폴더 그룹 토큰과 파일 그룹 토큰을 얻는다.
+        when: 같은 정렬과 방향에서 폴더 그룹 토큰을 FILE에, 파일 그룹 토큰을 FOLDER에 넘긴다.
+        then:
+          - FILE은 F0을 건너뛰고 파일 그룹의 처음부터 오름차순 [F1, F2], 내림차순 [F2, F1]을 반환한다.
+          - FOLDER는 빈 페이지이며 NextCursor는 null이다. 두 호출 모두 CURSOR_INVALID가 아니다.
+
+  - repository_id: RP-47
+    entrypoint: IContentSearchReader.ReadAsync
+    provider: PostgreSQL
+    use_case: [CT-03, CT-04]
+    source: docs/repositories/content-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Contents/IContentSearchReader.cs
+    notes:
+      - q는 Core에서 trim과 ToUpperInvariant를 적용한 NormalizedText와 이를 공백으로 나눈 Terms로 전달한다. q가 없으면 null과 빈 배열이다.
+      - TagPublicIds는 중복 없는 PublicId 배열이다. q가 있으면 기본 정렬은 RELEVANCE이고 태그만 있으면 UPDATED_AT 내림차순이다.
+      - CT-04가 페이지마다 읽을 수 있는 Mount를 정한다. 포트에는 하나 이상의 Mount 내부 ID를 넘긴다.
+    cases:
+      - id: RP-47-DB-01
+        given: >-
+          S의 Mount M·N·H와 다른 Space의 Mount X에 같은 이름 Report인 파일을 하나씩 둔다.
+          updated_at은 X, H, N, M 순으로 최신이다. N은 ARCHIVED다.
+          H와 X의 최상위에는 M의 파일보다 오래된 파일 Report2도 하나씩 둔다.
+        when: S에서 q=report, UPDATED_AT 내림차순, limit 1로 {M}, {M, N}, {M, N, X}, {X}를 각각 끝까지 검색한다.
+        then:
+          - 집합이 {M}이면 M의 파일 하나만, {M, N}과 {M, N, X}이면 N의 파일 다음에 M의 파일을 반환한다. 각 MountId가 저장 행과 일치한다.
+          - H와 X의 파일은 페이지에 나오지 않는다. M의 파일을 반환한 마지막 페이지의 NextCursor는 null이다.
+          - "{X}는 빈 페이지다."
+      - id: RP-47-DB-02
+        given: >-
+          M 최상위에 폴더 TopDoc과 파일 RootDoc이 있다. TopDoc 아래에 폴더 P, P 아래에 RP-45-DB-03의 Docs·Photo.jpg·Empty를 둔다.
+          N의 폴더 P2 아래에도 이름이 Docs인 폴더를 둔다. P와 P2의 두 식별자는 서로 다르다.
+        when: S의 M과 N에서 q=doc, q=photo, q=empty를 각각 검색한다.
+        then:
+          - TopDoc과 RootDoc의 ParentFolderId와 ParentFolderPublicId는 모두 null이다.
+          - 두 Docs의 부모 ID 쌍은 각 Mount의 P 또는 P2를 가리킨다. Photo.jpg와 Empty도 P의 내부 ID와 PublicId를 함께 담는다.
+          - 폴더와 파일의 스냅샷 타입 및 공통 필드, 파일의 크기·MIME·검사 상태·해제 시각은 RP-45-DB-03과 같이 저장 행과 일치한다.
+      - id: RP-47-DB-03
+        given: >-
+          TRASHING 조상 아래에 ACTIVE·TRASHING·RESTORING·TRASHED·PURGING·PURGED마다 폴더와 파일을 하나씩 둔다.
+          각 이름은 고유하며 모두 Hit를 포함한다. 조상 이름에는 Hit가 없다.
+        when: M에서 q=hit, limit 1로 LifecycleStatus ACTIVE와 TRASHING 각각에 대해 ALL·FILE·FOLDER를 순회한다.
+        then:
+          - 요청한 상태와 정확히 같은 항목만 나온다. ALL은 두 건, FILE과 FOLDER는 각각 한 건이다.
+          - 조상 상태와 무관하게 ACTIVE 자식도 검색된다. RESTORING·TRASHED·PURGING·PURGED는 두 조건 모두에서 빠진다.
+      - id: RP-47-DB-04
+        given: >-
+          파일 '2026 Q3_보고서.PdF', 'Q3.txt', 'notes.bin'과 폴더 '보고서 xq3z', '보고서'를 둔다.
+          notes.bin의 MIME은 application/pdf이고 이름이 PDF인 Tag가 붙어 있다.
+        when: M에서 'q3 보고서', '보고서 Q3', '.pdf', 'pDf', '서'를 각각 검색한다.
+        then:
+          - 두 단어의 순서를 바꿔도 '2026 Q3_보고서.PdF'와 '보고서 xq3z'만 일치한다. 한 단어만 포함한 항목은 빠진다.
+          - .pdf와 pDf는 확장자가 일치하는 파일만 찾는다. MIME과 태그 이름만 일치하는 notes.bin은 나오지 않는다.
+          - 한 글자 '서'는 보고서가 들어간 파일 하나와 폴더 두 개에 일치한다.
+      - id: RP-47-DB-05
+        given: >-
+          M에 A%B, A_B, A!B, A!%B, AXB, AB, A%라는 이름을 저장한다.
+          역슬래시는 Core가 파일·폴더 이름에 허용하지 않으므로 검색어에만 쓴다.
+        when: M에서 'A%B', 'A_B', 'A!B', 'A!%B', 'A\%B', 'A\_B', 'A\'를 각각 검색한다.
+        then:
+          - 앞의 네 검색어는 각각 같은 이름 하나만 반환한다. %와 _는 와일드카드로 작동하지 않는다.
+          - 역슬래시가 들어간 세 검색어는 모두 빈 페이지다. escape 문자가 사라져 다른 이름이 일치하거나 SQL 오류가 나지 않는다.
+      - id: RP-47-DB-06
+        given: >-
+          S에 ACTIVE Tag U·V·W가 있다. M의 F1에는 U를 사용자가, V를 자동으로 붙였다. file_tags.created_by_user_id는 각각 사용자 ID와 null이다.
+          F1에는 U의 삭제된 과거 연결도 있다. F2에는 U·V·W, F3에는 U만, F4에는 V만 붙어 있다. F5는 U가 남고 V 연결의 deleted_at에 값이 있다.
+          M에 폴더를, N에 U·V가 모두 붙은 F6을 둔다. updated_at은 F1 < F2 < F6이다.
+        when: M에서 q 없이 U와 V의 PublicId로 ALL·FILE·FOLDER를 각각 limit 1로 순회한다.
+        then:
+          - ALL과 FILE은 [F2] → [F1]이다. 두 파일은 한 번씩만 나오고 두 번째 NextCursor는 null이다.
+          - 사용자와 자동 연결이 모두 인정된다. 일부만 붙은 파일과 범위 밖의 F6은 빠지고 FOLDER는 빈 페이지다.
+      - id: RP-47-DB-07
+        given: >-
+          S의 파일 F에 ACTIVE Tag U와 DELETED Tag D가 연결되어 있다. 두 연결 모두 file_tags.deleted_at이 null이다.
+          다른 Space에 U와 이름이 같은 ACTIVE Tag X가 있다. Z는 어느 Space에도 없는 Tag PublicId다.
+        when: M에서 q 없이 U만 지정한 뒤, U에 D, X, Z의 PublicId를 하나씩 더해 각각 검색한다.
+        then:
+          - U만 지정하면 F가 나온다. 나머지 세 호출은 모두 빈 페이지다. 유효하지 않은 조건을 버리고 U만으로 검색하지 않는다.
+      - id: RP-47-DB-08
+        given: >-
+          M에서 Red1·Red2·Blue는 ACTIVE 파일이고 Red3는 TRASHING 파일이다.
+          Red1·Blue·Red3에는 U와 V가, Red2에는 U만 붙어 있다. ACTIVE 폴더 Red4도 둔다.
+        when: M에서 q=red와 U·V를 함께 지정해 ACTIVE와 TRASHING을 각각 검색한다.
+        then:
+          - ACTIVE는 Red1만, TRASHING은 Red3만 반환한다. 두 경우 모두 NextCursor는 null이다.
+      - id: RP-47-DB-09
+        given: >-
+          M에 파일 E(Blue Sky), 폴더 P1(Blue Sky Map), 파일 C1(Sky Blue)을 둔다.
+          N에 파일 P2(Blue Sky Log), 폴더 C2(Blue Big Sky), 파일 C3(xBlue Sky)를 둔다.
+          updated_at은 E < P1 = P2 < C1 < C2 = C3이며 PublicId는 P1 < P2, C2 < C3 < C1이다. 동점의 내부 ID는 그 역순이다.
+        when: >-
+          M과 N에서 q=blue sky, RELEVANCE로 limit 1·2·3 각각을 순회한다.
+          포트의 ContentSearchReadCriteria.Descending은 true와 false로 각각 검증한다.
+        then:
+          - 두 방향 값 모두 전체 순서는 [E, P2, P1, C3, C2, C1]이다. 전체 검색문과 같음, 접두, 나머지 순이며 폴더를 앞세우지 않는다.
+          - limit 2는 [E, P2] → [P1, C3] → [C2, C1]이다. 단계와 동점 경계에서 중복·누락이 없고 마지막 NextCursor만 null이다.
+      - id: RP-47-DB-10
+        given: RP-45-DB-04의 여섯 항목 중 D1·F1·F3는 M에, D2·F2·F4는 N에 둔다. 두 Mount의 부모 폴더 이름에는 Doc이 없다.
+        when: M과 N에서 q=doc, NAME·SIZE·UPDATED_AT 양방향으로 ALL은 limit 1·2·3, FOLDER와 FILE은 limit 1로 순회한다.
+        then:
+          - 두 Mount를 합친 결과가 RP-45-DB-04의 유형별·방향별 순서와 일치한다. 각 항목은 한 번만 나오고 마지막 NextCursor만 null이다.
+      - id: RP-47-DB-11
+        given: >-
+          M의 폴더 P와 Q 아래에 각각 F1(Doc)과 F3(doc), N 최상위에 F2(DOC)를 둔다. P와 Q의 이름에는 Doc이 없다.
+          PublicId는 F1 < F2 < F3, 내부 ID는 그 역순이다. 모두 파일인 경우와 모두 폴더인 경우를 준비한다.
+        when: M과 N에서 q=doc, limit 1로 NAME 양방향을 순회한다. 폴더는 SIZE 양방향으로도 순회한다.
+        then:
+          - normalized_name이 같으므로 오름차순은 F1 → F2 → F3, 내림차순은 F3 → F2 → F1이다. 마지막 NextCursor만 null이다.
+      - id: RP-47-DB-12
+        given: >-
+          M에 ADoc·EDoc, N에 BDoc·DDoc, H에 ABDoc·CDoc 파일이 있다.
+          A가 M과 N에서 q=doc, NAME 오름차순, limit 2로 ADoc·BDoc을 읽었다.
+        when: B가 BDoc을 삭제하고 EDoc을 FDoc으로 바꾼 뒤 M에 BBDoc을 추가해 커밋한다. A가 기존 NextCursor와 새 Mount 집합 {M, H}로 이어 읽는다.
+        then:
+          - 결과는 [CDoc, FDoc]이고 NextCursor는 null이다. N의 DDoc과 기준 위치보다 앞선 ABDoc·BBDoc은 나오지 않는다.
+      - id: RP-47-DB-13
+        given: M에 Doc과 Doc2라는 파일을 둔다. q=doc, limit 1로 RELEVANCE와 UPDATED_AT의 첫 페이지 토큰을 각각 얻는다.
+        when: >-
+          두 정렬의 토큰을 서로 바꿔 넘긴다. 해석할 수 없는 문자열, 미지원 버전, 일치 단계가 0 또는 4인 토큰,
+          정렬 종류·단계·수정 시각·PublicId 중 하나가 빠진 토큰으로도 RELEVANCE를 조회한다.
+        then:
+          - 모두 CURSOR_INVALID를 반환한다. 값이 모두 updated_at이어도 토큰의 정렬 종류로 RELEVANCE와 UPDATED_AT을 구분한다.
+      - id: RP-47-DB-14
+        given: M의 파일 F에 ACTIVE Tag U가 붙어 있다. A가 그 연결의 deleted_at을 갱신하고 커밋을 보류한다.
+        when: B가 U의 PublicId로 검색한다. A가 커밋한 뒤 B가 같은 scope에서 같은 조건으로 다시 검색한다.
+        then:
+          - 첫 검색은 커밋 전에 끝나며 F를 반환한다. 두 번째는 빈 페이지이고 첫 페이지에는 F가 그대로 남는다.
+          - B의 ChangeTracker에 항목이나 태그·연결이 남지 않는다.
+      - id: RP-47-DB-15
+        given: M에 파일 Doc이 있다. A가 RP-45-DB-09처럼 directory_entries 테이블을 잠근다.
+        when: B가 M에서 q=doc으로 검색한다. RP-45-DB-09와 같이 대기를 확인한 뒤 호출 취소와 테스트 세션 종료를 각각 수행한다.
+        then:
+          - 취소 시 OperationCanceledException이 전파된다. 세션 종료 시 DEPENDENCY_UNAVAILABLE을 반환한다.
+      - id: RP-47-DB-16
+        given: 전용 DB의 M에 RP-45-DB-10과 같이 변환할 수 없는 검사 상태의 ACTIVE 파일 Doc을 둔다.
+        when: M에서 q=doc으로 검색한다.
+        then:
+          - 검사 상태 변환 예외가 호출자에게 전파된다.
+      - id: RP-47-DB-17
+        given: >-
+          M에 폴더 ADoc·BDoc과 파일 CDoc·DDoc이 있다. q=doc, NAME 오름차순과 내림차순 각각에서 ALL, limit 1로 순회해
+          첫 폴더 페이지의 폴더 그룹 토큰과 첫 파일 페이지의 파일 그룹 토큰을 얻는다.
+        when: 같은 q와 정렬·방향에서 폴더 그룹 토큰을 FILE에, 파일 그룹 토큰을 FOLDER에 넘긴다.
+        then:
+          - FILE은 파일 그룹의 처음부터 오름차순 [CDoc, DDoc], 내림차순 [DDoc, CDoc]을 반환하고 NextCursor는 null이다.
+          - FOLDER는 빈 페이지이며 NextCursor는 null이다. 두 호출 모두 CURSOR_INVALID가 아니다.
