@@ -393,7 +393,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 
 - **File·Folder.** 생성과 공개 접근은 FL-03(`SHARE`)과 조상 확인을 그대로 쓴다. 공유 링크는 파일·폴더의 버전과 응답을 바꾸지 않는다. 파일·폴더 응답에 공유 여부를 표시할지는 [추가로 정할 항목](#추가로-정할-항목)에 있다. [접근 판정](file-use-cases.md#접근-판정-fl-03)
 - **Trash.** TR-02·03은 링크를 바꾸지 않는다. TR-06 PURGE가 SH-13을 부르고, TR-09는 메타데이터를 지우기 전에 영구 삭제 대상 링크 행을 먼저 지운다(기본값 17). [Trash 경계](trash-use-cases.md#다른-유즈케이스와의-경계)
-- **Content.** SH-09는 CT-01·02의 위치 목록 포트를 `ACTIVE` 항목만 읽도록 넓혀 쓴다(기본값 9). 위치 표시는 공유 root 아래만 담는다. [Content 경계](content-use-cases.md#다른-유즈케이스와의-경계)
+- **Content.** SH-09는 CT-01·02의 위치 목록과 정렬·cursor 계약이 같고 `ACTIVE` 항목만 읽는 별도 포트 `IActiveContentChildrenReader`를 쓴다(기본값 9). 위치 표시는 공유 root 아래만 담는다. [Content 경계](content-use-cases.md#다른-유즈케이스와의-경계)
 - **Download.** 사용자 grant 발급, 스트림의 Range·header·저장소 경로 확인, grant의 저장 형식은 Download 유즈케이스가 맡는다. 이 문서는 subject가 `SHARE_LINK`인 grant의 발급(SH-10)과 스트림의 공유 쪽 검사·집계(SH-11)만 정한다. 공유 grant는 용도·정책 버전·집계 표시를 담는다(기본값 6·12). [DownloadGrant 도메인](../../.llm/domains/download-grant.md)
 - **Space.** Space를 보관해도 링크는 동작한다(기본값 4). `DELETING`이 되면 공개·관리 모두 404이며, 링크 행은 Space 삭제 완료 흐름이 콘텐츠 행보다 먼저 지운다. [Space 삭제 완료](../decisions/follow-up-use-cases.md#유즈케이스)
 - **Mount.** Mount 보관은 생성·정책 변경·다시 활성화만 막는다(기본값 4). 공개 범위(`PRIVATE`)와 권한 덮어쓰기의 변경은 기존 링크에 영향을 주지 않는다(기본값 2).
@@ -446,7 +446,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크를 batch로 지운다(SH-14). TR-09에는 `purgedAt`이 기준 시각 이전인 `PURGED` 항목을 참조하는 링크를 집합 단위로 지우는 메서드를 따로 두며, TR-09가 같은 기준 시각으로 메타데이터 정리보다 먼저 호출한다. |
 | grant 저장 포트 | Download 설계의 grant 저장소에 subject `SHARE_LINK`, 용도, 정책 버전과 집계 표시를 담는다(기본값 6·12). |
 
-`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, `IFileAccessReader`·`IMalwareScanPolicyReader`, `FileSourceAccessPolicy`(FL-03), `IContentChildrenReader`, `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
+`ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, `IFileAccessReader`·`IMalwareScanPolicyReader`, `FileSourceAccessPolicy`(FL-03), `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 공개 탐색의 목록은 CT-01·02와 정렬·cursor 계약이 같고 `ACTIVE` 항목만 읽는 `IActiveContentChildrenReader`로 읽으며, 저장소 계약은 [Content Repository](../repositories/content-repositories.md#저장소-계약)의 RP-46이다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 
@@ -457,7 +457,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 - **스키마.** `share_links`의 EF 엔티티·구성과 migration, `share_link_status_t`를 만든다. `mount_id`, Mount·파일·폴더와의 복합 외래 키, Mount 기준 목록 인덱스를 둔다(기본값 3). `target_type_t`는 `trash_operations`와 함께 쓰며, `directory_entries`·`folders`·`files` 다음에 만든다. Infrastructure 엔티티의 `UpdateFrom`은 다운로드 수와 접근 시각을 덮어쓰지 않고, 저장 시 한도 CHECK 위반은 409로 바꾼다(기본값 6). [전송·공유 테이블](../../.llm/database/transfer-sharing.md#share_links)
 - **인가.** Tag 유즈케이스에서 정한 Mount 필터의 Space 범위 요구 권한을 공유 경로에 쓴다. SH-05·07의 허용 상태에 `ARCHIVED`를 넣고(기본값 4), SH-02·04·06에서 `AuthorizedMountContext`의 유효 권한으로 권한 상한을 확인한다(기본값 1).
 - **공개 경로.** `/public/v2/shares/{shareToken}` 그룹에 익명 정책, `no-store`·`no-referrer`, token 구간의 로그 가림을 적용한다. Invite의 capability 보호와 로그 가림을 공유 경로로 넓힌다. 공개 공유 요청 제한은 실패 기준과 성공 기준으로 나눠 만들고 수치는 typed options로 읽는다(기본값 14). [Invite capability 보호](../../src/CloudSharp.Api/Middleware/InviteCapabilityProtectionMiddleware.cs)
-- **목록 포트.** `IContentChildrenReader`에 `ACTIVE` 항목만 읽는 조건을 더한다(기본값 9).
+- **목록 포트(반영함).** `IContentChildrenReader`에 조건을 더하지 않고, 같은 정렬·cursor 계약으로 `ACTIVE` 항목만 읽는 Core 포트 `IActiveContentChildrenReader`를 따로 두었다(기본값 9). PostgreSQL 구현(RP-46)을 scoped로 등록했다. SH-09 완료에는 ShareLink 접근·기록 저장소와 공개 endpoint 연결이 남아 있다. [Content Repository](../repositories/content-repositories.md#저장소-계약)
 - **Download.** subject가 `SHARE_LINK`인 grant의 용도·정책 버전·집계 표시, `IShareLinkDownloadCounter`, 스트림의 공유 쪽 검사는 Download 구현(P2-06)과 함께 만든다(기본값 6·12).
 - **Trash 연결.** TR-06의 PURGE batch에 `IShareLinkRevoker`(SH-13)를, TR-09의 메타데이터 정리 앞에 `IShareLinkCleaner`(SH-14)를 연결한다(기본값 17).
 - **설계 문서(반영함).** 이 문서의 결정을 다음 문서에 반영했다.

@@ -36,6 +36,12 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
             => UserError.NameConflict(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_entries_parent_name_live" }
             => new ContentNameConflictError(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_tags_space_name" }
+            => new TagNameConflictError(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_tags_space_auto_tag_key" }
+            => new TagAutoTagKeyConflictError(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_file_tags_file_tag_live" }
+            => new FileTagConflictError(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_space_memberships_current_space_user" } conflict
             when conflict.OriginalException.Entries.Any(entry => entry.State == EntityState.Added && entry.Entity is SpaceMembershipEntity)
             => CommonError.PreconditionFailed(),
@@ -94,4 +100,19 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
         : CloudSharpError(
             new ErrorDefinition(ErrorCodes.Content.NameConflict),
             "The destination already contains an entry with this name.");
+
+    private sealed class TagNameConflictError()
+        : CloudSharpError(
+            new ErrorDefinition(ErrorCodes.Tag.NameConflict),
+            "The space already contains an active tag with this name.");
+
+    private sealed class TagAutoTagKeyConflictError()
+        : CloudSharpError(
+            new ErrorDefinition(ErrorCodes.Tag.AutoTagKeyConflict),
+            "The space already contains a tag with this automatic tag key.");
+
+    private sealed class FileTagConflictError()
+        : CloudSharpError(
+            new ErrorDefinition(ErrorCodes.Tag.FileTagConflict),
+            "The file already has a live connection to this tag.");
 }

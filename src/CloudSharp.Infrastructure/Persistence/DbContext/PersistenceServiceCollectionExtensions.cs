@@ -1,11 +1,13 @@
 using CloudSharp.Core.Abstractions.Idempotency;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Persistence.Invites;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
 using CloudSharp.Core.Abstractions.Persistence.Mounts;
 using CloudSharp.Core.Abstractions.Persistence.Spaces;
+using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -15,16 +17,19 @@ using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Domain.Users;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
+using CloudSharp.Infrastructure.Persistence.Repositories.FileAnalyses;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
 using CloudSharp.Infrastructure.Persistence.Repositories.Mounts;
 using CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
+using CloudSharp.Infrastructure.Persistence.Repositories.Tags;
 using CloudSharp.Infrastructure.Persistence.Repositories.Users;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -75,6 +80,7 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<DirectoryEntryType>(DirectoryEntryTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<TagStatus>(TagStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
@@ -108,6 +114,9 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFolderAncestryBatchReader, FolderAncestryBatchReader>();
         services.AddScoped<IFolderHeightReader, FolderHeightReader>();
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
+        services.AddScoped<IContentChildrenReader, ContentChildrenReader>();
+        services.AddScoped<IActiveContentChildrenReader, ActiveContentChildrenReader>();
+        services.AddScoped<IContentSearchReader, ContentSearchReader>();
         services.AddScoped<IFolderWriter, FolderWriter>();
         services.AddScoped<IFileReader, FileReader>();
         services.AddScoped<IAdminFileReader, AdminFileReader>();
@@ -115,6 +124,13 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFileWriter, FileWriter>();
         services.AddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.AddScoped<IFileAccessReader, FileAccessReader>();
+        services.AddScoped<ITagListReader, TagListReader>();
+        services.AddScoped<ITagReader, TagReader>();
+        services.AddScoped<ITagNameConflictReader, TagNameConflictReader>();
+        services.AddScoped<ITagWriter, TagWriter>();
+        services.AddScoped<IFileTagReader, FileTagReader>();
+        services.AddScoped<IFileTagWriter, FileTagWriter>();
+        services.AddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
         services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
@@ -135,6 +151,7 @@ public static class PersistenceServiceCollectionExtensions
     internal const string DirectoryEntryTypeEnumName = "directory_entry_type_t";
     internal const string ContentLifecycleStatusEnumName = "content_lifecycle_status_t";
     internal const string FileScanStatusEnumName = "file_scan_status_t";
+    internal const string TagStatusEnumName = "tag_status_t";
     internal const string AnalysisTypeEnumName = "analysis_type_t";
     internal const string AnalysisStatusEnumName = "analysis_status_t";
 }

@@ -9,9 +9,12 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | Folder | State |
 |---|---|
 | `Users/`, `Spaces/`, `Memberships/`, `Invites/`, `Mounts/` | Implemented and registered in `AddPostgreSqlPersistence` |
-| `Contents/` | `ContentTreeLock` and `ContentNameConflictReader` implemented and registered; the rest are skeletons |
+| `Contents/` | `ContentTreeLock`, `ContentNameConflictReader`, and RP-45–47 readers implemented and registered; the rest are skeletons |
 | `Folders/` | Implemented and registered in `AddPostgreSqlPersistence` |
-| `Files/`, `Tags/`, `ShareLinks/`, `Trash/` | Skeletons |
+| `FileAnalyses/` | `FileAnalysisAutoTagReader` (RP-57) is implemented and registered |
+| `Tags/` | RP-48–57 readers and writers are implemented and registered |
+| `Files/` | RP-36–44 are implemented and registered; RP-38 projects Tags, with FileAnalysis projection deferred |
+| `ShareLinks/`, `Trash/` | Skeletons |
 
 ## Skeletons
 

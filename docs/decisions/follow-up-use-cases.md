@@ -54,7 +54,7 @@ MCP 검색 호출을 AuditEvent로 남길지는 아직 정하지 않았다. [Con
 RP-38 `IFileAnnotationReader`는 모든 파일에 빈 결과를 반환한다. 그래서 이 포트를 쓰는 FL-01·02·06·07, CT-01~04, SH-08~10, TG-07의 파일 응답은 미리보기가 `PENDING`, `thumbnailAvailable`이 false, 태그가 빈 목록이다. 분석된 파일도 태그도 없는 지금 상태와 같은 값이어서, 이 값으로 FL-01·02를 먼저 연결했다. [File Repository](../repositories/file-repositories.md#조회)
 
 - **분석.** `file_analyses`의 EF 모델과 `METADATA` 결과의 `previewKind` 형식은 있다. 없는 것은 이 테이블과 `files.latest_*_analysis_id`를 채우는 FileAnalysis 저장 포트(`IFileAnalysisWriter`·`IFileAnalysisResultPointerWriter`)와 분석 Worker다. 그래서 지금 projection을 구현해도 결과는 비어 있다. 늦어도 분석 실행(FA-02)이 결과를 반영하기 시작할 때 함께 구현한다. 그 전에 반영을 연결하면 반영된 결과가 있어도 미리보기가 계속 `PENDING`이다. 로드맵은 P3-02·P3-03 (P1)이다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
-- **태그.** `tags`·`file_tags`는 테이블 설계만 있고 EF 엔티티가 없다. Tag 저장소는 모든 메서드가 `NotImplementedException`이고 DI에 등록되지 않았다. 두 테이블을 매핑하면서 태그 projection을 구현하며, 늦어도 태그 교체(TG-07)와 자동 태그(TG-08)를 연결할 때 함께 구현한다. TG-07은 연결을 저장한 뒤 RP-38로 응답의 태그를 읽으므로, 빈 결과가 남아 있으면 저장한 태그가 응답과 FL-01에 나오지 않는다. 로드맵은 P2-08 (P1)이다. [Tag 테이블](../../.llm/database/content.md#tags) · [TG-07의 조회](../repositories/file-repositories.md#잠금과-트랜잭션)
+- **태그.** `tags`·`file_tags`의 EF 매핑은 완료했다. Tag 저장소는 모든 메서드가 `NotImplementedException`이고 DI에 등록되지 않았다. RP-38의 태그 projection은 늦어도 태그 교체(TG-07)와 자동 태그(TG-08)를 연결할 때 함께 구현한다. TG-07은 연결을 저장한 뒤 RP-38로 응답의 태그를 읽으므로, 빈 결과가 남아 있으면 저장한 태그가 응답과 FL-01에 나오지 않는다. 로드맵은 P2-08 (P1)이다. [Tag 테이블](../../.llm/database/content.md#tags) · [TG-07의 조회](../repositories/file-repositories.md#잠금과-트랜잭션)
 
 ### 바이러스 스캔 설정
 

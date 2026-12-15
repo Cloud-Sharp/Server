@@ -1,13 +1,17 @@
 using System.Data;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
+using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
+using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
@@ -88,7 +92,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             });
     }
 
-    /// <summary>항목과 Mount를 지우고 기본 Mount M·N·X를 다시 저장한다.</summary>
+    /// <summary>항목과 태그, Mount를 지우고 기본 Mount M·N·X를 다시 저장한다.</summary>
     public async Task ResetAsync()
     {
         await using var sql = await OpenConnectionAsync();
@@ -99,7 +103,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             WHERE id = ANY(@SpaceIds);
             """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
-            "TRUNCATE TABLE mount_user_grants, file_analyses, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
+            "TRUNCATE TABLE mount_user_grants, file_analyses, file_tags, tags, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
         var ids = (await sql.QueryAsync<(long Id, long SpaceId)>("""
             INSERT INTO mounts (public_id, space_id, name, visibility, created_at, updated_at)
             VALUES (@MountPublicId, @SpaceId, 'Mount M', 'PRIVATE', @CreatedAt, @CreatedAt),
@@ -141,16 +145,17 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         DateTimeOffset? createdAt = null,
         DateTimeOffset? updatedAt = null,
         DateTimeOffset? trashedAt = null,
-        DateTimeOffset? purgedAt = null)
+        DateTimeOffset? purgedAt = null,
+        Guid? publicId = null)
     {
         var created = createdAt ?? CreatedAt;
         DateTimeOffset? trashed = RequiresTrashedAt(status) ? trashedAt ?? TrashedAt : null;
         DateTimeOffset? purged = status == ContentLifecycleStatus.Purged ? purgedAt ?? PurgedAt : null;
-        var publicId = Guid.CreateVersion7();
+        var folderPublicId = publicId ?? Guid.CreateVersion7();
         await using var sql = await OpenConnectionAsync();
         var id = await sql.QuerySingleAsync<long>(FolderInsertSql, new
         {
-            PublicId = publicId,
+            PublicId = folderPublicId,
             MountId = mountId,
             ParentFolderId = parentFolderId,
             Name = name,
@@ -163,7 +168,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             TrashedAt = trashed,
             PurgedAt = purged,
         });
-        return new SeededEntry(id, publicId);
+        return new SeededEntry(id, folderPublicId);
     }
 
     public async Task<SeededEntry> InsertFileAsync(
@@ -404,6 +409,9 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     internal static string ToLabel(FileAnalysisStatus status) =>
         new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
 
+    internal static string ToLabel(TagStatus status) =>
+        new PostgresEnumNameTranslator().TranslateMemberName(status.ToString());
+
     internal static bool RequiresTrashedAt(ContentLifecycleStatus status) =>
         status is ContentLifecycleStatus.Trashed or ContentLifecycleStatus.Restoring
             or ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged;
@@ -475,6 +483,17 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFileAnnotationReader FileAnnotations => scope.ServiceProvider.GetRequiredService<IFileAnnotationReader>();
     public IFileAccessReader FileAccess => scope.ServiceProvider.GetRequiredService<IFileAccessReader>();
     public IMalwareScanPolicyReader MalwareScanPolicies => scope.ServiceProvider.GetRequiredService<IMalwareScanPolicyReader>();
+    public IContentChildrenReader Children => scope.ServiceProvider.GetRequiredService<IContentChildrenReader>();
+    public IActiveContentChildrenReader ActiveChildren =>
+        scope.ServiceProvider.GetRequiredService<IActiveContentChildrenReader>();
+    public IContentSearchReader ContentSearch => scope.ServiceProvider.GetRequiredService<IContentSearchReader>();
+    public ITagListReader TagLists => scope.ServiceProvider.GetRequiredService<ITagListReader>();
+    public ITagReader Tags => scope.ServiceProvider.GetRequiredService<ITagReader>();
+    public ITagNameConflictReader TagNameConflicts => scope.ServiceProvider.GetRequiredService<ITagNameConflictReader>();
+    public ITagWriter TagWriter => scope.ServiceProvider.GetRequiredService<ITagWriter>();
+    public IFileTagReader FileTags => scope.ServiceProvider.GetRequiredService<IFileTagReader>();
+    public IFileTagWriter FileTagWriter => scope.ServiceProvider.GetRequiredService<IFileTagWriter>();
+    public IFileAnalysisAutoTagReader AutoTagReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisAutoTagReader>();
     public IUnitOfWork UnitOfWork => scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
     public ITransactionExecutor Executor => scope.ServiceProvider.GetRequiredService<ITransactionExecutor>();
 

@@ -102,6 +102,9 @@ EF 변경을 등록하고 UnitOfWork를 직접 호출한다. `expectedVersion`�
 | unique `ux_users_normalized_email` | `USER_EMAIL_CONFLICT` |
 | unique `ux_users_normalized_user_name` | `USER_NAME_CONFLICT` |
 | unique `ux_entries_parent_name_live` | `CONTENT_NAME_CONFLICT` |
+| unique `ux_tags_space_name` | `TAG_NAME_CONFLICT` |
+| unique `ux_tags_space_auto_tag_key` | `TAG_AUTO_TAG_KEY_CONFLICT` |
+| unique `ux_file_tags_file_tag_live` | `FILE_TAG_CONFLICT` |
 | 다른 무결성 제약 | 내부 제약 실패 결과 보존 |
 | EF optimistic concurrency | `PRECONDITION_FAILED` |
 | SQLSTATE class 08/53, 57P01–57P04 또는 알려진 Npgsql transport/timeout | `DEPENDENCY_UNAVAILABLE` |

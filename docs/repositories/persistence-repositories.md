@@ -19,3 +19,5 @@ CloudSharp PostgreSQL Repository에 적용하는 공통 저장·트랜잭션 계
 - [Mount Repository](mount-repositories.md)
 - [Folder Repository](folder-repositories.md)
 - [File Repository](file-repositories.md)
+- [Content Repository](content-repositories.md)
+- [Tag Repository](tag-repositories.md)

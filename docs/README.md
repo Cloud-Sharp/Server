@@ -56,6 +56,8 @@
 - [Mount Repository](repositories/mount-repositories.md) — Mount 저장·조회와 후속 전용 사용량 집계
 - [Folder Repository](repositories/folder-repositories.md) — 콘텐츠 트리 잠금, 폴더 조회·조상 사슬·하위 높이, 이름 점유 확인과 폴더 변경 등록
 - [File Repository](repositories/file-repositories.md) — 파일 조회·변경 등록, 분석·태그 일괄 조회, 접근 판정·스캔 설정 조회와 후속 Worker·관리자 조회
+- [Content Repository](repositories/content-repositories.md) — 위치 목록·공개 탐색 목록·검색 조회, 유즈케이스별 포트 호출 순서와 재사용 포트, 정렬 인덱스·cursor 기본값
+- [Tag Repository](repositories/tag-repositories.md) — Tag 목록·조회와 잠금 조회, 이름 확인, Tag·연결 변경과 일괄 제거·이동, 자동 태그 Tag 조회, 저장 오류 변환
 
 ## 설계·운영 문서
 

@@ -13,7 +13,6 @@ using File = CloudSharp.Core.Domain.Files.File;
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Files;
 
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("FileRepositoryContract")]
 [NonParallelizable]
@@ -33,7 +32,6 @@ public sealed class FileWriterIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        FileRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_file_writer_tests");
         await database.StartAsync();
     }

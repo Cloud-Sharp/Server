@@ -1,14 +1,18 @@
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
 using CloudSharp.Core.Abstractions.Persistence.Spaces;
+using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Abstractions.Persistence.Users;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Tokens;
 using CloudSharp.Infrastructure.Auth.Tokens;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
+using CloudSharp.Infrastructure.Persistence.Repositories.FileAnalyses;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
 using CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
+using CloudSharp.Infrastructure.Persistence.Repositories.Tags;
 using CloudSharp.Infrastructure.Persistence.Repositories.Users;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -240,6 +244,64 @@ public sealed class PersistenceServiceCollectionExtensionsTests
             Assert.That(sameScope, Is.SameAs(first));
             Assert.That(otherScope, Is.Not.SameAs(first));
             Assert.That(first, Is.TypeOf<ContentTreeLock>());
+        });
+    }
+
+    [TestCase(typeof(IContentChildrenReader), typeof(ContentChildrenReader))]
+    [TestCase(typeof(IActiveContentChildrenReader), typeof(ActiveContentChildrenReader))]
+    [TestCase(typeof(IContentSearchReader), typeof(ContentSearchReader))]
+    public void AddPostgreSqlPersistence_ShouldRegisterContentReadPortAsScoped(
+        Type portType,
+        Type implementationType)
+    {
+        var services = new ServiceCollection();
+        services.AddPostgreSqlPersistence(CreateConfiguration(
+            "Host=localhost;Database=cloudsharp;Username=cloudsharp"));
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var firstScope = provider.CreateScope();
+        using var secondScope = provider.CreateScope();
+
+        var first = firstScope.ServiceProvider.GetRequiredService(portType);
+        var sameScope = firstScope.ServiceProvider.GetRequiredService(portType);
+        var otherScope = secondScope.ServiceProvider.GetRequiredService(portType);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.TypeOf(implementationType));
+            Assert.That(sameScope, Is.SameAs(first));
+            Assert.That(otherScope, Is.Not.SameAs(first));
+        });
+    }
+
+    [TestCase(typeof(ITagListReader), typeof(TagListReader))]
+    [TestCase(typeof(ITagReader), typeof(TagReader))]
+    [TestCase(typeof(ITagNameConflictReader), typeof(TagNameConflictReader))]
+    [TestCase(typeof(ITagWriter), typeof(TagWriter))]
+    [TestCase(typeof(IFileTagReader), typeof(FileTagReader))]
+    [TestCase(typeof(IFileTagWriter), typeof(FileTagWriter))]
+    [TestCase(typeof(IFileAnalysisAutoTagReader), typeof(FileAnalysisAutoTagReader))]
+    public void AddPostgreSqlPersistence_ShouldRegisterTagPortAsScoped(
+        Type portType,
+        Type implementationType)
+    {
+        var services = new ServiceCollection();
+        services.AddPostgreSqlPersistence(CreateConfiguration(
+            "Host=localhost;Database=cloudsharp;Username=cloudsharp"));
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var firstScope = provider.CreateScope();
+        using var secondScope = provider.CreateScope();
+
+        var first = firstScope.ServiceProvider.GetRequiredService(portType);
+        var sameScope = firstScope.ServiceProvider.GetRequiredService(portType);
+        var otherScope = secondScope.ServiceProvider.GetRequiredService(portType);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.TypeOf(implementationType));
+            Assert.That(sameScope, Is.SameAs(first));
+            Assert.That(otherScope, Is.Not.SameAs(first));
         });
     }
 

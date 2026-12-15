@@ -16,6 +16,7 @@
 
     <ItemGroup>
         <None Include="Scenarios\**\*.sql" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="..\..\ops\migrations\add_listing_indexes.sql" Link="Scenarios\ListingIndexes\add_listing_indexes.sql" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>

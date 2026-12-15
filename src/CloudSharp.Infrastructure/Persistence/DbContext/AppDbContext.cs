@@ -21,6 +21,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<DirectoryEntryEntity> DirectoryEntries => Set<DirectoryEntryEntity>();
     public DbSet<FolderEntity> Folders => Set<FolderEntity>();
     public DbSet<FileEntity> Files => Set<FileEntity>();
+    public DbSet<TagEntity> Tags => Set<TagEntity>();
+    public DbSet<FileTagEntity> FileTags => Set<FileTagEntity>();
     public DbSet<FileAnalysisEntity> FileAnalyses => Set<FileAnalysisEntity>();
 
     /// <inheritdoc />
