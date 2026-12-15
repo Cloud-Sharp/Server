@@ -250,9 +250,11 @@ public sealed class PersistenceServiceCollectionExtensionsTests
     [TestCase(typeof(ITagListReader), typeof(TagListReader))]
     [TestCase(typeof(ITagReader), typeof(TagReader))]
     [TestCase(typeof(ITagNameConflictReader), typeof(TagNameConflictReader))]
+    [TestCase(typeof(ITagWriter), typeof(TagWriter))]
     [TestCase(typeof(IFileTagReader), typeof(FileTagReader))]
+    [TestCase(typeof(IFileTagWriter), typeof(FileTagWriter))]
     [TestCase(typeof(IFileAnalysisAutoTagReader), typeof(FileAnalysisAutoTagReader))]
-    public void AddPostgreSqlPersistence_ShouldRegisterTagReaderAsScoped(
+    public void AddPostgreSqlPersistence_ShouldRegisterTagPortAsScoped(
         Type portType,
         Type implementationType)
     {

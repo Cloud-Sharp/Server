@@ -1,5 +1,5 @@
 # 유즈케이스 근거는 docs/use-cases/tag-use-cases.md와 docs/use-cases/file-analysis-use-cases.md의 FA-02다.
-# RP-48~52, RP-54, RP-57 reader는 구현·등록했다. RP-53·55·56 writer는 스켈레톤이다. 기대 결과는 Tag Repository 설계와 Core 포트를 따른다.
+# RP-48~57 reader·writer는 모두 구현·등록했다. 기대 결과는 Tag Repository 설계와 Core 포트를 따른다.
 # RP-51-DB-04·05, RP-52-DB-03, RP-57-DB-05·09·10은 기존 cross-repository 시나리오를 유지하고, writer를 매개변수화된 SQL로 대신한 reader-only companion도 같은 순서와 기대 결과를 검증한다.
 # 케이스와 입력 변형마다 현재 EF 모델로 만든 PostgreSQL 데이터와 FK 참조 행을 격리한다.
 # 시각은 마이크로초 단위 UTC다. 삭제 시각은 생성 시각 이후로 두고, Tag의 삭제 시각은 수정 시각을 넘지 않는다.
@@ -234,7 +234,7 @@ contracts:
     notes:
       - >-
         저장소 설계에 따라 ux_tags_space_name 위반은 TAG_NAME_CONFLICT, ux_tags_space_auto_tag_key 위반은
-        TAG_AUTO_TAG_KEY_CONFLICT로 기대한다. EfCoreUnitOfWork의 두 변환은 후속 구현 항목이다.
+        TAG_AUTO_TAG_KEY_CONFLICT로 기대하며 EfCoreUnitOfWork가 두 위반을 해당 오류로 변환한다.
     cases:
       - id: RP-53-DB-01
         given: S와 생성자가 저장되어 있고 새 Tag T의 Id는 0이다. A에 활성 트랜잭션이 없다.
@@ -399,7 +399,7 @@ contracts:
     interface: src/CloudSharp.Core/Abstractions/Persistence/Tags/IFileTagWriter.cs
     notes:
       - >-
-        ux_file_tags_file_tag_live 위반은 설계상 FILE_TAG_CONFLICT다. EfCoreUnitOfWork의 변환은 후속 구현 항목이다.
+        ux_file_tags_file_tag_live 위반은 설계상 FILE_TAG_CONFLICT이며 EfCoreUnitOfWork가 해당 오류로 변환한다.
         연결의 유일성만 검증할 때는 파일 버전 경합을 피하기 위해 RP-37을 함께 등록하지 않는다.
     cases:
       - id: RP-55-DB-01

@@ -1250,4 +1250,31 @@ public sealed class FileTagWriterIntegrationTests
             Assert.That(secondFileAfter, Is.EqualTo(secondFileBefore));
         });
     }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task BulkOperation_WithCancelledToken_ShouldPropagateCancellationWithoutStatement(bool merge)
+    {
+        var source = await data!.InsertTagAsync(FolderRepositoryTestDatabase.SpaceId, "Source");
+        var target = await data.InsertTagAsync(FolderRepositoryTestDatabase.SpaceId, "Target");
+        await using var scope = database!.CreateScope();
+        await using var transaction = await scope.Context.Database.BeginTransactionAsync();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        using var recorder = new NpgsqlCommandRecorder();
+        Func<Task<Result>> operation = merge
+            ? () => scope.FileTagWriter.MergeByTagAsync(
+                source.Id, target.Id, FolderRepositoryTestDatabase.UpdatedAt, cancellation.Token)
+            : () => scope.FileTagWriter.RemoveByTagAsync(
+                source.Id, FolderRepositoryTestDatabase.UpdatedAt, cancellation.Token);
+
+        var thrown = Assert.CatchAsync<OperationCanceledException>(async () => await operation());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown, Is.Not.Null);
+            Assert.That(recorder.Statements, Is.Empty);
+        });
+        await transaction.RollbackAsync();
+    }
 }

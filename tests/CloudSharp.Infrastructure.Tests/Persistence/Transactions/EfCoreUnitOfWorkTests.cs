@@ -14,7 +14,10 @@ public sealed class EfCoreUnitOfWorkTests
 {
     [TestCase("ux_users_normalized_email", ErrorCodes.User.EmailConflict)]
     [TestCase("ux_users_normalized_user_name", ErrorCodes.User.NameConflict)]
-    public async Task SaveChangesAsync_OnKnownUserUniqueConstraint_ShouldReturnDomainError(
+    [TestCase("ux_tags_space_name", ErrorCodes.Tag.NameConflict)]
+    [TestCase("ux_tags_space_auto_tag_key", ErrorCodes.Tag.AutoTagKeyConflict)]
+    [TestCase("ux_file_tags_file_tag_live", ErrorCodes.Tag.FileTagConflict)]
+    public async Task SaveChangesAsync_OnKnownUniqueConstraint_ShouldReturnDomainError(
         string constraintName, string errorCode)
     {
         var exception = new DbUpdateException("save failed", CreatePostgresException("23505", constraintName));

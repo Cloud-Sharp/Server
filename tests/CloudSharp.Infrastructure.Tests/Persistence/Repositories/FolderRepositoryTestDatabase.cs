@@ -10,9 +10,7 @@ using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Infrastructure.Persistence.DbContext;
-using CloudSharp.Infrastructure.Persistence.Repositories.FileAnalyses;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
-using CloudSharp.Infrastructure.Persistence.Repositories.Tags;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
@@ -380,13 +378,6 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
-        services.TryAddScoped<ITagListReader, TagListReader>();
-        services.TryAddScoped<ITagReader, TagReader>();
-        services.TryAddScoped<ITagNameConflictReader, TagNameConflictReader>();
-        services.TryAddScoped<ITagWriter, TagWriter>();
-        services.TryAddScoped<IFileTagReader, FileTagReader>();
-        services.TryAddScoped<IFileTagWriter, FileTagWriter>();
-        services.TryAddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
         return services.BuildServiceProvider();
     }
 

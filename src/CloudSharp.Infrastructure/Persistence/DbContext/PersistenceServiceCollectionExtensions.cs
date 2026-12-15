@@ -124,7 +124,9 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<ITagListReader, TagListReader>();
         services.AddScoped<ITagReader, TagReader>();
         services.AddScoped<ITagNameConflictReader, TagNameConflictReader>();
+        services.AddScoped<ITagWriter, TagWriter>();
         services.AddScoped<IFileTagReader, FileTagReader>();
+        services.AddScoped<IFileTagWriter, FileTagWriter>();
         services.AddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
         services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.AddScoped<DapperDbSession>();

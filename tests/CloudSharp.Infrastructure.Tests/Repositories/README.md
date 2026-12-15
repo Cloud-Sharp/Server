@@ -32,8 +32,8 @@ dotnet test tests/CloudSharp.Infrastructure.Tests/CloudSharp.Infrastructure.Test
 
 The tests use Docker `postgres:17-alpine` through `Testcontainers.PostgreSql`.
 
-Current implementation prerequisites:
+Current implementation and registrations:
 
-- The RP-48~57 production repositories under `src/CloudSharp.Infrastructure/Persistence/Repositories/Tags/` and `FileAnalyses/` are skeletons whose methods throw `NotImplementedException`, and they are not registered in `AddPostgreSqlPersistence`. `FolderRepositoryTestDatabase.CreateServices` adds test-only `TryAddScoped` registrations for the seven repository classes so the suite exercises the real ports before production registration; production registrations take precedence when added.
-- `EfCoreUnitOfWork` does not yet translate the three Tag uniqueness violations (`ux_tags_space_name` → `TAG_NAME_CONFLICT`, `ux_tags_space_auto_tag_key` → `TAG_AUTO_TAG_KEY_CONFLICT`, `ux_file_tags_file_tag_live` → `FILE_TAG_CONFLICT`). The corresponding contract cases expect those error codes.
-- Because the implementations are not complete, the Tag suite is expected to fail with `NotImplementedException` or missing error translations until those production changes land; failures are not skipped or treated as success.
+- All seven RP-48~57 production ports under `src/CloudSharp.Infrastructure/Persistence/Repositories/Tags/` and `FileAnalyses/` are implemented and registered as scoped in `AddPostgreSqlPersistence`. `FolderRepositoryTestDatabase.CreateServices` uses those production registrations without Tag-specific fallbacks.
+- `EfCoreUnitOfWork` translates `ux_tags_space_name` → `TAG_NAME_CONFLICT`, `ux_tags_space_auto_tag_key` → `TAG_AUTO_TAG_KEY_CONFLICT`, and `ux_file_tags_file_tag_live` → `FILE_TAG_CONFLICT`.
+- The explicit suite gate remains in place. Docker, PostgreSQL, or contract failures are reported rather than skipped or treated as success.
