@@ -70,7 +70,7 @@ RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Sha
 - **등록.** 구현을 마친 포트만 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록한다. UseCase는 생성자의 포트가 모두 등록되어야 동작하며, 그 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. 스켈레톤을 등록하면 이 결과가 예외로 바뀐다. RP-12·29~31·34, Unit of Work의 이름 위반 변환, 실행기, `IClock`은 이미 등록되어 있다. 유즈케이스별로 더 필요한 포트는 다음과 같다.
   - FL-01: RP-36·38·40
   - FL-02: RP-36·37·38·40
-  - CT-01~04: RP-38·40과 Content 조회 포트
+  - CT-01~04: RP-38·40과 [Content Repository](content-repositories.md#저장소-계약)의 RP-45·47
   - TG-07: RP-36·37·38과 Tag 포트
   - TR-02~04·06·07: RP-36·37과 Trash 포트
   - SH-02·11은 RP-39·40, SH-08·09는 RP-38·40, SH-10은 RP-38·39·40이 필요하다. 모두 ShareLink 포트도 함께 필요하다.

@@ -139,7 +139,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 | Space Mount 조회 | CT-04를 위해 Space의 Mount를 권한 덮어쓰기와 함께 모두 읽는다. 기존 `IMountListCandidateReader`를 끝까지 순회하거나, 한 번에 읽는 포트를 둔다. |
 | `IFolderAncestryBatchReader` | Space 내부 ID와 폴더 ID 집합으로 각 폴더부터 최상위까지의 사슬(PublicId·이름)을 한 번에 읽는다. 검색 항목의 `ancestors`에 쓴다. [Folder 포트](folder-use-cases.md#core-구현-계약) |
 
-다음 포트와 정책은 재사용한다. CT-02의 부모 확인에는 `IFolderReader`, 항목 계산에는 `IFileAnnotationReader`·`IMalwareScanPolicyReader`·`FilePreviewPolicy`, CT-04의 인가 snapshot에는 `ISpaceAuthorizationReader`를 쓴다. 파일 snapshot에는 `File` 도메인 객체가 없으므로, `File.GetAccessStatus`의 계산을 공용 정책으로 분리한다. 이 정책은 검사 상태·격리 해제 시각·스캔 설정만 받으며, 상세와 목록·검색이 함께 쓴다. 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`)과 분석 결과가 없을 때의 빈 snapshot 규칙도 재사용한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
+다음 포트와 정책은 재사용한다. CT-02의 부모 확인에는 `IFolderReader`, 항목 계산에는 `IFileAnnotationReader`·`IMalwareScanPolicyReader`·`FilePreviewPolicy`, CT-04의 인가 snapshot에는 `ISpaceAuthorizationReader`를 쓴다. 파일 snapshot에는 `File` 도메인 객체가 없으므로, `File.GetAccessStatus`의 계산을 공용 정책으로 분리한다. 이 정책은 검사 상태·격리 해제 시각·스캔 설정만 받으며, 상세와 목록·검색이 함께 쓴다. 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`)과 분석 결과가 없을 때의 빈 snapshot 규칙도 재사용한다. 각 포트의 PostgreSQL 저장소 계약은 [Content Repository](../repositories/content-repositories.md)에 있다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
 ## 선행 변경
 
