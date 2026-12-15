@@ -11,6 +11,7 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | `Users/`, `Spaces/`, `Memberships/`, `Invites/`, `Mounts/` | Implemented and registered in `AddPostgreSqlPersistence` |
 | `Contents/` | `ContentTreeLock` and `ContentNameConflictReader` implemented and registered; the rest are skeletons |
 | `Folders/` | Implemented and registered in `AddPostgreSqlPersistence` |
+| `FileAnalyses/` | `FileAnalysisAutoTagReader` is a skeleton |
 | `Files/`, `Tags/`, `ShareLinks/`, `Trash/` | Skeletons |
 
 ## Skeletons
