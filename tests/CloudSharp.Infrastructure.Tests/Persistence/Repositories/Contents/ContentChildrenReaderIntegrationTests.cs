@@ -395,8 +395,8 @@ public sealed class ContentChildrenReaderIntegrationTests
             ("file size token for name", fileSize, ContentChildrenSort.Name),
             ("name token for updated-at", fileName, ContentChildrenSort.UpdatedAt),
             ("updated-at token for size", fileUpdated, ContentChildrenSort.Size),
-            ("folder name token for size", ContentCursorMutator.SetSortKind(folderName, "SIZE"), ContentChildrenSort.Size),
-            ("folder size token for name", ContentCursorMutator.SetSortKind(folderSize, "NAME"), ContentChildrenSort.Name),
+            ("folder name token for size", folderName, ContentChildrenSort.Size),
+            ("folder size token for name", folderSize, ContentChildrenSort.Name),
             ("size token folder group with bytes", ContentCursorMutator.SetSortValueAndGroup(
                 folderSize, System.Text.Json.Nodes.JsonValue.Create(42L), System.Text.Json.Nodes.JsonValue.Create("FOLDER")), ContentChildrenSort.Size),
             ("size token file group with name", ContentCursorMutator.SetSortValueAndGroup(

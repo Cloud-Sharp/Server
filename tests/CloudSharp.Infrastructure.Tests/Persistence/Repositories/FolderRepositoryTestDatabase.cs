@@ -380,10 +380,6 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
-        // Content 포트는 아직 프로덕션 DI에 등록되지 않았다. 실제 등록이 생기면 TryAdd가 그 등록을 우선한다.
-        services.TryAddScoped<IContentChildrenReader, ContentChildrenReader>();
-        services.TryAddScoped<IActiveContentChildrenReader, ActiveContentChildrenReader>();
-        services.TryAddScoped<IContentSearchReader, ContentSearchReader>();
         return services.BuildServiceProvider();
     }
 

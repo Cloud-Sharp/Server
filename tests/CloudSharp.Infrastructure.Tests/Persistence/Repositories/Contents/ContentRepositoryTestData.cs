@@ -80,13 +80,22 @@ internal static class ContentRepositoryTestData
         return await ReadFileContentRowAsync(sql, fileId);
     }
 
-    public static async Task<FileContentRow> ReadFileContentRowAsync(NpgsqlConnection sql, long fileId) =>
-        await sql.QuerySingleAsync<FileContentRow>("""
+    public static async Task<FileContentRow> ReadFileContentRowAsync(NpgsqlConnection sql, long fileId)
+    {
+        var row = await sql.QuerySingleAsync("""
             SELECT id AS "Id", mount_id AS "MountId", size_bytes AS "SizeBytes", mime_type AS "MimeType",
                    scan_status::text AS "ScanStatus", malware_released_at AS "MalwareReleasedAt"
             FROM files
             WHERE id = @FileId;
             """, new { FileId = fileId });
+        return new FileContentRow(
+            (long)row.Id,
+            (long)row.MountId,
+            (long)row.SizeBytes,
+            (string?)row.MimeType,
+            (string)row.ScanStatus,
+            (DateTimeOffset?)row.MalwareReleasedAt);
+    }
 
     /// <summary>Core가 만드는 것과 같은 정규화·분리로 검색 조건을 직접 만든다. ToReadCriteria는 다른 어셈블리 internal이다.</summary>
     public static ContentSearchReadCriteria Criteria(

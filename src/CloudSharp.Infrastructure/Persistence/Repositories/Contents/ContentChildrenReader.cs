@@ -1,11 +1,12 @@
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.UseCases.Contents;
 using CloudSharp.Core.UseCases.Contents.Listings;
+using CloudSharp.Infrastructure.Persistence.DbContext;
 using FluentResults;
 
 namespace CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 
-internal sealed class ContentChildrenReader : IContentChildrenReader
+internal sealed class ContentChildrenReader(AppDbContext dbContext) : IContentChildrenReader
 {
     public Task<Result<ContentEntryReadPage>> ReadAsync(
         long spaceId,
@@ -17,5 +18,16 @@ internal sealed class ContentChildrenReader : IContentChildrenReader
         ContentChildrenSort sort,
         bool descending,
         CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        ContentReadQuery.ReadChildrenAsync(
+            dbContext,
+            spaceId,
+            mountId,
+            parentFolderId,
+            activeOnly: false,
+            cursor,
+            limit,
+            type,
+            sort,
+            descending,
+            cancellationToken);
 }

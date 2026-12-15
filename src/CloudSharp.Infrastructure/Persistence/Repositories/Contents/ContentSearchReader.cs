@@ -1,9 +1,10 @@
 using CloudSharp.Core.Abstractions.Persistence.Contents;
+using CloudSharp.Infrastructure.Persistence.DbContext;
 using FluentResults;
 
 namespace CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 
-internal sealed class ContentSearchReader : IContentSearchReader
+internal sealed class ContentSearchReader(AppDbContext dbContext) : IContentSearchReader
 {
     public Task<Result<ContentEntryReadPage>> ReadAsync(
         long spaceId,
@@ -12,5 +13,12 @@ internal sealed class ContentSearchReader : IContentSearchReader
         string? cursor,
         int limit,
         CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        ContentReadQuery.ReadSearchAsync(
+            dbContext,
+            spaceId,
+            mountIds,
+            criteria,
+            cursor,
+            limit,
+            cancellationToken);
 }

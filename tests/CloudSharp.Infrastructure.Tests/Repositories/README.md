@@ -48,11 +48,11 @@ or with an inline variable:
 CLOUDSHARP_RUN_CONTENT_REPOSITORY_CONTRACTS=1 dotnet test tests/CloudSharp.Infrastructure.Tests/CloudSharp.Infrastructure.Tests.csproj --filter 'TestCategory=ContentRepositoryContract'
 ```
 
-Current status (test implementation only — no production readers yet):
+Current implementation and registrations:
 
-- All three ports (`IContentChildrenReader`, `IActiveContentChildrenReader`, `IContentSearchReader`) are still unimplemented skeletons in `src/CloudSharp.Infrastructure/Persistence/Repositories/Contents/` that throw `NotImplementedException`. They are not registered in `AddPostgreSqlPersistence`; `FolderRepositoryTestDatabase.CreateServices` adds test-only `TryAddScoped` registrations that the future production registrations will override.
-- With the gate enabled, all 71 cases reach the readers and fail with `NotImplementedException`. The three unknown-scan cases (RP-45-DB-10, RP-46-DB-09, RP-47-DB-16) fail the same way: they `Assert.ThrowsAsync<InvalidOperationException>` around the reader call, so an unimplemented reader is an expected failure, never a pass.
-- Fixtures share `FolderRepositoryTestDatabase` (isolated `ResetAsync` per case) plus Content helpers: `ContentRepositoryTestData` (deterministic UUIDv7 seeds, six-entry ordering, criteria builder), `ContentRepositoryAssertions` (bounded page traversal, cursor-invalid checks), `ContentCursorMutator` (provisional base64url JSON cursor edits), `ContentRepositoryLocking` (ACCESS EXCLUSIVE wait/cancel/terminate), and `ContentUnknownScanDatabase` (disposable DB with an unmapped `file_scan_status_t` label).
+- All three ports (`IContentChildrenReader`, `IActiveContentChildrenReader`, `IContentSearchReader`) have PostgreSQL implementations in `src/CloudSharp.Infrastructure/Persistence/Repositories/Contents/` and are registered as scoped in `AddPostgreSqlPersistence`. `FolderRepositoryTestDatabase.CreateServices` uses those production registrations without Content-specific fallbacks.
+- The readers share parameterized, no-tracking SQL through `ExecuteReadAsync`; `ContentPositionCursor` owns the canonical version 1 cursor and `ContentReadQuery` owns filtering, keyset continuation, ordering, and snapshot projection.
+- Fixtures share `FolderRepositoryTestDatabase` (isolated `ResetAsync` per case) plus Content helpers: `ContentRepositoryTestData` (deterministic UUIDv7 seeds, six-entry ordering, criteria builder), `ContentRepositoryAssertions` (bounded page traversal, cursor-invalid checks), `ContentCursorMutator` (production `version`·`sort`·`group`·`value`·`publicId` cursor edits), `ContentRepositoryLocking` (ACCESS EXCLUSIVE wait/cancel/terminate), and `ContentUnknownScanDatabase` (disposable DB with an unmapped `file_scan_status_t` label).
 - Docker, PostgreSQL, or contract failures are reported rather than skipped or treated as success.
 
 The tests use Docker `postgres:17-alpine` through `Testcontainers.PostgreSql`.

@@ -247,6 +247,33 @@ public sealed class PersistenceServiceCollectionExtensionsTests
         });
     }
 
+    [TestCase(typeof(IContentChildrenReader), typeof(ContentChildrenReader))]
+    [TestCase(typeof(IActiveContentChildrenReader), typeof(ActiveContentChildrenReader))]
+    [TestCase(typeof(IContentSearchReader), typeof(ContentSearchReader))]
+    public void AddPostgreSqlPersistence_ShouldRegisterContentReadPortAsScoped(
+        Type portType,
+        Type implementationType)
+    {
+        var services = new ServiceCollection();
+        services.AddPostgreSqlPersistence(CreateConfiguration(
+            "Host=localhost;Database=cloudsharp;Username=cloudsharp"));
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var firstScope = provider.CreateScope();
+        using var secondScope = provider.CreateScope();
+
+        var first = firstScope.ServiceProvider.GetRequiredService(portType);
+        var sameScope = firstScope.ServiceProvider.GetRequiredService(portType);
+        var otherScope = secondScope.ServiceProvider.GetRequiredService(portType);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.TypeOf(implementationType));
+            Assert.That(sameScope, Is.SameAs(first));
+            Assert.That(otherScope, Is.Not.SameAs(first));
+        });
+    }
+
     [TestCase(typeof(ITagListReader), typeof(TagListReader))]
     [TestCase(typeof(ITagReader), typeof(TagReader))]
     [TestCase(typeof(ITagNameConflictReader), typeof(TagNameConflictReader))]

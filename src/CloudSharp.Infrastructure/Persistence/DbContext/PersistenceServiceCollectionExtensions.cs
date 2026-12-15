@@ -114,6 +114,9 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFolderAncestryBatchReader, FolderAncestryBatchReader>();
         services.AddScoped<IFolderHeightReader, FolderHeightReader>();
         services.AddScoped<IContentNameConflictReader, ContentNameConflictReader>();
+        services.AddScoped<IContentChildrenReader, ContentChildrenReader>();
+        services.AddScoped<IActiveContentChildrenReader, ActiveContentChildrenReader>();
+        services.AddScoped<IContentSearchReader, ContentSearchReader>();
         services.AddScoped<IFolderWriter, FolderWriter>();
         services.AddScoped<IFileReader, FileReader>();
         services.AddScoped<IAdminFileReader, AdminFileReader>();

@@ -15,9 +15,8 @@ internal enum CursorField
 }
 
 /// <summary>
-/// Content 위치 토큰의 payload를 시험에서 변형한다. Content cursor codec이 아직 없으므로
-/// base64url JSON을 잠정 표현으로 다루며, 실제 표현이 달라지면 키를 찾지 못해 분명하게 실패한다.
-/// 프로덕션 직렬화 계약을 새로 정하지 않는다.
+/// Content 위치 토큰의 base64url JSON payload를 시험에서 변형한다.
+/// 프로덕션 codec의 version·sort·group·value·publicId 필드를 찾아 형식과 정렬 불일치를 검증한다.
 /// </summary>
 internal static class ContentCursorMutator
 {
