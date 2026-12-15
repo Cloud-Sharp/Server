@@ -11,7 +11,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Tags;
 
 /// <summary>RP-55·56 IFileTagWriter의 PostgreSQL 계약이다.</summary>
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("TagRepositoryContract")]
 [NonParallelizable]
@@ -30,7 +29,6 @@ public sealed class FileTagWriterIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        TagRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_file_tag_writer_tests");
         await database.StartAsync();
         data = new TagRepositoryTestData(database);

@@ -10,7 +10,6 @@ using NUnit.Framework;
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Files;
 
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("FileRepositoryContract")]
 [NonParallelizable]
@@ -27,7 +26,6 @@ public sealed class FileAccessReaderIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        FileRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_file_access_tests");
         await database.StartAsync();
     }

@@ -13,7 +13,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Tags;
 
 /// <summary>RP-48 ITagListReader.ReadPageAsync의 PostgreSQL 계약이다.</summary>
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("TagRepositoryContract")]
 [NonParallelizable]
@@ -25,7 +24,6 @@ public sealed class TagListReaderIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        TagRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_tag_list_reader_tests");
         await database.StartAsync();
         data = new TagRepositoryTestData(database);

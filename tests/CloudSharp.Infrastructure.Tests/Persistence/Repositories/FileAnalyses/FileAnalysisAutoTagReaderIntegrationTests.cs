@@ -8,7 +8,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.FileAnalyses;
 
 /// <summary>RP-57 IFileAnalysisAutoTagReader의 PostgreSQL 계약이다.</summary>
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("TagRepositoryContract")]
 [NonParallelizable]
@@ -20,7 +19,6 @@ public sealed class FileAnalysisAutoTagReaderIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        TagRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_auto_tag_reader_tests");
         await database.StartAsync();
         data = new TagRepositoryTestData(database);

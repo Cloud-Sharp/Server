@@ -12,7 +12,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Contents;
 
 /// <summary>RP-46 IActiveContentChildrenReader.ReadActiveAsync의 PostgreSQL 계약이다.</summary>
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("ContentRepositoryContract")]
 [NonParallelizable]
@@ -23,7 +22,6 @@ public sealed class ActiveContentChildrenReaderIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        ContentRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_active_content_children_reader_tests");
         await database.StartAsync();
     }

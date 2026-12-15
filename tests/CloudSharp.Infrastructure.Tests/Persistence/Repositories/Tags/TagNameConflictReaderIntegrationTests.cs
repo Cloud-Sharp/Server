@@ -6,7 +6,6 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Tags;
 
 /// <summary>RP-52 ITagNameConflictReader.ExistsAsync의 PostgreSQL 계약이다.</summary>
 [TestFixture]
-[Explicit]
 [Category("Integration")]
 [Category("TagRepositoryContract")]
 [NonParallelizable]
@@ -18,7 +17,6 @@ public sealed class TagNameConflictReaderIntegrationTests
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        TagRepositoryContractGate.EnsureEnabled();
         database = new FolderRepositoryTestDatabase("cloudsharp_tag_name_conflict_tests");
         await database.StartAsync();
         data = new TagRepositoryTestData(database);
