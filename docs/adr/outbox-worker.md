@@ -15,7 +15,7 @@
 
 [전체 흐름](#전체-흐름) · [적재 방식](#이벤트-수집과-적재) · [트랜잭션 수명](#저장과-트랜잭션-수명) · [장애별 동작](#장애별-동작) · [기존 포트 전환](#기존-포트-전환) · [단계별 검증](#구현-순서와-검증-기준)
 
-관련 문서에는 [이벤트 목록과 메시지 계약](../../contracts/events/README.md)과 [저장소 공통 계약](../repositories/persistence-repositories.md)이 있다.
+관련 문서에는 [도메인별 이벤트 정의](../events/README.md), [소비자 그룹](../events/consumer-groups.md), [이벤트 목록과 메시지 계약](../../contracts/events/README.md)과 [저장소 공통 계약](../repositories/persistence-repositories.md)이 있다.
 
 ## 전체 흐름
 
@@ -40,7 +40,7 @@ flowchart TD
     Q -.-> OP["후속 기능에서 B만 수동 재시도"]
 ```
 
-예를 들어 한 이벤트를 받은 알림 그룹이 성공하고 감사 투영 그룹이 실패하면 알림은 한 건만 남는다. 운영자는 나중에 감사 투영만 다시 실행할 수 있다. 업무 변경과 함께 저장해야 하는 필수 감사는 기존 [감사 계약](../decisions/api-admin-bypass-audit.md)을 따른다. 업무 이벤트, 감사 기록과 유즈케이스 실행 로그는 각각 독립된 기록이다.
+예를 들어 `FileCreated`를 받은 `file-analysis` 그룹이 성공하고 `notification` 그룹이 실패하면 분석 계획은 한 번만 남는다. 운영자는 나중에 `notification` 그룹만 다시 실행할 수 있다. 그룹 구성은 [소비자 그룹](../events/consumer-groups.md)에 있다. 감사는 소비자 그룹을 거치지 않고 업무 트랜잭션에서 직접 저장한다. 업무 이벤트, 감사 기록과 유즈케이스 실행 로그는 각각 독립된 기록이다. [감사 계약](../decisions/api-admin-bypass-audit.md)
 
 ## 계층별 책임
 
@@ -53,6 +53,7 @@ flowchart TD
 | Infrastructure / Persistence / Transactions | `EfCoreUnitOfWork`, `EfCoreTransactionExecutor` | 저장 배치, 커밋·롤백, 실행 시도별 상태 정리를 맡는다. |
 | Core / Worker 및 Infrastructure / Messaging | Relay·소비 유즈케이스, PostgreSQL과 Redis 어댑터 | 선점, 발행, 그룹별 처리 결과, 장애 복구와 DLQ 보관을 담당한다. |
 | API / Workers | Worker 실행 모드와 DI | 작업별 scope를 열고 처리기를 호출한다. 종료 요청을 전달하고 지표를 수집한다. |
+| API / Realtime | SSE 엔드포인트와 연결 관리 | API 실행 모드에서 사용자별 연결을 관리하고 클라이언트에 이벤트를 전송한다. |
 
 이름은 목표 설계 기준이다. Core 도메인은 EF, Redis, Outbox 테이블, JSON 스키마에 의존하지 않는다. 업무별 이벤트가 늘어날 때 추가하는 항목은 도메인 이벤트 타입, 외부 매핑과 검증 사례다. 저장 포트에 이벤트별 메서드를 추가하지 않는다.
 
@@ -63,7 +64,7 @@ flowchart TD
 [AggregateRoot](../../src/CloudSharp.Core/Domain/Common/Event/AggregateRoot.cs)는 이벤트를 발생 순서대로 보관하고 읽기 전용 `DomainEvents` 목록과 `protected void Raise(IDomainEvent domainEvent)`를 제공한다. 이벤트를 발생시키는 도메인에만 적용한다. `DomainEvents`는 읽은 시점의 복사본이다. 커밋이 확인되면 TransactionExecutor가 `RemoveDomainEvents`로 이번에 반영한 이벤트만 지운다. 이 메서드는 EventId로 비교하고 목록에 없는 이벤트는 무시한다. Infrastructure에서 호출하므로 public이지만 도메인과 유즈케이스는 호출하지 않는다.
 
 - 새 Aggregate 생성과 실제 상태 전이가 성공한 뒤에만 기록한다. 유효성 검사 실패, 같은 값으로 변경, 멱등 성공, `Reconstitute`와 조회에서는 기록하지 않는다.
-- 이벤트는 PublicId, 변경 후 버전, 발생 시각, 사유 코드처럼 발생 당시 필요한 값을 복사한다. 가변 Aggregate 참조나 최종 저장 시 다시 조회한 상태를 본문으로 사용하지 않는다.
+- 이벤트는 PublicId, 변경 후 버전, 발생 시각, 사유 코드처럼 발생 당시 필요한 값을 복사한다. 가변 Aggregate 참조나 최종 저장 시 다시 조회한 상태를 본문으로 사용하지 않는다. 버전이 없는 `FileAnalysis`·`TrashOperation`은 버전을 담지 않는다. 도메인별 필드와 기록 조건은 [도메인 이벤트](../events/README.md)에 있다.
 - 하나의 변경을 여러 객체가 함께 처리할 때 이벤트를 남기는 주체를 한 곳으로 정한다. `File`과 `Folder`는 내부 `DirectoryEntry`가 보고한 변경을 자신의 공개 이벤트로 남긴다. 태그 병합은 `Tag.MergeInto`에서만 기록해 공통 삭제 로직을 거치더라도 `TagDeleted`가 생기지 않는다.
 - 같은 대상과 같은 이벤트 종류여도 서로 다른 변경에는 다른 EventId를 부여한다. 한 번의 파일 변경에서 이름과 부모가 모두 바뀌면 `FileRenamed`와 `FileMoved`가 하나씩 생긴다. 새 발생은 생성자로 만든다. `with` 식은 EventId를 그대로 복사하므로 새 발생을 만들 때 쓰지 않는다.
 - 변경이 발생한 뒤 저장 포트에 전달되지 않은 객체의 이벤트는 Outbox에 들어가지 않는다. 저장 직후 객체를 다시 바꾸면 변경 등록도 다시 해야 한다.
@@ -216,7 +217,7 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 | `event_id`, `occurred_at` | 도메인이 기록한 발생 ID와 UTC 시각을 유지한다. |
 | `event_type`, `event_version` | 명시한 계약 이름과 스키마 버전이다. Aggregate 상태 버전과 구분한다. |
 | `aggregate_type`, `aggregate_public_id` | 대상 종류와 공개 ID를 쓴다. 신규 객체의 DB 내부 ID를 얻으려고 추가 저장하지 않는다. |
-| `aggregate_id`, `space_id`, `actor_user_id` | 필요하고 확인된 경우에만 내부 추적용으로 저장한다. 시스템 작업에는 행위자가 없을 수 있다. |
+| `aggregate_id`, `space_id`, `actor_user_id` | v1에서는 비워 둔다. 도메인 이벤트가 내부 숫자 ID를 담지 않기 때문이다. 내부 추적이 필요해지면 이벤트 필드와 함께 정한다. |
 | `payload_json`, `headers_json` | 허용한 payload와 추적 정보만 포함한다. 외부에 내부 숫자 ID, 토큰, 해시, 비밀번호, 파일 경로나 본문을 노출하지 않는다. |
 | `status`, `attempts`, `available_at`, `created_at` | 최초 상태는 `PENDING`, 발행 시도는 0이다. 예약이 없으면 발생 시각부터 발행할 수 있다. 생성 시각은 실제 적재 시각이다. |
 
@@ -226,6 +227,13 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 2. 선점을 커밋한 뒤 DB 트랜잭션 밖에서 공용 Redis Stream에 `XADD`한다. 이벤트당 논리적 발행은 하나이고 별도 `outbox_deliveries` 테이블은 두지 않는다. 응답이 유실되면 물리적으로 중복 발행될 수 있다.
 3. 선점 당시 소유자와 만료 시각이 일치하고 선점이 여전히 유효할 때만 메시지 ID와 `PUBLISHED`를 기록한다. 발행 실패도 소유권을 검사해 반영한다. 만료 복구는 관찰한 선점이 그대로이고 기간이 지난 경우에만 수행한다. 이미 선점을 잃은 Relay는 새 소유자의 결과를 변경할 수 없다.
 4. 각 그룹은 공용 Stream을 독립적으로 읽고 같은 그룹의 Worker들은 일을 나눠 맡는다. 담당 범위 밖의 이벤트도 읽어서 해당 그룹이 바로 ACK한다. 담당 이벤트의 미지원 버전이나 누락된 처리기는 실패로 격리한다. `PUBLISHED`는 Redis가 발행을 수락했다는 뜻이며 그룹별 완료 여부는 실행 이력에 기록한다.
+
+## SSE 전달 책임
+
+현재는 단일 API 인스턴스가 `GET /api/v2/events/stream` 연결을 메모리에서 관리하고 각 클라이언트에 직접 전송한다. SSE 전용 서버나 별도 Redis Pub/Sub 중계는 두지 않는다. 업무 유즈케이스는 SSE 연결이나 전송 결과에 의존하지 않는다.
+
+- **화면 갱신**은 API 프로세스의 Realtime 소비자가 공용 Stream을 읽어 연결된 사용자에게 재조회 신호를 보내는 방식이다. 소비자 그룹 없이 `XREAD`로 시작 시점(`$`) 이후만 읽고 실행 이력·ACK·DLQ를 두지 않으므로 위 그룹 처리 규칙의 예외다. API가 재시작하면 SSE 연결이 모두 끊기고 클라이언트가 다시 연결해 화면을 다시 조회하므로 재시작 동안 놓친 신호는 복구하지 않는다. v1의 화면 갱신 신호는 Mount 이벤트로 보내는 [`mounts.changed`](../events/mount-events.md#클라이언트-전달)다.
+- **영속 알림**은 `notification` 그룹이 PostgreSQL에 저장한다. API는 연결된 사용자의 알림을 짧은 주기(기본 2초)로 각 연결의 cursor 이후부터 조회해 보낸다. 재연결 시 `Last-Event-ID` 이후를 보충하는 조회와 같다. 지연을 줄여야 하면 PostgreSQL `LISTEN/NOTIFY`로 같은 조회를 바로 깨운다. SSE 전송 실패로 완료된 알림 저장 작업을 다시 실행하지 않는다.
 
 ## 식별자와 저장 경계
 

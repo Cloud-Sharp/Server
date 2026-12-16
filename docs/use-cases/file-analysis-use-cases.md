@@ -85,7 +85,7 @@ flowchart LR
     G --> H["결과 반영<br/>thumbnailAvailable"]
 ```
 
-1. **전달.** Upload finalize에서 `File.Create`가 남기는 `FileCreated` 이벤트를 파일 분석 그룹이 읽고 파일 PublicId로 FA-01을 실행한다. [이벤트 목록](../../contracts/events/README.md#이벤트-목록)
+1. **전달.** Upload finalize에서 `File.Create`가 남기는 `FileCreated` 이벤트를 `file-analysis` 그룹이 읽고 파일 PublicId로 FA-01을 실행한다. [이벤트 목록](../../contracts/events/README.md#이벤트-목록)
 2. **대상.** 트랜잭션에서 Mount 범위 없이 파일과 Space 상태를 읽는다. 파일이 없거나 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`이면 아무것도 계획하지 않는다(기본값 11).
 3. **유형.** 그 파일에 실행이 하나도 없는 유형만 계획하므로, 같은 이벤트가 다시 전달돼도 실행이 늘지 않는다.
    - `MALWARE_SCAN`: 검사 상태가 `PENDING`인 파일에 계획한다. 이때 스캔이 꺼져 있으면 계획하지 않고 `File.SkipScan`으로 `SKIPPED`로 바꾼다(기본값 12). 파일을 만든 뒤 계획하기 전에 스캔을 끄면 FL-08이 찾을 실행이 아직 없어 파일이 `PENDING`에 남기 때문이다. 이미 검사 실행이 있으면 스캔이 꺼져 있어도 건드리지 않는다. 끈 시각 전에 계획된 검사의 취소와 `SKIPPED` 전이는 FA-04가 맡는다.
@@ -98,7 +98,7 @@ flowchart LR
 
 ### 공통 흐름
 
-1. **전달.** 파일 분석 그룹이 `FileAnalysisPlanned`를 읽어 기존 Job을 확인하거나 새로 등록하고, 실행 PublicId와 JobId로 FA-02를 실행한다. 같은 Job이 다시 오거나 다른 Job이 같은 실행을 가리켜도 2단계가 한 Job만 처리하게 한다. [WorkerJob 도메인](../../.llm/domains/worker-job.md)
+1. **전달.** `file-analysis` 그룹이 `FileAnalysisPlanned`를 읽어 기존 Job을 확인하거나 새로 등록하고, 실행 PublicId와 JobId로 FA-02를 실행한다. 같은 Job이 다시 오거나 다른 Job이 같은 실행을 가리켜도 2단계가 한 Job만 처리하게 한다. [WorkerJob 도메인](../../.llm/domains/worker-job.md)
 2. **점유.** 트랜잭션에서 실행을 읽는다.
    - 실행이 없거나 이미 끝났으면(`COMPLETED`·`PARTIAL`·`FAILED`) 아무것도 바꾸지 않고 성공으로 끝낸다. 재전달된 Job이 결과를 두 번 반영하지 않는다.
    - `PROCESSING`이고 JobId가 같으면 앞선 전달이 처리 중에 멈춘 것이므로 3단계부터 이어서 처리한다. 시도 수는 오르지 않는다. JobId가 다르면 다른 Job이 처리 중이므로 끝낸다.
@@ -172,7 +172,7 @@ flowchart LR
 
 ## 실행 복구 (FA-03)
 
-주기 Worker가 전달이 끊겼거나 처리 중에 멈춘 실행을 찾아 다시 진행시킨다. FA-03은 전달 누락, 시간 초과, 계획 누락을 판단하기 전에 해당 파일·실행에 대한 파일 분석 그룹의 상태를 확인한다. 같은 작업의 미발행 이벤트, 진행 중인 전달 복구, DLQ 기록 대기 또는 미해결 격리가 있으면 그 경로를 우회해 작업을 다시 시작하지 않는다. 격리 건은 [후속 수동 재시도](../decisions/follow-up-use-cases.md#dlq-수동-재시도) 대상으로 보존한다.
+주기 Worker가 전달이 끊겼거나 처리 중에 멈춘 실행을 찾아 다시 진행시킨다. FA-03은 전달 누락, 시간 초과, 계획 누락을 판단하기 전에 해당 파일·실행에 대한 `file-analysis` 그룹의 상태를 확인한다. 같은 작업의 미발행 이벤트, 진행 중인 전달 복구, DLQ 기록 대기 또는 미해결 격리가 있으면 그 경로를 우회해 작업을 다시 시작하지 않는다. 격리 건은 [후속 수동 재시도](../decisions/follow-up-use-cases.md#dlq-수동-재시도) 대상으로 보존한다.
 
 - **전달 누락.** `PENDING` 실행의 계획 시각에 최대 대기 시간과 유예를 더한 시각이 지나면 전달 이력을 확인한다. Stream에서 메시지가 유실된 경우에는 보존된 이벤트의 EventId로 전송을 복구한다. 기존 전달로 진행할 수 없을 때만 실행 행을 잠그고 이력을 재확인한 뒤 공통 수집기에 새 EventId로 `FileAnalysisPlanned`를 등록한다. 기존 실행의 PublicId와 유형은 유지한다. 최대 대기 시간은 자동 재시도 backoff의 상한(jitter 포함)이고, 첫 실행과 재시도 요청은 0이다. 그래서 시도 수가 0인 실행(첫 실행·재시도 요청)과 1 이상인 실행(자동 재시도)에 서로 다른 기준을 적용하며, backoff를 기다리는 재시도는 건드리지 않는다. 다시 보낸 Job은 FA-02의 점유가 걸러 낸다.
 - **멈춘 실행.** `PROCESSING` 실행 중, 시작 시각에 유형의 시간 상한과 유예를 더한 시각이 지난 실행을 `Fail(ANALYSIS_TIMEOUT)`으로 끝내고, 같은 트랜잭션에서 [재시도](#실패와-재시도) 규칙을 적용한다. 원래 처리가 늦게 끝나면 FA-02 5단계에서 결과를 버린다.
@@ -181,7 +181,7 @@ flowchart LR
 
 ## 스캔 중지 처리 (FA-04)
 
-- 시스템 어드민이 스캔을 끄면 설정 변경과 같은 트랜잭션에 기록한 이벤트가 Worker Job이 되고, handler는 스캔을 끈 시각으로 FA-04를 실행한다. 설정 변경 유즈케이스, 이벤트, 끈 시각을 저장할 위치는 시스템 설정 설계에서 정한다. [관리자 API의 바이러스 스캔](../../.llm/api/admin-internal.md#6-바이러스-스캔)
+- 시스템 어드민이 스캔을 끄면 설정 변경과 같은 트랜잭션에 기록한 이벤트가 Worker Job이 되고, handler는 스캔을 끈 시각으로 FA-04를 실행한다. 설정 변경 유즈케이스와 끈 시각을 저장할 위치는 시스템 설정 설계에서 정한다. 이벤트는 [`MalwareScanDisabled`](../events/system-settings-events.md)다. [관리자 API의 바이러스 스캔](../../.llm/api/admin-internal.md#6-바이러스-스캔)
 - 끈 시각이 `IClock.UtcNow`보다 늦으면(노드 사이 시계 차이) RP-44를 읽기 전에 `ANALYSIS_INVALID_STATE`를 반환한다. 시계 오차로 인한 일시적 인프라 장애가 확인되면 시각을 다시 확인한 뒤 복구하고, 입력 오류로 확정되면 DLQ에 격리한다(기본값 20). 도메인이 끈 시각 이전의 취소를 막기 때문이다.
 - FA-04는 FL-08을 batch마다 한 트랜잭션으로 반복한다. RP-44가 끈 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 실행과 파일을 계획 순서로 읽는다. 실행마다 `CancelMalwareScan(끈 시각, now)`으로 `FAILED`·`ANALYSIS_SCAN_DISABLED`를 만들고 `FileAnalysisFailed`를 기록하며, 파일이 `PENDING`이면 `File.SkipScan`으로 `SKIPPED`로 바꾼다. `PURGED` 파일은 바꾸지 않고 분석만 취소한다. 모든 batch에 처음 받은 시각을 넘기므로, 처리 중에 스캔을 다시 켜도 그 뒤에 계획된 검사는 건드리지 않는다.
 - 읽은 실행이 batch 크기보다 적으면 끝낸다. 실행 상태나 파일 버전이 충돌하면 그 batch를 롤백하고 다시 읽는다. Job이 중간에 멈춰도 다시 전달되면 남은 실행부터 이어서 처리한다.
@@ -255,7 +255,7 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - **보존.** 데이터베이스 보존 정책은 끝난 FileAnalysis를 "14일 또는 참조 File 삭제 시점 중 늦은 시점"에 지운다. 그래서 파일이 있는 동안에는 실행 이력을 지우지 않으며, TR-09가 파일과 함께 지운다. [삭제·보존 정책](../../.llm/database/README.md#삭제보존-정책)
 - **Mount.** `FILES_REANALYZE`는 Mount 범위 권한이므로 Mount 덮어쓰기 목록·교체·권한 미리보기와 `myAccess.permissions`에 나온다. 그 규칙은 [Mount 유즈케이스](mount-use-cases.md)가 맡는다.
 - **Share.** 공개 공유에는 썸네일이 없다. 공개 탐색의 미리보기 가용 값은 File 유즈케이스의 계산을 쓴다. [Share Link에 두지 않는 것](share-link-use-cases.md#v1에-두지-않는-것)
-- **감사·알림.** 탐지(`FileMalwareDetected`)는 FL-04가 기록하고 감사와 알림 투영이 소비한다. FA-06·08은 AuditEvent를 남긴다(기본값 10·15). 분석 완료·부분 완료·실패 이벤트의 소비자는 아직 없다.
+- **감사·알림.** 탐지는 FL-04가 `FileMalwareDetected`를 기록하고 같은 트랜잭션에서 감사를 직접 저장한다. 알림은 `notification` 그룹이 이 이벤트를 받아 만든다. FA-06·08은 AuditEvent를 남긴다(기본값 10·15). 분석 완료·부분 완료·실패 이벤트의 소비자는 아직 없다. [소비자 그룹](../events/consumer-groups.md)
 - **시스템 설정.** 스캔 사용 여부와 대응 단계, 스캔을 끈 시각과 그 이벤트는 시스템 설정 기능이 맡는다. 이 문서는 현재 값을 계획(FA-01)과 재검사 여부(FA-06·08)에만 쓴다.
 - **Space 삭제.** Space 삭제 정리는 소속 파일의 분석 행과 썸네일 자산도 지운다. 진행 중인 실행과의 순서는 [Space 삭제 완료](../decisions/follow-up-use-cases.md#유즈케이스) 설계에서 정하며, 그때까지 FA-02는 `DELETING` Space의 실행을 시작하지 않는다(기본값 11).
 - **Worker·Outbox.** 그룹별 Job 처리 이력(`worker_job_executions`), 인프라 복구, 첫 처리 실패의 DLQ 격리는 [Outbox와 Worker 설계](../adr/outbox-worker.md)를 따른다. 수동 재시도는 후속 기능이다. 분석의 다음 실행은 전달 가능 시각을 늦춘 Outbox 기록으로 예약한다(기본값 3).
@@ -366,7 +366,7 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - **반영.** 포인터는 순서가 더 큰 결과로만 옮겨지며, 파일 버전·`updatedAt`·ETag는 그대로다. 첫 `METADATA` 결과에서만 자동 태그가 붙고 파일 버전이 오른다. `IMAGE`·`VIDEO` 결과에서만 `THUMBNAIL`이 한 번 계획된다. 휴지통 파일에도 반영되어 복원 뒤에도 남는다. `PURGING` 파일에는 검사 판정만 기록되고 포인터·태그는 바뀌지 않는다. 재분석이 실패해도 반영된 결과와 미리보기는 그대로다.
 - **검사.** `PASSED`·`MALICIOUS`·부분 검사가 표대로 기록되고 이벤트가 같은 트랜잭션에 남는다. 파일이 `PENDING`이 아니면 실행만 끝나고 파일은 그대로다. 이름 변경과 겹친 판정은 반영만 다시 시도해 둘 다 남는다.
 - **썸네일.** 같은 실행을 다시 처리하면 같은 key를 덮어쓰고, 다른 전달이 완료한 자산은 지우지 않는다. 시간 초과·취소로 버린 결과와 `PURGING` 파일의 결과는 자산을 지운다. 영구 삭제는 이전 실행의 자산까지 지운다. 손상된 이미지와 한도를 넘는 이미지는 `ANALYSIS_UNSUPPORTED`로 끝나고 원문 접근에 영향이 없다.
-- **복구.** 전달이 끊긴 `PENDING` 실행은 다시 전달되고, backoff를 기다리는 재시도는 그동안 건드리지 않는다. 시간 상한을 넘긴 `PROCESSING` 실행은 `ANALYSIS_TIMEOUT`으로 끝나 다음 실행이 생기며, 늦게 끝난 원래 처리는 결과를 버린다. `METADATA` 실행이 없는 최근 파일은 다시 계획된다. 가용성 장애가 나면 남은 후보를 처리하지 않고 실패를 반환한다. 파일 분석 그룹이 격리한 Job은 FA-03이 재전달·시간 초과 처리·재계획하지 않는다.
+- **복구.** 전달이 끊긴 `PENDING` 실행은 다시 전달되고, backoff를 기다리는 재시도는 그동안 건드리지 않는다. 시간 상한을 넘긴 `PROCESSING` 실행은 `ANALYSIS_TIMEOUT`으로 끝나 다음 실행이 생기며, 늦게 끝난 원래 처리는 결과를 버린다. `METADATA` 실행이 없는 최근 파일은 다시 계획된다. 가용성 장애가 나면 남은 후보를 처리하지 않고 실패를 반환한다. `file-analysis` 그룹이 격리한 Job은 FA-03이 재전달·시간 초과 처리·재계획하지 않는다.
 - **스캔 중지.** 끈 시각보다 먼저 계획된 대기·진행 중 검사만 `FAILED`·`ANALYSIS_SCAN_DISABLED`가 되고 파일은 `SKIPPED`가 된다. 처리 중에 다시 켠 뒤 계획된 검사는 그대로다. 취소된 검사가 늦게 끝나도 파일은 바뀌지 않는다. 취소된 실행은 자동 재시도와 재시도 요청의 대상이 아니다. `PURGED` 파일은 분석만 취소되고 그대로 남는다. 끈 시각이 현재 시각보다 늦으면 아무것도 읽지 않고 실패한다.
 - **재분석 권한.** 기본 ADMIN과 Space 소유자는 모든 Mount에서 `FILES_REANALYZE`를 갖고, 기본 MEMBER·VIEWER는 갖지 않아 FA-05·06이 404다. Mount 덮어쓰기로 허용하면 그 Mount에서만 쓸 수 있고, `FILES_READ`를 거부하면 함께 무효다. 이 권한이 없는 사람은 덮어쓰기로 다른 사람에게 줄 수 없다. 보관된 Space·Mount에서 FA-05는 성공하고 FA-06은 409다. 다른 Mount의 실행 PublicId는 404이며 응답은 없는 실행과 같다. `PRIVATE` Mount의 실패는 그 Mount를 볼 수 없는 사람에게 보이지 않는다.
 - **실패 조회·재시도.** FA-07·08은 `SYSTEM_ADMIN` Session이 아니면 403이다. 목록은 최신 실행 중 실패·부분 성공만 반환하고, 취소·대상 없음 실행과 영구 삭제 중인 파일은 뺀다. 끝난 시각이 같으면 PublicId 내림차순이며, 정렬과 cursor 경계에서 누락·중복이 없고, FA-05 항목에는 실행기 정보가 없다. 재시도는 최신이 아닌 실행, 끝나지 않은 실행, 취소된 실행에 409이고, 새 실행의 시도 수는 0이다. `MALWARE_SCAN` 재시도는 스캔이 꺼져 있거나 파일이 `FAILED`가 아니면 409이고, 성공하면 파일이 `PENDING`으로 돌아가 버전이 오른다. 두 경로 모두 AuditEvent가 남고 FA-08에는 사유가 담긴다. FA-06과 FA-08이 같은 실행을 동시에 다시 시도해도 하나만 성공한다.

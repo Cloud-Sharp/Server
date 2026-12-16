@@ -59,6 +59,19 @@
 - [Content Repository](repositories/content-repositories.md) — 위치 목록·공개 탐색 목록·검색 조회, 유즈케이스별 포트 호출 순서와 재사용 포트, 정렬 인덱스·cursor 기본값
 - [Tag Repository](repositories/tag-repositories.md) — Tag 목록·조회와 잠금 조회, 이름 확인, Tag·연결 변경과 일괄 제거·이동, 자동 태그 Tag 조회, 저장 오류 변환
 
+## 도메인 이벤트
+
+- [도메인 이벤트](events/README.md) — record 형태와 필드 순서, 기록 시점, 공개 계약과의 대응, 2차 범위와 확정한 기본값
+- [File 이벤트](events/file-events.md) — 생성, 이름·부모 변경, 검사 판정, 악성 격리 해제, 태그 집합 변경
+- [Folder 이벤트](events/folder-events.md) — 생성과 이름·부모 변경
+- [Tag 이벤트](events/tag-events.md) — 생성, 이름·색상 변경, 삭제와 병합
+- [ShareLink 이벤트](events/share-link-events.md) — 생성, 정책 변경, 비활성화·활성화·만료·폐기와 폐기 사유
+- [TrashOperation 이벤트](events/trash-operation-events.md) — 작업 요청·완료·실패와 상태 변경 없는 재전달
+- [FileAnalysis 이벤트](events/file-analysis-events.md) — 실행 계획과 전달 가능 시각, 완료·부분 완료·실패
+- [Mount 이벤트](events/mount-events.md) — 개설, 설정 변경, 보관·재활성화, 권한 덮어쓰기 변경과 SSE 변경 신호
+- [시스템 설정 이벤트](events/system-settings-events.md) — 스캔을 끈 시각으로 FA-04를 시작하는 `MalwareScanDisabled`
+- [소비자 그룹](events/consumer-groups.md) — 그룹별 담당 이벤트, Realtime 소비자, 알림 전송 주기 조회, 감사 직접 저장, 그룹이 아닌 주기 작업
+
 ## 설계·운영 문서
 
 - [Transactional Outbox와 Worker 설계](adr/outbox-worker.md) — 도메인 이벤트 수집, UnitOfWork 적재, 공용 Stream, 인프라 복구, DLQ와 수동 재시도

@@ -44,6 +44,7 @@ CloudSharp Production v1의 Mount 조회·개설·설정·보관·사용량과 R
 3. **기존 Mount 변경.** Mount filter가 유효 `MOUNT_MANAGE`를 확인한다. 유즈케이스는 트랜잭션에서 최신 Space가 활성인지와 인가된 Mount의 소속을 다시 읽어 확인하고, Mount의 버전을 `If-Match`와 대조하고 `IClock.UtcNow`를 도메인 행위에 전달한다. 실제 변경만 Mount 버전을 올리며, 저장 시 읽은 버전으로 낙관적 동시성을 확인한다. 덮어쓰기 행의 추가·갱신·삭제와 Mount 버전·수정 시각을 한 트랜잭션에 저장한다. [권한 변경 저장 계약](../repositories/mount-repositories.md#저장-선행-조건과-트랜잭션)
 4. **MT-04~06 설정과 상태.** `PATCH`는 `name`, `visibility` 중 하나 이상을 받고 명시적 `null`은 거부한다. `UpdateSettings`로 전달한 필드만 변경하며, 공개 범위를 바꿔도 명시적 부여는 유지한다. 같은 설정은 현재 ETag로 성공한다. `Archive`·`Reactivate`에 잘못된 출발 상태를 전달하면 `409 REQUEST_CONFLICT`다.
 5. **MT-08~09 덮어쓰기 교체.** 같은 Space의 삭제되지 않은 Role, 또는 활성 계정이면서 Space 소유자나 활성 멤버인 사용자를 해석한다. 허용·거부 상태가 바뀌는 권한은 요청자의 Mount 유효 권한에 있어야 하며 아니면 403이다. `SetOverwrite`에 해당 대상의 전체 `allow`·`deny`를 넘긴다. 둘 다 빈 배열이면 제거이며, 같은 Space에 존재함을 확인할 수 있는 삭제된 Role이나 정지된 멤버에도 허용한다. 이미 없으면 빈 결과와 현재 Mount 버전을 반환하며 등록·저장 없이 성공한다. 미존재·다른 Space 대상은 빈 배열이어도 404다. 동일 집합 재설정도 기존 ETag를 반환한다. [Mount 권한 계약](../../contracts/permissions/README.md#mount-권한)
+6. **이벤트.** MT-02와 실제로 Mount를 바꾼 MT-04~06·MT-08~09는 Mount가 이벤트를 남기고 저장소가 같은 트랜잭션에서 수집한다. 버전이 그대로인 요청에는 이벤트가 없다. 클라이언트에는 API의 Realtime 소비자가 SSE `mounts.changed`로 알린다. [Mount 이벤트](../events/mount-events.md)
 
 ## 오류 계약
 
@@ -63,7 +64,7 @@ Mount filter가 소속과 `MOUNT_VIEW`를 먼저 확인한 뒤 Mount 상태와 �
 
 ## Space·콘텐츠 연동과 검증 기준
 
-- **멤버십.** 정지하면 모든 Mount 접근을 중단하고 사용자 덮어쓰기를 보존한다. 재활성화하면 현재 덮어쓰기를 다시 평가한다. 제거·탈퇴로 `LEFT`가 될 때는 동일 Space의 모든 Mount에서 사용자의 덮어쓰기를 일괄 제거하고 영향받은 Mount만 갱신한다. 멤버십 변경과 제거는 한 트랜잭션으로 처리한다. 초기 덮어쓰기를 포함한 사용자 덮어쓰기와 `LEFT` 전환은 동일 Space·사용자 단위로 직렬화하고 잠금을 획득한 뒤 자격을 다시 확인한다. 소유권 이전 시 관리자 우회는 새 소유자 기준으로 계산하며 사용자 덮어쓰기는 각 사용자에게 남는다. [Membership 유즈케이스](space-use-cases.md#3-space-membership) · [직접 부여 저장 계약](../../.llm/database/mounts.md#mount_user_grants)
+- **멤버십.** 정지하면 모든 Mount 접근을 중단하고 사용자 덮어쓰기를 보존한다. 재활성화하면 현재 덮어쓰기를 다시 평가한다. 제거·탈퇴로 `LEFT`가 될 때는 동일 Space의 모든 Mount에서 사용자의 덮어쓰기를 일괄 제거하고 영향받은 Mount만 갱신한다. 영향받은 Mount마다 `SetOverwrite`를 빈 집합으로 호출해 버전을 올리고 `MountPermissionsChanged`를 남긴다. 멤버십 변경과 제거는 한 트랜잭션으로 처리한다. 초기 덮어쓰기를 포함한 사용자 덮어쓰기와 `LEFT` 전환은 동일 Space·사용자 단위로 직렬화하고 잠금을 획득한 뒤 자격을 다시 확인한다. 소유권 이전 시 관리자 우회는 새 소유자 기준으로 계산하며 사용자 덮어쓰기는 각 사용자에게 남는다. [Membership 유즈케이스](space-use-cases.md#3-space-membership) · [직접 부여 저장 계약](../../.llm/database/mounts.md#mount_user_grants)
 - **콘텐츠 탐색과 변경.** Space는 Mount 없이 시작할 수 있고, 각 Mount는 빈 상태에서 자체 PublicId로 파일 탐색의 진입점이 된다. 콘텐츠 endpoint는 Mount filter로 `FILES_READ`·`FILES_DOWNLOAD`·`FILES_WRITE`를 요구하며, 이 권한은 Space Role 기본값에 해당 Mount의 덮어쓰기를 적용한 유효 권한이다. `GET M/children`은 부모 폴더가 null인 최상위 파일·폴더를 조회한다. 부모 폴더를 지정하면 같은 Mount에 속해야 하며, 최상위와 하위의 각 위치에서 파일·폴더가 이름 유일성 규칙을 공유한다. 이동과 복원의 명시적 null은 Mount 바로 아래를 뜻한다. 이동에서 부모를 생략하면 현재 위치를 유지하고, 복원에서 생략하면 원래 위치를 사용한다. [콘텐츠 권한 계약](../../contracts/permissions/README.md#콘텐츠전송-endpoint) · [Folder 유즈케이스](folder-use-cases.md)
 - **용량과 쓰기.** 업로드 허용·예약은 Space 전체 quota로 판단한다. Mount 보관은 해당 Mount의 파일 쓰기를 막고 Space 보관은 모든 소속 Mount의 파일 쓰기를 막는다. [콘텐츠 트리와 용량](../../.llm/domains/mount.md#콘텐츠-트리와-용량)
 - **검증.** Role·사용자 허용·거부의 적용 순서, `ADMIN` 우회, 공용·제한 Mount 조회, `MOUNT_VIEW`·`FILES_READ` 부재에 따른 암묵적 무효화와 404 마스킹, 가지지 않은 권한의 덮어쓰기 거부를 확인한다. 비가시 항목이 정렬 중간에 있어도 목록 페이지를 채우고, cursor 재사용 시 변경된 멤버십과 Role을 반영하는지 검증한다. 개설의 롤백·재생, 동시 권한 변경의 ETag 충돌, 직접 부여와 탈퇴의 경합, 두 종류의 보관 상태도 검증한다. [기존 Mount 도메인 테스트](../../tests/CloudSharp.Core.Tests/Domain/Mounts/MountTests.cs)

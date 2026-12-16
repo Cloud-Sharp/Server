@@ -1,0 +1,56 @@
+# FileAnalysis 이벤트
+
+[FileAnalysis](../../src/CloudSharp.Core/Domain/FileAnalyses/FileAnalysis.cs)가 분석 실행의 계획과 종료를 기록한다. 실행마다 계획 한 건과 종료 한 건을 남긴다. 검사 판정과 자동 태그 반영은 [File](file-events.md)이 기록한다. [공통 규칙](README.md#공통-규칙) · [FileAnalysis 도메인 설계](../../.llm/domains/file-analysis.md#이벤트) · [FileAnalysis 유즈케이스](../use-cases/file-analysis-use-cases.md)
+
+## 이벤트 목록
+
+| 이벤트 | 기록하는 행위 | 기록 조건 | 추가 정보 | 소비자 |
+|---|---|---|---|---|
+| `FileAnalysisPlanned` | `Create`, `ScheduleRetry` | 새 실행을 만듦. 재시도도 새로 만든 실행이 기록한다. | `AnalysisType`, `AvailableAt` | `file-analysis` (FA-02) |
+| `FileAnalysisCompleted` | `Complete` | `PROCESSING → COMPLETED` | `AnalysisType` | 없음 |
+| `FileAnalysisPartiallyCompleted` | `CompletePartial` | `PROCESSING → PARTIAL` | `AnalysisType`, `ErrorCode` | 없음 |
+| `FileAnalysisFailed` | `Fail`, `CancelMalwareScan` | `FAILED`로 끝남. 실행 실패, 시간 초과, 대상 없음, 스캔 중지 취소를 가리지 않는다. | `AnalysisType`, `ErrorCode` | 없음 |
+
+`AvailableAt`은 즉시 실행이면 `now`, 지연 실행이면 호출자가 정책으로 계산한 UTC 시각이다. 매퍼는 이 값을 Outbox의 `available_at`에 넣고 `OccurredAt`과 섞지 않는다. `ScheduleRetry`는 내부에서 `Create`로 다음 실행을 만들므로 계획은 그 새 실행이 한 번만 기록한다.
+
+FA-03이 기존 실행의 전달 누락을 확인하면 복구 흐름이 그 실행의 PublicId로 `FileAnalysisPlanned`를 만들어 [공통 수집기](../adr/outbox-worker.md#상태-변경-없는-재전달)에 등록한다.
+
+## Record 정의
+
+```csharp
+using CloudSharp.Core.Domain.Common.Event;
+
+namespace CloudSharp.Core.Domain.FileAnalyses.Event;
+
+public sealed record FileAnalysisPlanned(
+    Guid FileAnalysisPublicId, FileAnalysisType AnalysisType, DateTimeOffset AvailableAt, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
+public sealed record FileAnalysisCompleted(
+    Guid FileAnalysisPublicId, FileAnalysisType AnalysisType, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+
+public sealed record FileAnalysisPartiallyCompleted(
+    Guid FileAnalysisPublicId, FileAnalysisType AnalysisType, string ErrorCode, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
+public sealed record FileAnalysisFailed(
+    Guid FileAnalysisPublicId, FileAnalysisType AnalysisType, string ErrorCode, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+```
+
+`FileAnalysis`에는 버전이 없어 `Version`을 두지 않는다. (기본값 1) `FileAnalysisPartiallyCompleted`의 `ErrorCode`는 `CompletePartial`에 넘긴 경고 코드다. 스캔 중지 취소의 `ErrorCode`는 `ErrorCodes.FileAnalysis.ScanDisabled`다. 분석 결과 JSON은 담지 않는다.
+
+## 기록하지 않는 경우
+
+- `Start`의 실행 점유
+- `PROCESSING`이 아닌 실행의 종료 실패와 취소 조건에 맞지 않는 `CancelMalwareScan` 실패
+- `ScheduleRetry`를 호출한 기존 실행. 기존 실행은 끝날 때 이미 종료 이벤트를 남겼다.
+
+## 공개 계약
+
+모든 이벤트를 같은 이름의 [공개 계약](../../contracts/events/README.md#이벤트-목록)으로 보낸다. payload에는 `analysisPublicId`와 `analysisType`을 담고 부분 완료와 실패에는 `errorCode`를 더한다. `analysisPublicId`는 `aggregatePublicId`와 같다. [`file-analysis` 그룹](consumer-groups.md#그룹)은 `FileAnalysisPlanned`를 받아 FA-02를 실행한다. 완료·부분 완료·실패 이벤트를 받는 그룹은 아직 없다.
+
+## 구현할 때 바꿀 코드
+
+- [ADR](../adr/outbox-worker.md#스냅샷과-예약-작업)에 따라 `Create`와 `ScheduleRetry`가 UTC `availableAt`을 받는다. 지금은 두 행위 모두 받지 않는다.
+- `IFileAnalysisEventWriter`는 계획·종료와 FA-03의 재전달을 모두 전환한 뒤 제거한다.

@@ -16,7 +16,7 @@
 | AU-04 전체 로그아웃 | `DELETE /api/v2/auth/sessions` | 사용자 `securityVersion`을 올리고 모든 Session을 폐기한다. | P1-06 (P0) | [Auth 유즈케이스](../use-cases/auth-use-cases.md#1-등록과-session-관리) · [Session 설계](../../.llm/auth/session-token.md#62-전체-session-로그아웃) |
 | US-02 내 프로필 수정 | `PATCH /api/v2/me` | User `If-Match`로 `displayName`만 바꾼다. 빈 PATCH는 400이다. | 없음 | [Auth 유즈케이스](../use-cases/auth-use-cases.md#2-내-계정) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필) |
 | MT-11 Mount 사용량 조회 | `GET M/usage` | `MOUNT_VIEW`로 `PURGED`가 아닌 파일 크기의 합(`usedBytes`)을 반환한다. Content 구현 뒤, 파일 크기를 집계하는 RP-28 `IMountUsageReader`와 함께 구현한다. | 없음 | [Mount API](../api/mount-api.md#후속-사용량-조회) · [Mount Repository](../repositories/mount-repositories.md) |
-| Space 삭제 완료 (내부) | 없음. SP-07 뒤의 Worker | `DELETING` Space의 종속 리소스를 정리하고, 사용량과 예약량이 모두 0이면 `DELETED`로 바꾼다. 두 값이 0이 되려면 파일 영구 삭제(P2-09)와 업로드 예약 정리(P2-05)가 있어야 한다. | P2-01 (P0) | [Space 유즈케이스](../use-cases/space-use-cases.md#1-space) · [SP-07](../api/space-api.md#sp-07-space-삭제-요청) · [Space 상태 전이](../../.llm/domains/space.md#상태-전이) |
+| Space 삭제 완료 (내부) | 없음. `DELETING` Space를 찾는 주기 Worker. 이벤트와 소비자 그룹을 두지 않는다. [소비자 그룹](../events/consumer-groups.md#그룹이-아닌-작업) | `DELETING` Space의 종속 리소스를 정리하고, 사용량과 예약량이 모두 0이면 `DELETED`로 바꾼다. 두 값이 0이 되려면 파일 영구 삭제(P2-09)와 업로드 예약 정리(P2-05)가 있어야 한다. | P2-01 (P0) | [Space 유즈케이스](../use-cases/space-use-cases.md#1-space) · [SP-07](../api/space-api.md#sp-07-space-삭제-요청) · [Space 상태 전이](../../.llm/domains/space.md#상태-전이) |
 | FL-07 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | Core와 API DI에 유즈케이스가 있다. [공통 Outbox 적재](../adr/outbox-worker.md#기존-포트-전환)로 `File.ReleaseMalware`의 이벤트를 수집하도록 전환하고, 필수 감사는 `IFileMalwareReleaseAuditWriter`에 연결한다. 저장소 연동 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. | P3-04 (P0) | [File 유즈케이스](../use-cases/file-use-cases.md#관리자-조회와-격리-해제-fl-06fl-07) |
 
 ## 공통 기능
@@ -46,7 +46,7 @@ P1-07에서 공용 이벤트 Stream과 그룹별 처리 이력, 처리 실패의
 ### 전역 관리자 우회와 영속 감사
 
 - 구현된 Space·Mount·Invite·Membership API는 `SYSTEM_ADMIN`도 실제 OWNER·Membership으로 평가하고 전역 우회를 쓰지 않는다. 우회는 그 요청의 영속 감사 경로를 연결한 endpoint부터 켠다. [관리자 우회 감사](api-admin-bypass-audit.md)
-- Space 변경의 Outbox 감사와, Invite·Membership 변경의 영속 감사도 함께 미뤘다. Membership은 실제 Role 변경을 감사한다. Outbox와 AuditEvent는 아직 코드에 없다.
+- Space 변경의 감사와, Invite·Membership 변경의 영속 감사도 함께 미뤘다. Membership은 실제 Role 변경을 감사한다. Outbox와 AuditEvent는 아직 코드에 없다.
 - 로드맵은 Outbox가 P1-07 (P0), AuditEvent가 P3-10 (P1)이다.
 
 [Space API](../api/space-api.md#현재-구현과-후속-계약) · [Mount API](../api/mount-api.md#공통-계약) · [Space Invite API](../api/space-invite-api.md#공통-계약) · [Space Membership API](../api/space-membership-api.md#엔드포인트-구현-시-연결할-계약)
