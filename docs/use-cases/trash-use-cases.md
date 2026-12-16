@@ -272,7 +272,7 @@ TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직�
 - **Space 삭제.** `DELETING`·`DELETED` Space는 사용자 경로에서 404이고 TR-07이 제외한다. 소속 콘텐츠는 Space 삭제 흐름이 정리한다.
 - **Mount 보관.** 보관은 TR-02~04만 막는다. TR-01 조회, 접수된 작업의 처리, TR-07은 계속된다(기본값 12).
 - **감사.** 휴지통 이동과 영구 삭제 요청(TR-07 포함), 관리자 재시작(TR-11)을 AuditEvent로 남긴다. 복원 요청과 영구 삭제 완료는 남기지 않으며, 완료 시각은 작업 기록과 로그로 확인한다(기본값 14). 기록에는 행위자, Space·Mount, 작업 유형과 작업 PublicId, 대상 유형과 PublicId, 결과를 담는다. [AuditEvent 도메인](../../.llm/domains/audit-event.md)
-- **알림.** 작업 완료·실패 이벤트로 요청자에게 알릴지는 Notification 설계에서 정한다.
+- **알림과 화면 갱신.** `TreePurged`와 `TRASH_RETRY_EXHAUSTED`로 확정된 `TrashOperationFailed`만 요청자에게 알린다. 요청자가 없으면 알림을 생략한다. 세 종류의 완료는 목록과 휴지통을 함께, 실패는 휴지통을 갱신한다. [소비자 그룹](../events/consumer-groups.md)
 
 ## Core 구현 계약
 

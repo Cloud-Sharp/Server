@@ -128,7 +128,7 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 - **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`RESTORING`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐으면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
 - **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백한 뒤 같은 검사 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 [Worker가 해당 그룹의 실패를 DLQ에 격리한다](../adr/outbox-worker.md#장애별-동작). 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
 - **버전.** 판정을 기록하면 파일 버전과 `updatedAt`이 오른다(현재 도메인 동작). 상세의 `scan`·`accessStatus`가 바뀌기 때문이다. 그래서 업로드 직후 받은 ETag로 변경을 보내면 412가 될 수 있다. 이때 클라이언트는 FL-01로 ETag를 다시 받는다.
-- **후속 처리.** `FileScanPassed`·`FileScanFailed`·`FileMalwareDetected` 이벤트를 Outbox에 기록한다. 탐지는 감사 이벤트와 알림(업로더, Space 소유자·관리자, 시스템 어드민)의 대상이다. 기존 grant와 공유 링크는 지우지 않아도 FL-03이 단계에 따라 거부한다.
+- **후속 처리.** `FileScanPassed`·`FileScanFailed`·`FileMalwareDetected` 이벤트를 Outbox에 기록한다. 탐지는 감사 이벤트와 알림(업로더, Space 소유자·관리자, 시스템 어드민)의 대상이다. `FileScanFailed`는 시스템 관리자에게 알린다. 세 이벤트 모두 `file.scan.changed`로 화면을 갱신한다. 기존 grant와 공유 링크는 지우지 않아도 FL-03이 단계에 따라 거부한다.
 
 ### 재검사 시작 (FL-05)
 
@@ -142,7 +142,7 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 - **FL-06 조회.** `GET /api/v2/admin/files`는 검사 상태(`scanStatus`, 기본 `MALICIOUS`)와 해제 여부(`released`)로 거른 파일을 Space 구분 없이 반환한다. 삭제 중이거나 삭제된(`DELETING`·`DELETED`) Space의 파일은 목록에서 뺀다. 생성 시각 내림차순, PublicId 순으로 정렬한 cursor 페이지다. 항목은 `filePublicId`, `spacePublicId`, `mountPublicId`, `name`, `sizeBytes`, `lifecycleStatus`, `scanStatus`, `malwareReleasedAt`, `createdAt`이다. `GET /api/v2/admin/files/{filePublicId}`는 FL-01 상세에 `malwareReleasedAt`을 더한 관리자 상세를 파일 ETag와 함께 반환한다. `PURGING`·`PURGED` 파일은 404다. 상세는 Space 상태와 관계없이 반환하므로, 목록에서 빠진 파일도 PublicId로 상세를 열어 FL-07에 쓸 ETag를 받을 수 있다.
 - **FL-07 해제.** `POST /api/v2/admin/files/{filePublicId}/malware-release`는 `reason`(필수)과 파일 `If-Match`를 받는다. 트랜잭션에서 파일을 읽어 버전을 대조하고, `File.ReleaseMalware`로 해제 시각을 기록한다. 버전이 오르며 응답은 관리자 상세 형식이다.
   - `MALICIOUS`가 아닌 파일은 409 `FILE_INVALID_STATUS`다. 현재 ETag로 이미 해제된 파일을 다시 해제하면 저장하지 않고 200을 반환한다. 휴지통에 있는 파일도 해제할 수 있다. 해제 취소는 두지 않으며, 잘못 해제한 파일은 휴지통·영구 삭제로 처리한다.
-  - 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않으며, Space·Mount가 보관 상태이거나 Space가 삭제 중이거나 삭제됐어도(`DELETING`·`DELETED`) 허용한다. 실제 해제 시 `File.ReleaseMalware`가 남긴 `FileMalwareReleased`를 공통 수집 경로로 저장한다. 해제와 사유는 [감사 포트](#core-구현-계약)가 같은 트랜잭션에서 AuditEvent에 기록한다.
+  - 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않으며, Space·Mount가 보관 상태이거나 Space가 삭제 중이거나 삭제됐어도(`DELETING`·`DELETED`) 허용한다. 실제 해제 시 `File.ReleaseMalware`가 남긴 `FileMalwareReleased`를 공통 수집 경로로 저장한다. 해제와 사유는 [감사 포트](#core-구현-계약)가 같은 트랜잭션에서 AuditEvent에 기록한다. 업로더에게 해제 알림을 저장하고 `file.scan.changed`를 보낸다.
 
 ### 스캔 중지 처리 (FL-08)
 

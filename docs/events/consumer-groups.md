@@ -1,8 +1,8 @@
 # 소비자 그룹
 
-공용 Redis Stream의 이벤트를 누가 읽고 무엇을 하는지 정한다. 그룹의 중복 방지, 장애 복구, DLQ 격리는 [Outbox와 Worker 설계](../adr/outbox-worker.md#전달-흐름)와 [Worker Job 설계](../../.llm/domains/worker-job.md)를 따른다. 이벤트 이름과 payload는 [이벤트 계약](../../contracts/events/README.md#이벤트-목록)에, 도메인이 언제 무엇을 기록하는지는 [도메인 이벤트](README.md)에 있다.
+공용 Redis Stream의 이벤트를 누가 읽고 무엇을 하는지 정한다. 중복 방지, 장애 복구, DLQ 격리는 [Outbox와 Worker 설계](../adr/outbox-worker.md#전달-흐름)를 따른다. 이벤트 이름과 payload는 [이벤트 계약](../../contracts/events/README.md#이벤트-목록)에, 도메인이 언제 무엇을 기록하는지는 [도메인 이벤트](README.md)에 있다.
 
-2026-12-16에 정했다. [Messaging](../../src/CloudSharp.Infrastructure/Messaging)에는 README만 있고 Stream 소비 어댑터, 그룹 처리기와 실행 이력 저장소는 아직 없다.
+[EventCatalog](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)는 공개 이벤트 49종을 분류한다. 45종은 API 화면 갱신, 10종은 영속 알림에 쓰인다. 일부 이벤트는 양쪽에서 읽는다. [소비자가 없는 이벤트](README.md#발행-제외)는 `[InternalOnly]`로 명시해 Outbox에서 제외한다.
 
 ## 구성
 
@@ -26,25 +26,54 @@ DLQ Stream: 그룹별 실패를 보관한다. 자동으로 소비하지 않는�
 | `file-analysis` | `FileAnalysisPlanned` | FA-02 분석 실행. 검사 판정 반영(FL-04)과 자동 태그(TG-08)를 포함한다. |
 | `file-analysis` | `MalwareScanDisabled` | FA-04 스캔 중지 처리. `occurredAt`을 끈 시각으로 쓴다. 이벤트를 남길 시스템 설정 도메인은 아직 없다. [시스템 설정 이벤트](system-settings-events.md) |
 | `trash` | `TrashOperationRequested` | TR-06 작업 처리. 대상 영구 삭제에 따른 공유 링크 폐기(SH-13)를 포함한다. |
-| `notification` | `FileMalwareDetected` | 업로더, Space 소유자·관리자, 시스템 어드민에게 악성 탐지 알림을 저장한다. 알림 유형 이름과 payload는 알림 설계에서 정한다. [File 유즈케이스](../use-cases/file-use-cases.md) |
-| `notification` | 그 밖의 원천 이벤트 | 알림 유형을 정할 때 채운다. 휴지통 작업 완료·실패를 요청자에게 알릴지도 이때 정한다. |
+| `notification` | 아래 [알림 수신자](#알림-수신자) 표의 10종 | 사용자별 Notification을 PostgreSQL에 저장한다. |
 
 - `file-analysis`는 v1에서 하나로 둔다. 썸네일이 밀려 악성 검사가 늦어지면 검사(`MALWARE_SCAN`)와 미디어(`METADATA`·`THUMBNAIL`) 그룹으로 나눈다.
-- 나머지 공개 이벤트는 아직 담당 그룹이 없다. 기록은 하지만 모든 그룹이 읽고 바로 ACK한다. 이벤트별 소비자는 [이벤트 계약](../../contracts/events/README.md#이벤트-목록)과 도메인별 이벤트 문서의 소비자 열에 있다. 소비자가 생기면 이 표와 두 곳을 함께 고친다.
+- 각 그룹의 업무 처리는 독립적이다. 화면 갱신만 필요한 이벤트를 위해 Worker 그룹을 만들지 않는다.
+
+## 알림 수신자
+
+| 원천 이벤트 | 알림 유형 | 수신자와 조건 |
+|---|---|---|
+| `FileScanFailed` | `FILE_SCAN_FAILED` | 시스템 관리자. 파일 검사 판정이 실패로 확정될 때 |
+| `FileMalwareDetected` | `FILE_MALWARE_DETECTED` | 업로더, Space 소유자·활성 Admin, 시스템 관리자 |
+| `FileMalwareReleased` | `FILE_MALWARE_RELEASED` | 업로더 |
+| `TreePurged` | `TREE_PURGED` | 영구 삭제 요청자 |
+| `TrashOperationFailed` | `TRASH_OPERATION_FAILED` | `TRASH_RETRY_EXHAUSTED`일 때만 요청자 |
+| `SpaceDeletionStarted` | `SPACE_DELETION_STARTED` | Space 소유자와 활성 멤버 |
+| `SpaceOwnershipTransferred` | `SPACE_OWNERSHIP_TRANSFERRED` | 이전 소유자와 새 소유자 |
+| `SpaceMemberRolesReplaced` | `SPACE_MEMBER_ROLES_REPLACED` | 변경 대상 멤버 |
+| `SpaceMemberSuspended` | `SPACE_MEMBER_SUSPENDED` | 정지된 멤버 |
+| `SpaceInviteAccepted` | `SPACE_INVITE_ACCEPTED` | 초대자 |
+
+[알림 처리기](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)는 활성 사용자에게만 저장한다. 같은 사용자가 여러 조건에 해당하거나 이벤트가 중복 전달돼도 `(recipient_user_id, source_event_id, type)`마다 한 건이다. 요청자가 없는 자동 영구 삭제와 중간 실패는 개인 알림 없이 처리한다. `FileCreated`와 `FileAnalysisCompleted`도 개인 알림을 만들지 않는다.
 
 ## Realtime 소비자
 
-SSE 연결을 가진 API 프로세스가 화면 갱신 신호를 보내려고 공용 Stream을 읽는다. 소비자 그룹이 아니므로 [그룹 처리 규칙](../adr/outbox-worker.md#전달-흐름)의 예외다. [SSE 전달 책임](../adr/outbox-worker.md#sse-전달-책임)
+[API의 RealtimeHub](../../src/CloudSharp.Api/Realtime/RealtimeHub.cs)가 SSE 연결이 있는 동안 공용 Stream을 한 번씩 읽는다. 그룹, 실행 이력, ACK, pending, DLQ는 없다. [RealtimePolicy](../../src/CloudSharp.Core/Messaging/RealtimePolicy.cs)가 연결마다 전송 직전 현재 권한을 평가한다.
 
-- `XREAD`로 시작 시점(`$`) 이후의 메시지만 읽는다. 실행 이력, ACK, pending, DLQ가 없다.
-- 등록한 이벤트 종류만 연결된 사용자에게 재조회 신호로 보내고 받을 연결이 없으면 버린다.
-- API가 재시작하면 SSE 연결이 모두 끊기고 클라이언트는 다시 연결한 뒤 화면을 다시 조회한다. 그래서 재시작하는 동안 놓친 신호는 복구하지 않는다.
-- v1에서 처리하는 이벤트는 Mount 이벤트 다섯 개다. 그 Space의 소유자와 활성 멤버 중 연결된 사용자에게 `mounts.changed`를 보낸다. [Mount 변경 신호](mount-events.md#클라이언트-전달)
+| 원천 이벤트 | SSE 신호 | 다시 조회할 범위 |
+|---|---|---|
+| `FileCreated`, `FileRenamed`, `FileMoved`, `FileTagsChanged`, `FolderCreated`, `FolderRenamed`, `FolderMoved` | `contents.changed` | Mount 안의 목록 |
+| `FileScanPassed`, `FileScanFailed`, `FileMalwareDetected`, `FileMalwareReleased` | `file.scan.changed` | 해당 파일의 검사 상태 |
+| `FileAnalysisCompleted`, `FileAnalysisPartiallyCompleted`, `FileAnalysisFailed` | `file.analysis.changed` | 해당 파일의 분석 결과 |
+| `TreeTrashed`, `TreeRestored`, `TreePurged` | `contents.changed`, `trash.changed` | Mount 안의 목록과 휴지통 |
+| `TrashOperationFailed` | `trash.changed` | 휴지통 작업 상태 |
+| `MountCreated`, `MountUpdated`, `MountArchived`, `MountReactivated`, `MountPermissionsChanged` | `mounts.changed` | Space의 Mount 목록과 현재 Mount 상세 |
+| `TagCreated`, `TagUpdated`, `TagDeleted`, `TagsMerged` | `tags.changed` | Space 태그와 표시 중인 파일의 태그 |
+| `ShareLinkCreated`, `ShareLinkUpdated`, `ShareLinkDisabled`, `ShareLinkActivated`, `ShareLinkExpired`, `ShareLinkRevoked` | `share-links.changed` | 해당 Mount의 공유 링크 목록 |
+| `SpaceArchived`, `SpaceReactivated`, `SpaceDeletionStarted`, `SpaceOwnershipTransferred`, `SpaceRolePermissionsChanged`, `SpaceRoleDeleted` | `space.access.changed` | Space와 Mount의 접근 권한 |
+| `SpaceMemberJoined`, `SpaceMemberActivated`, `SpaceMemberLeft`, `SpaceMemberRemoved`, `SpaceMemberRolesReplaced`, `SpaceMemberSuspended` | `space.access.changed` | 해당 사용자의 Space 목록과 접근 권한 |
+
+- 모든 신호에 `spacePublicId`가 있다. Mount 내부 신호는 `mountPublicId`도 포함하고 `MOUNT_VIEW`와 `FILES_READ`를 검사한다. 파일 분석·검사는 `filePublicId`도 보낸다. 공유 링크는 `SHARES_VIEW`, 태그는 `SPACE_VIEW`를 확인한다.
+- `mounts.changed`와 Space·역할 변경은 소유자와 활성 멤버에게 Space 식별자만 보낸다. 제한된 Mount의 존재를 노출하지 않는다. 멤버십 변경은 정지·제거된 당사자도 화면을 비울 수 있게 `userPublicId`가 일치하는 연결에만 Space 식별자를 보낸다. [Space 접근과 초대](space-access-events.md)
+- 처음 연결할 때 현재 끝 위치를 확보한 뒤 `XREAD`로 그 다음부터 읽는다. **Redis만 단절**되면 마지막으로 읽은 Stream ID를 메모리에 유지한다. 세션 재검증이 불가능한 동안에는 전송을 보류한다. 복구하면 마지막 ID 이후부터 이어 읽는다. trim·키 삭제 등으로 기준점이 사라졌으면 현재 끝으로 이동하고 연결마다 `realtime.reset`을 보내 화면을 다시 조회하게 한다.
+- API 재시작, 연결 종료 또는 대기열 초과 시 클라이언트가 SSE를 다시 열고 화면을 재조회한다. 화면 신호와 `realtime.reset`에는 `id`가 없다. 알림용 `Last-Event-ID`로 화면 신호를 재생하지 않는다.
 
 ## 알림 전송
 
-- `notification` 그룹이 Notification을 PostgreSQL에 저장한다.
-- API의 SSE Connection Manager는 연결된 사용자의 알림을 짧은 주기로 각 연결의 cursor 이후부터 조회해 `notification.created`로 보낸다. 재연결할 때 `Last-Event-ID` 이후를 보충하는 조회와 같은 조회다. 주기의 기본값은 2초다.
+- [별도 Worker 프로세스](../../src/CloudSharp.Api/Workers/README.md)가 `notification` 그룹을 읽어 Notification과 실행 성공을 PostgreSQL에 함께 저장한다. [Stream과 DLQ 처리](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/README.md)
+- [SSE 엔드포인트](../../src/CloudSharp.Api/Realtime/EventStreamEndpoint.cs)는 연결된 사용자의 만료 전 알림을 기본 2초마다 ID 순으로 조회한다. `notification.created`만 사용자별로 보호된 `id`를 가진다. 재연결하면 같은 조회로 `Last-Event-ID` 이후를 보충한다. 잘못된 커서, 타인의 커서 또는 보존 범위를 벗어난 커서에는 `stream.reset`을 보내고 보존된 알림부터 시작한다.
 - 지연을 줄여야 하면 PostgreSQL `LISTEN/NOTIFY`로 같은 조회를 바로 깨운다. Redis Pub/Sub 중계는 두지 않는다.
 
 ## 감사

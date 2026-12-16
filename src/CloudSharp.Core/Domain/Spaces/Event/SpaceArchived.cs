@@ -1,0 +1,8 @@
+using CloudSharp.Core.Domain.Common.Event;
+
+namespace CloudSharp.Core.Domain.Spaces.Event;
+
+public sealed record SpaceArchived(
+    Guid SpacePublicId,
+    long Version,
+    DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);

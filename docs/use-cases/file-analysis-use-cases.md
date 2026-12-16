@@ -255,7 +255,7 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - **보존.** 데이터베이스 보존 정책은 끝난 FileAnalysis를 "14일 또는 참조 File 삭제 시점 중 늦은 시점"에 지운다. 그래서 파일이 있는 동안에는 실행 이력을 지우지 않으며, TR-09가 파일과 함께 지운다. [삭제·보존 정책](../../.llm/database/README.md#삭제보존-정책)
 - **Mount.** `FILES_REANALYZE`는 Mount 범위 권한이므로 Mount 덮어쓰기 목록·교체·권한 미리보기와 `myAccess.permissions`에 나온다. 그 규칙은 [Mount 유즈케이스](mount-use-cases.md)가 맡는다.
 - **Share.** 공개 공유에는 썸네일이 없다. 공개 탐색의 미리보기 가용 값은 File 유즈케이스의 계산을 쓴다. [Share Link에 두지 않는 것](share-link-use-cases.md#v1에-두지-않는-것)
-- **감사·알림.** 탐지는 FL-04가 `FileMalwareDetected`를 기록하고 같은 트랜잭션에서 감사를 직접 저장한다. 알림은 `notification` 그룹이 이 이벤트를 받아 만든다. FA-06·08은 AuditEvent를 남긴다(기본값 10·15). 분석 완료·부분 완료·실패 이벤트의 소비자는 아직 없다. [소비자 그룹](../events/consumer-groups.md)
+- **감사·알림·화면 갱신.** FL-04는 탐지 시 같은 트랜잭션에서 감사를 직접 저장한다. FA-06·08도 AuditEvent를 남긴다(기본값 10·15). `notification` 그룹은 파일에 반영된 탐지·검사 실패·해제를 알림으로 저장한다. 분석 종료 세 종류는 `file.analysis.changed`로 화면을 갱신한다. [소비자 그룹](../events/consumer-groups.md)
 - **시스템 설정.** 스캔 사용 여부와 대응 단계, 스캔을 끈 시각과 그 이벤트는 시스템 설정 기능이 맡는다. 이 문서는 현재 값을 계획(FA-01)과 재검사 여부(FA-06·08)에만 쓴다.
 - **Space 삭제.** Space 삭제 정리는 소속 파일의 분석 행과 썸네일 자산도 지운다. 진행 중인 실행과의 순서는 [Space 삭제 완료](../decisions/follow-up-use-cases.md#유즈케이스) 설계에서 정하며, 그때까지 FA-02는 `DELETING` Space의 실행을 시작하지 않는다(기본값 11).
 - **Worker·Outbox.** 그룹별 Job 처리 이력(`worker_job_executions`), 인프라 복구, 첫 처리 실패의 DLQ 격리는 [Outbox와 Worker 설계](../adr/outbox-worker.md)를 따른다. 수동 재시도는 후속 기능이다. 분석의 다음 실행은 전달 가능 시각을 늦춘 Outbox 기록으로 예약한다(기본값 3).
@@ -351,7 +351,6 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - **썸네일 형식.** 형식, 크기, 비디오에서 고를 프레임, 생성기 라이브러리와 프로세스 격리 수준을 P3-03에서 정한다.
 - **Local FS 밖의 저장소.** 원문을 로컬 경로로 열 수 없는 저장소(S3 등)를 쓰게 되면 Magika·검사기·생성기에 원문을 넘기는 방식(임시 파일, stream, 앞뒤 Range 읽기)을 정한다.
 - **스캔을 끈 시각과 캐시.** 끈 시각을 저장할 위치와 FA-04를 시작하는 이벤트를 시스템 설정 설계에서 정한다. 캐시 TTL 동안 계획된 검사까지 취소하려면 기준 시각에 TTL을 더하거나 FA-01·finalize가 캐시 없이 읽어야 하며, 다시 켠 직후 계획된 검사와 겹치지 않게 함께 정한다.
-- **분석 이벤트의 소비자.** `FileAnalysisCompleted`·`FileAnalysisPartiallyCompleted`·`FileAnalysisFailed`를 파일 화면 갱신(SSE)이나 지표에 쓸지 정한다. 언제 기록하는지는 기본값 18로 정했다.
 - **분석 이전 파일.** FileAnalysis를 배포하기 전에 만든 파일에는 실행이 없다. 운영 데이터가 있으면 FA-03의 계획 누락 기간을 넓혀 한 번에 계획할지 정한다.
 - **실패 목록 인덱스.** FA-05·07은 최신 실행만 고르고 끝난 시각으로 정렬하므로 지금 인덱스로는 페이지마다 정렬 비용이 든다. FA-05는 `(mount_id, analysis_type, status)` 인덱스로 Mount를 좁힐 수 있다. 실패 수에 맞춰 [SQL 벤치마크](../../benchmarks/sql/README.md)로 인덱스를 정한다.
 - **Space 삭제와의 순서.** 진행 중인 실행과 Space 삭제 정리의 순서를 Space 삭제 완료 설계에서 정한다.

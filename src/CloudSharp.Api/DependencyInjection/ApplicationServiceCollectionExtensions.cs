@@ -1,4 +1,6 @@
 using CloudSharp.Core.Common.Time;
+using CloudSharp.Core.Messaging;
+using CloudSharp.Infrastructure.Messaging;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +19,8 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IClock>(new SystemClock(TimeProvider.System));
         services.AddAuthServices(configuration);
         services.AddPostgreSqlPersistence(configuration);
+        services.AddEventConsumers();
+        services.AddScoped<RealtimePolicy>();
         services.AddIdempotencyServices();
         services.AddUserServices();
         services.AddSpaceServices();

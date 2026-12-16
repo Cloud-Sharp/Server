@@ -6,11 +6,11 @@
 
 | 이벤트 | 기록하는 행위 | 기록 조건 | 추가 정보 | 소비자 |
 |---|---|---|---|---|
-| `TrashOperationRequested` | `Create`, `Retry`, `Restart` | 작업을 만들거나 `FAILED` 작업을 `PENDING`으로 되돌림 | 없음 | `trash` (TR-06) |
-| `TreeTrashed` | `Complete` | `Trash` 작업을 `COMPLETED`로 끝냄 | 없음 | 없음 |
-| `TreeRestored` | `Complete` | `Restore` 작업을 `COMPLETED`로 끝냄 | 없음 | 없음 |
-| `TreePurged` | `Complete` | `Purge` 작업을 `COMPLETED`로 끝냄 | 없음 | 없음 |
-| `TrashOperationFailed` | `Fail` | 점유한 작업을 `FAILED`로 끝냄 | `ErrorCode` | 없음 |
+| `TrashOperationRequested` | `Create`, `Retry`, `Restart` | 작업을 만들거나 `FAILED` 작업을 `PENDING`으로 되돌림 | 없음 | `trash` |
+| `TreeTrashed` | `Complete` | `Trash` 작업을 `COMPLETED`로 끝냄 | `SpacePublicId`, `MountPublicId` | Realtime `contents.changed` · `trash.changed` |
+| `TreeRestored` | `Complete` | `Restore` 작업을 `COMPLETED`로 끝냄 | `SpacePublicId`, `MountPublicId` | Realtime `contents.changed` · `trash.changed` |
+| `TreePurged` | `Complete` | `Purge` 작업을 `COMPLETED`로 끝냄 | `SpacePublicId`, `MountPublicId`, `RequesterPublicId?` | `notification` + Realtime `contents.changed` · `trash.changed` |
+| `TrashOperationFailed` | `Fail` | 점유한 작업을 `FAILED`로 끝냄 | `SpacePublicId`, `MountPublicId`, `RequesterPublicId?`, `ErrorCode` | `notification` + Realtime `trash.changed` |
 
 상태가 그대로인 재전달은 복구 흐름이 작업마다 `TrashOperationRequested`를 만들어 [공통 수집기](../adr/outbox-worker.md#상태-변경-없는-재전달)에 등록한다. 선행 작업이 끝나 대기 작업을 깨울 때와 TR-08의 순수 재전달이 여기에 속한다. 같은 요청을 도메인과 공통 수집기에서 함께 기록하지 않는다.
 
@@ -21,16 +21,25 @@ using CloudSharp.Core.Domain.Common.Event;
 
 namespace CloudSharp.Core.Domain.TrashOperations.Event;
 
-public sealed record TrashOperationRequested(Guid TrashOperationPublicId, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record TrashOperationRequested(
+    Guid TrashOperationPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 
-public sealed record TreeTrashed(Guid TrashOperationPublicId, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record TreeTrashed(
+    Guid TrashOperationPublicId, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 
-public sealed record TreeRestored(Guid TrashOperationPublicId, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record TreeRestored(
+    Guid TrashOperationPublicId, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 
-public sealed record TreePurged(Guid TrashOperationPublicId, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record TreePurged(
+    Guid TrashOperationPublicId, Guid SpacePublicId, Guid MountPublicId, Guid? RequesterPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 
 public sealed record TrashOperationFailed(
-    Guid TrashOperationPublicId, string ErrorCode, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+    Guid TrashOperationPublicId, Guid SpacePublicId, Guid MountPublicId, Guid? RequesterPublicId, string ErrorCode, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 ```
 
 `TrashOperation`에는 버전이 없어 `Version`을 두지 않는다. (기본값 1) `ErrorCode`는 `Fail`에 넘긴 작업 실패 코드다.
@@ -44,7 +53,9 @@ public sealed record TrashOperationFailed(
 
 ## 공개 계약
 
-모든 이벤트를 같은 이름의 [공개 계약](../../contracts/events/README.md#이벤트-목록)으로 보낸다. [`trash` 그룹](consumer-groups.md#그룹)은 `TrashOperationRequested`를 받아 TR-06을 실행한다. 완료·실패 이벤트로 요청자에게 알릴지는 알림 설계에서 정한다. `TrashOperationFailed`의 payload에는 `errorCode`를 담는다.
+[공개 계약](../../contracts/events/README.md#이벤트-목록)에서 `TrashOperationRequested`는 `trash` 그룹의 TR-06을 실행한다. 결과에는 `spacePublicId`와 `mountPublicId`가 있다. 완료 시 목록과 휴지통을 함께, 실패 시 휴지통을 갱신한다. `TreePurged`와 `TrashOperationFailed`에는 요청자가 있으면 `requesterPublicId`를 담는다.
+
+영구 삭제가 완료되거나 실패 코드가 `TRASH_RETRY_EXHAUSTED`로 확정된 경우에만 요청자에게 개인 알림을 저장한다. 요청자가 없는 보존 기간 만료 작업과 재시도 중인 실패에는 개인 알림을 만들지 않는다. [알림 수신자](consumer-groups.md#알림-수신자)
 
 ## 구현할 때 바꿀 코드
 

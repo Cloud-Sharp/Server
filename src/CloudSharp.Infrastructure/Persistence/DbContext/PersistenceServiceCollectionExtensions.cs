@@ -81,6 +81,7 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<TagStatus>(TagStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<WorkerExecutionStatus>("worker_execution_status_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();

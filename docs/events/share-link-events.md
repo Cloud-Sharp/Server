@@ -6,12 +6,12 @@
 
 | 이벤트 | 기록하는 행위 | 기록 조건 | 추가 정보 | 소비자 |
 |---|---|---|---|---|
-| `ShareLinkCreated` | `Create` | 링크를 만듦 | 없음 | 없음 |
-| `ShareLinkUpdated` | `UpdatePolicy` | 정책이 바뀌거나 비밀번호를 바꾸거나 없앰 | 없음 | 없음 |
-| `ShareLinkDisabled` | `Disable` | `ACTIVE → DISABLED` | 없음 | 없음 |
-| `ShareLinkActivated` | `Activate` | `DISABLED → ACTIVE` | 없음 | 없음 |
-| `ShareLinkExpired` | `Expire` | 만료 시각이 지난 링크를 `EXPIRED`로 저장 | 없음 | 없음 |
-| `ShareLinkRevoked` | `Revoke` | 링크를 `REVOKED`로 바꿈 | `Reason` | 없음 |
+| `ShareLinkCreated` | `Create` | 링크를 만듦 | `SpacePublicId`, `MountPublicId` | Realtime `share-links.changed` |
+| `ShareLinkUpdated` | `UpdatePolicy` | 정책이 바뀌거나 비밀번호를 바꾸거나 없앰 | `SpacePublicId`, `MountPublicId` | Realtime `share-links.changed` |
+| `ShareLinkDisabled` | `Disable` | `ACTIVE → DISABLED` | `SpacePublicId`, `MountPublicId` | Realtime `share-links.changed` |
+| `ShareLinkActivated` | `Activate` | `DISABLED → ACTIVE` | `SpacePublicId`, `MountPublicId` | Realtime `share-links.changed` |
+| `ShareLinkExpired` | `Expire` | 만료 시각이 지난 링크를 `EXPIRED`로 저장 | `SpacePublicId`, `MountPublicId` | Realtime `share-links.changed` |
+| `ShareLinkRevoked` | `Revoke` | 링크를 `REVOKED`로 바꿈 | `SpacePublicId`, `MountPublicId`, `Reason` | Realtime `share-links.changed` |
 
 폐기 사유는 직접 폐기 `Direct`와 대상 영구 삭제 `TargetPurged` 두 값이다. 영구 삭제로 여러 링크를 폐기하면 실제로 상태가 바뀐 링크마다 한 건을 남긴다. 일괄 만료도 링크마다 기록한다.
 
@@ -22,20 +22,30 @@ using CloudSharp.Core.Domain.Common.Event;
 
 namespace CloudSharp.Core.Domain.ShareLinks.Event;
 
-public sealed record ShareLinkCreated(Guid ShareLinkPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
-
-public sealed record ShareLinkUpdated(Guid ShareLinkPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
-
-public sealed record ShareLinkDisabled(Guid ShareLinkPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
-
-public sealed record ShareLinkActivated(Guid ShareLinkPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
-
-public sealed record ShareLinkExpired(Guid ShareLinkPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
-
 public enum ShareLinkRevocationReason { Direct, TargetPurged }
 
+public sealed record ShareLinkCreated(
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
+public sealed record ShareLinkUpdated(
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
+public sealed record ShareLinkDisabled(
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
+public sealed record ShareLinkActivated(
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
+public sealed record ShareLinkExpired(
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
+
 public sealed record ShareLinkRevoked(
-    Guid ShareLinkPublicId, long Version, ShareLinkRevocationReason Reason, DateTimeOffset OccurredAt)
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, ShareLinkRevocationReason Reason, DateTimeOffset OccurredAt)
     : DomainEvent(OccurredAt);
 ```
 
@@ -50,7 +60,7 @@ public sealed record ShareLinkRevoked(
 
 ## 공개 계약
 
-모든 이벤트를 같은 이름의 [공개 계약](../../contracts/events/README.md#이벤트-목록)으로 보내고 payload에 `aggregateVersion`을 담는다. `ShareLinkRevoked`의 `reason`은 `Direct`를 `DIRECT`로, `TargetPurged`를 `TARGET_PURGED`로 보낸다.
+[공개 계약](../../contracts/events/README.md#이벤트-목록)에 `aggregateVersion`, `spacePublicId`와 `mountPublicId`를 담는다. `ShareLinkRevoked`의 `reason`은 `Direct`를 `DIRECT`로, `TargetPurged`를 `TARGET_PURGED`로 보낸다. `share-links.changed`에는 링크 식별자·토큰·정책을 싣지 않는다.
 
 ## 구현할 때 바꿀 코드
 

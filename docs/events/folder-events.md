@@ -6,9 +6,9 @@
 
 | 이벤트 | 기록하는 행위 | 기록 조건 | 추가 정보 | 소비자 |
 |---|---|---|---|---|
-| `FolderCreated` | `Create` | 폴더를 만듦 | 없음 | 없음 |
-| `FolderRenamed` | `Rename`, `UpdateNameAndParent` | 앞뒤 공백을 정리한 이름이 기존과 다름 | 없음 | 없음 |
-| `FolderMoved` | `MoveTo`, `UpdateNameAndParent` | 부모 폴더가 기존과 다름 | 없음 | 없음 |
+| `FolderCreated` | `Create` | 폴더를 만듦 | `SpacePublicId`, `MountPublicId` | Realtime `contents.changed` |
+| `FolderRenamed` | `Rename`, `UpdateNameAndParent` | 앞뒤 공백을 정리한 이름이 기존과 다름 | `SpacePublicId`, `MountPublicId` | Realtime `contents.changed` |
+| `FolderMoved` | `MoveTo`, `UpdateNameAndParent` | 부모 폴더가 기존과 다름 | `SpacePublicId`, `MountPublicId` | Realtime `contents.changed` |
 
 `UpdateNameAndParent`가 이름과 부모를 모두 바꾸면 `FolderRenamed`, `FolderMoved` 순서로 같은 `Version`을 담아 두 건을 남긴다. (기본값 4)
 
@@ -19,11 +19,17 @@ using CloudSharp.Core.Domain.Common.Event;
 
 namespace CloudSharp.Core.Domain.Folders.Event;
 
-public sealed record FolderCreated(Guid FolderPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record FolderCreated(
+    Guid FolderPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 
-public sealed record FolderRenamed(Guid FolderPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record FolderRenamed(
+    Guid FolderPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 
-public sealed record FolderMoved(Guid FolderPublicId, long Version, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+public sealed record FolderMoved(
+    Guid FolderPublicId, long Version, Guid SpacePublicId, Guid MountPublicId, DateTimeOffset OccurredAt)
+    : DomainEvent(OccurredAt);
 ```
 
 이름과 부모 폴더는 담지 않는다. (기본값 2)
@@ -35,7 +41,7 @@ public sealed record FolderMoved(Guid FolderPublicId, long Version, DateTimeOffs
 
 ## 공개 계약
 
-세 이벤트 모두 같은 이름의 [공개 계약](../../contracts/events/README.md#이벤트-목록)으로 보내고 payload에 `aggregateVersion`을 담는다.
+세 이벤트 모두 [공개 계약](../../contracts/events/README.md#이벤트-목록)에 `aggregateVersion`, `spacePublicId`, `mountPublicId`를 담는다. 이동 전후 목록을 모두 갱신하도록 Mount 단위로 `contents.changed`를 보낸다.
 
 ## 구현할 때 바꿀 코드
 

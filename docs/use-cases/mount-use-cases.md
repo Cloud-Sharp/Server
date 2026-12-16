@@ -44,7 +44,7 @@ CloudSharp Production v1의 Mount 조회·개설·설정·보관·사용량과 R
 3. **기존 Mount 변경.** Mount filter가 유효 `MOUNT_MANAGE`를 확인한다. 유즈케이스는 트랜잭션에서 최신 Space가 활성인지와 인가된 Mount의 소속을 다시 읽어 확인하고, Mount의 버전을 `If-Match`와 대조하고 `IClock.UtcNow`를 도메인 행위에 전달한다. 실제 변경만 Mount 버전을 올리며, 저장 시 읽은 버전으로 낙관적 동시성을 확인한다. 덮어쓰기 행의 추가·갱신·삭제와 Mount 버전·수정 시각을 한 트랜잭션에 저장한다. [권한 변경 저장 계약](../repositories/mount-repositories.md#저장-선행-조건과-트랜잭션)
 4. **MT-04~06 설정과 상태.** `PATCH`는 `name`, `visibility` 중 하나 이상을 받고 명시적 `null`은 거부한다. `UpdateSettings`로 전달한 필드만 변경하며, 공개 범위를 바꿔도 명시적 부여는 유지한다. 같은 설정은 현재 ETag로 성공한다. `Archive`·`Reactivate`에 잘못된 출발 상태를 전달하면 `409 REQUEST_CONFLICT`다.
 5. **MT-08~09 덮어쓰기 교체.** 같은 Space의 삭제되지 않은 Role, 또는 활성 계정이면서 Space 소유자나 활성 멤버인 사용자를 해석한다. 허용·거부 상태가 바뀌는 권한은 요청자의 Mount 유효 권한에 있어야 하며 아니면 403이다. `SetOverwrite`에 해당 대상의 전체 `allow`·`deny`를 넘긴다. 둘 다 빈 배열이면 제거이며, 같은 Space에 존재함을 확인할 수 있는 삭제된 Role이나 정지된 멤버에도 허용한다. 이미 없으면 빈 결과와 현재 Mount 버전을 반환하며 등록·저장 없이 성공한다. 미존재·다른 Space 대상은 빈 배열이어도 404다. 동일 집합 재설정도 기존 ETag를 반환한다. [Mount 권한 계약](../../contracts/permissions/README.md#mount-권한)
-6. **이벤트.** MT-02와 실제로 Mount를 바꾼 MT-04~06·MT-08~09는 Mount가 이벤트를 남기고 저장소가 같은 트랜잭션에서 수집한다. 버전이 그대로인 요청에는 이벤트가 없다. 클라이언트에는 API의 Realtime 소비자가 SSE `mounts.changed`로 알린다. [Mount 이벤트](../events/mount-events.md)
+6. **이벤트.** MT-02와 실제로 Mount를 바꾼 MT-04~06·MT-08~09는 Mount가 이벤트를 남기고 저장소가 같은 트랜잭션에서 수집한다. 버전이 그대로인 요청에는 이벤트가 없다. 클라이언트에는 API의 Realtime 소비자가 SSE `mounts.changed`로 알린다. [Mount 이벤트](../events/mount-events.md) Space 상태·역할·멤버십에 따른 권한 변경은 [`space.access.changed`](../events/space-access-events.md)로 알린다.
 
 ## 오류 계약
 

@@ -12,7 +12,7 @@ ASP.NET Core Minimal API host — adapter layer only. References `CloudSharp.Cor
 - `Contracts/` — Requests, Responses, ProblemDetails, Mapping (per-boundary DTOs)
 - `OpenApi/` — OpenAPI document configuration
 - `Middleware/` — request pipeline middleware
-- `Realtime/` — SSE / WebSocket endpoints
+- [Realtime](Realtime/README.md) — Session SSE, screen updates and notification replay
 - `Workers/` — hosted services for worker execution mode
 - `Observability/` — API-side logging/telemetry setup
 - `Configuration/` — typed configuration bindings

@@ -61,7 +61,7 @@
 
 ## 도메인 이벤트
 
-- [도메인 이벤트](events/README.md) — record 형태와 필드 순서, 기록 시점, 공개 계약과의 대응, 2차 범위와 확정한 기본값
+- [도메인 이벤트](events/README.md) — record 형태와 필드 순서, 기록 시점, 공개 계약과의 대응, 명시적 발행 제외와 확정한 기본값
 - [File 이벤트](events/file-events.md) — 생성, 이름·부모 변경, 검사 판정, 악성 격리 해제, 태그 집합 변경
 - [Folder 이벤트](events/folder-events.md) — 생성과 이름·부모 변경
 - [Tag 이벤트](events/tag-events.md) — 생성, 이름·색상 변경, 삭제와 병합
@@ -70,7 +70,8 @@
 - [FileAnalysis 이벤트](events/file-analysis-events.md) — 실행 계획과 전달 가능 시각, 완료·부분 완료·실패
 - [Mount 이벤트](events/mount-events.md) — 개설, 설정 변경, 보관·재활성화, 권한 덮어쓰기 변경과 SSE 변경 신호
 - [시스템 설정 이벤트](events/system-settings-events.md) — 스캔을 끈 시각으로 FA-04를 시작하는 `MalwareScanDisabled`
-- [소비자 그룹](events/consumer-groups.md) — 그룹별 담당 이벤트, Realtime 소비자, 알림 전송 주기 조회, 감사 직접 저장, 그룹이 아닌 주기 작업
+- [Space 접근과 초대 이벤트](events/space-access-events.md) — 역할·멤버십·Space 상태 변경과 초대 수락
+- [소비자 그룹](events/consumer-groups.md) — 그룹별 담당 이벤트, 화면 신호와 전송 권한, Redis 재연결, 알림 수신자와 전송 주기, 감사 직접 저장과 주기 작업
 
 ## 설계·운영 문서
 

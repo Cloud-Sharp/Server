@@ -10,7 +10,7 @@
 |---|---|---|
 | 이벤트 발생 | 유즈케이스가 [업무별 EventWriter 7개](../../src/CloudSharp.Core/Abstractions/Messaging)를 직접 호출한다. | 상태 전이에 성공한 도메인이 불변 이벤트를 남긴다. |
 | 적재 | Core 객체를 별도 EF Entity로 매핑한다. 일부 명령은 Dapper를 쓴다. Outbox 저장 구현은 없다. | 두 저장 경로에서 공통 수집기를 쓰고 UnitOfWork가 `outbox_events`에 함께 저장한다. |
-| 전달 | Relay와 Worker의 동작은 설계 단계다. | Relay가 공용 Redis Stream에 발행하고 각 Consumer Group이 독립 처리한다. |
+| 전달 | API의 Realtime·SSE와 별도 `notification` Worker를 구현했다. Outbox Relay, 분석·휴지통 Worker는 아직 없다. | Relay가 공용 Redis Stream에 발행하고 각 Consumer Group이 독립 처리한다. |
 | 복구 | 휴지통·파일 분석의 업무 복구 유즈케이스가 있다. | 인프라 장애는 자동 복구한다. 처리 실패는 해당 그룹의 작업만 DLQ에 보관한다. |
 
 [전체 흐름](#전체-흐름) · [적재 방식](#이벤트-수집과-적재) · [트랜잭션 수명](#저장과-트랜잭션-수명) · [장애별 동작](#장애별-동작) · [기존 포트 전환](#기존-포트-전환) · [단계별 검증](#구현-순서와-검증-기준)
@@ -25,22 +25,26 @@ flowchart TD
     D --> W["Repository가 변경 등록"]
     W --> C["시도별 이벤트 수집"]
     X["상태 변경 없는 재전달 요청"] --> C
-    C --> M["허용된 외부 이벤트로 변환"]
+    C --> M["EventCatalog.Map"]
+    M --> I["InternalOnly 발행 제외"]
     W --> S["UnitOfWork 저장"]
-    M --> S
+    M -->|공개 계약| S
     S --> P["PostgreSQL 커밋<br/>업무 데이터와 Outbox"]
     P --> R["Relay 선점 및 발행"]
     R --> E["공용 Redis Stream"]
-    E --> G1["Consumer Group A"]
-    E --> G2["Consumer Group B"]
-    G1 --> OK["성공 기록 후 A만 ACK"]
-    G2 --> F["처리 실패 확정"]
+    E --> G["file-analysis · trash · notification<br/>그룹별 독립 처리"]
+    E -->|XREAD| RT["API Realtime · 권한 확인"]
+    RT -->|화면 갱신| SSE["세션별 SSE"]
+    G --> OK["그룹별 성공 기록 후 ACK"]
+    G -->|notification| N["PostgreSQL 알림 저장"]
+    N -->|API가 사용자별 커서 이후 조회| SSE
+    G --> F["해당 그룹의 처리 실패 확정"]
     F --> Q["DLQ 저장과 격리 완료 기록"]
-    Q --> ACK["B만 ACK"]
-    Q -.-> OP["후속 기능에서 B만 수동 재시도"]
+    Q --> ACK["실패한 그룹만 ACK"]
+    Q -.-> OP["후속 기능에서 해당 그룹만 수동 재시도"]
 ```
 
-예를 들어 `FileCreated`를 받은 `file-analysis` 그룹이 성공하고 `notification` 그룹이 실패하면 분석 계획은 한 번만 남는다. 운영자는 나중에 `notification` 그룹만 다시 실행할 수 있다. 그룹 구성은 [소비자 그룹](../events/consumer-groups.md)에 있다. 감사는 소비자 그룹을 거치지 않고 업무 트랜잭션에서 직접 저장한다. 업무 이벤트, 감사 기록과 유즈케이스 실행 로그는 각각 독립된 기록이다. [감사 계약](../decisions/api-admin-bypass-audit.md)
+`FileCreated`는 `file-analysis` 그룹이 FA-01을 실행하고 API가 `contents.changed`를 보낸다. 개인 알림은 저장하지 않는다. `FileMalwareDetected`는 `notification` 그룹의 알림 저장과 API의 `file.scan.changed` 두 경로로 전달한다. 한쪽의 실패가 다른 쪽을 다시 실행시키지 않는다. 그룹과 조건은 [소비자 그룹](../events/consumer-groups.md)에 있다. 감사는 업무 트랜잭션에서 직접 저장한다. [감사 계약](../decisions/api-admin-bypass-audit.md)
 
 ## 계층별 책임
 
@@ -49,7 +53,7 @@ flowchart TD
 | Core / Domain | `IDomainEvent`, `DomainEvent`, `AggregateRoot`, `DomainEvent`를 상속한 업무별 sealed record | 변경이 실제로 일어났는지 판단하고 그 순간의 값을 기록한다. `DomainEvent`가 EventId를 발급한다. |
 | Core / UseCases | 기존 유즈케이스, 예외적으로 `IEventCollector` | 트랜잭션 범위와 저장 시점, 분석 예약 시각, 상태 변경 없는 재전달 여부를 결정한다. |
 | Infrastructure / Persistence | Repository 공통 저장 헬퍼, `DomainEventCollector` | 저장에 수락된 변경의 이벤트만 현재 트랜잭션 시도에 수집한다. |
-| Infrastructure / Persistence / Outbox | `OutboxEventMapper`, 직렬화기, `OutboxEventEntity` | 공개 계약과 버전을 적용하고 허용된 필드만 저장한다. |
+| Core / Messaging, Infrastructure / Persistence / Outbox | `EventCatalog.Map`, 직렬화기, `OutboxEventEntity` | 공개 계약과 버전을 적용하고 허용된 필드만 저장한다. |
 | Infrastructure / Persistence / Transactions | `EfCoreUnitOfWork`, `EfCoreTransactionExecutor` | 저장 배치, 커밋·롤백, 실행 시도별 상태 정리를 맡는다. |
 | Core / Worker 및 Infrastructure / Messaging | Relay·소비 유즈케이스, PostgreSQL과 Redis 어댑터 | 선점, 발행, 그룹별 처리 결과, 장애 복구와 DLQ 보관을 담당한다. |
 | API / Workers | Worker 실행 모드와 DI | 작업별 scope를 열고 처리기를 호출한다. 종료 요청을 전달하고 지표를 수집한다. |
@@ -98,7 +102,7 @@ public abstract record DomainEvent : IDomainEvent
 public enum ShareLinkRevocationReason { Direct, TargetPurged }
 
 public sealed record ShareLinkRevoked(
-    Guid ShareLinkPublicId, long Version,
+    Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId,
     ShareLinkRevocationReason Reason, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
 ```
 
@@ -116,7 +120,7 @@ var changed = ApplyChange(now, () =>
 });
 
 if (changed.IsSuccess)
-    Raise(new ShareLinkRevoked(PublicId, Version, reason, now));
+    Raise(new ShareLinkRevoked(PublicId, Version, spacePublicId, mountPublicId, reason, now));
 
 return changed;
 ```
@@ -125,7 +129,7 @@ return changed;
 
 ```csharp
 var observedVersion = link.Version;
-var changed = link.Revoke(now, reason);
+var changed = link.Revoke(now, reason, spacePublicId, mountPublicId);
 if (changed.IsFailed)
     return changed;
 if (link.Version == observedVersion)
@@ -210,7 +214,9 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 
 ## 외부 이벤트로 변환
 
-`OutboxEventMapper`가 도메인 타입별로 [공개 이벤트 계약](../../contracts/events/README.md#이벤트-목록)을 선택한다. 등록한 외부 이벤트는 한 발생당 한 행을 만든다. 내부 전용 이벤트는 명시적으로 분류한다. 분류 누락, 중복 매핑, 유효하지 않은 payload는 저장 실패로 처리한다. 클래스 이름 추론이나 객체 전체 직렬화는 허용하지 않는다.
+[EventCatalog.Map](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)이 도메인 타입별로 [공개 이벤트 계약](../../contracts/events/README.md#이벤트-목록)을 선택한다. 등록된 외부 이벤트는 한 발생당 한 행을 만든다. 소비자가 없는 타입은 `[InternalOnly]`를 붙이고 적재 대상에서 제외한다. 미등록 타입, 특성과 공개 매핑의 중복, 소비자가 없는 공개 매핑, 유효하지 않은 payload는 오류다. 클래스 이름을 추론하거나 도메인 객체를 그대로 직렬화하지 않는다.
+
+화면 갱신과 알림에 필요한 Space·Mount·File·수신자의 PublicId를 이벤트에 담는다. Aggregate가 내부 ID만 가지고 있으면 업무를 수행하며 읽은 대상의 PublicId를 행위에 전달한다. 삭제 후에 대상 ID를 복원하거나 알림·SSE 전용 발행 메서드를 포트에 추가하지 않는다.
 
 | 저장 값 | 출처와 규칙 |
 |---|---|
@@ -232,7 +238,8 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 
 현재는 단일 API 인스턴스가 `GET /api/v2/events/stream` 연결을 메모리에서 관리하고 각 클라이언트에 직접 전송한다. SSE 전용 서버나 별도 Redis Pub/Sub 중계는 두지 않는다. 업무 유즈케이스는 SSE 연결이나 전송 결과에 의존하지 않는다.
 
-- **화면 갱신**은 API 프로세스의 Realtime 소비자가 공용 Stream을 읽어 연결된 사용자에게 재조회 신호를 보내는 방식이다. 소비자 그룹 없이 `XREAD`로 시작 시점(`$`) 이후만 읽고 실행 이력·ACK·DLQ를 두지 않으므로 위 그룹 처리 규칙의 예외다. API가 재시작하면 SSE 연결이 모두 끊기고 클라이언트가 다시 연결해 화면을 다시 조회하므로 재시작 동안 놓친 신호는 복구하지 않는다. v1의 화면 갱신 신호는 Mount 이벤트로 보내는 [`mounts.changed`](../events/mount-events.md#클라이언트-전달)다.
+- **화면 갱신**은 API 프로세스의 [Realtime 소비자](../events/consumer-groups.md#realtime-소비자)가 공용 Stream을 그룹 없이 `XREAD`로 읽는다. 파일·폴더·휴지통·분석·검사·태그·공유 링크·Mount·Space 접근 변경 신호를 보낸다. 전송 전 권한을 확인하고 `id`는 붙이지 않는다. API 재시작 시 클라이언트는 재연결해 화면을 다시 조회한다.
+- **Redis만 단절**되면 현재 위치를 유지해 연결 복구 후 마지막 Stream ID 다음부터 읽는다. 기준점 유실 시 현재 끝으로 이동해 `realtime.reset`으로 재조회를 요청한다. 영속 알림의 `Last-Event-ID`는 유지한다. 화면 갱신에는 실행 이력·ACK·DLQ가 없다.
 - **영속 알림**은 `notification` 그룹이 PostgreSQL에 저장한다. API는 연결된 사용자의 알림을 짧은 주기(기본 2초)로 각 연결의 cursor 이후부터 조회해 보낸다. 재연결 시 `Last-Event-ID` 이후를 보충하는 조회와 같다. 지연을 줄여야 하면 PostgreSQL `LISTEN/NOTIFY`로 같은 조회를 바로 깨운다. SSE 전송 실패로 완료된 알림 저장 작업을 다시 실행하지 않는다.
 
 ## 식별자와 저장 경계
