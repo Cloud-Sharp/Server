@@ -60,7 +60,7 @@ flowchart TD
 
 `IDomainEvent`는 `EventId`와 UTC `OccurredAt`을 가진다. 업무별 이벤트는 기반 record인 [DomainEvent](../../src/CloudSharp.Core/Domain/Common/Event/DomainEvent.cs)를 상속한 sealed record로 작성한다. `DomainEvent`는 생성할 때 발생 시각으로 UUIDv7 EventId를 한 번 발급하고 UTC가 아닌 시각을 거부한다. 업무 시각은 해당 행위에 전달한 `now`를 사용한다.
 
-[AggregateRoot](../../src/CloudSharp.Core/Domain/Common/Event/AggregateRoot.cs)는 이벤트를 발생 순서대로 보관하고 읽기 전용 `DomainEvents` 목록과 `protected void Raise(IDomainEvent domainEvent)`를 제공한다. 이벤트를 발생시키는 도메인에만 적용한다. `DomainEvents`는 읽은 시점의 복사본이다. 커밋이 확인되면 TransactionExecutor가 `RemoveDomainEvents`로 이번에 반영한 이벤트만 지운다.
+[AggregateRoot](../../src/CloudSharp.Core/Domain/Common/Event/AggregateRoot.cs)는 이벤트를 발생 순서대로 보관하고 읽기 전용 `DomainEvents` 목록과 `protected void Raise(IDomainEvent domainEvent)`를 제공한다. 이벤트를 발생시키는 도메인에만 적용한다. `DomainEvents`는 읽은 시점의 복사본이다. 커밋이 확인되면 TransactionExecutor가 `RemoveDomainEvents`로 이번에 반영한 이벤트만 지운다. 이 메서드는 EventId로 비교하고 목록에 없는 이벤트는 무시한다. Infrastructure에서 호출하므로 public이지만 도메인과 유즈케이스는 호출하지 않는다.
 
 - 새 Aggregate 생성과 실제 상태 전이가 성공한 뒤에만 기록한다. 유효성 검사 실패, 같은 값으로 변경, 멱등 성공, `Reconstitute`와 조회에서는 기록하지 않는다.
 - 이벤트는 PublicId, 변경 후 버전, 발생 시각, 사유 코드처럼 발생 당시 필요한 값을 복사한다. 가변 Aggregate 참조나 최종 저장 시 다시 조회한 상태를 본문으로 사용하지 않는다.
