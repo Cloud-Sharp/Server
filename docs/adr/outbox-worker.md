@@ -46,7 +46,7 @@ flowchart TD
 
 | 위치 | 구성 요소 | 책임 |
 |---|---|---|
-| Core / Domain | `IDomainEvent`, `AggregateRoot`, 업무별 불변 record | 변경이 실제로 일어났는지 판단하고 그 순간의 값을 기록한다. |
+| Core / Domain | `IDomainEvent`, `DomainEvent`, `AggregateRoot`, `DomainEvent`를 상속한 업무별 sealed record | 변경이 실제로 일어났는지 판단하고 그 순간의 값을 기록한다. `DomainEvent`가 EventId를 발급한다. |
 | Core / UseCases | 기존 유즈케이스, 예외적으로 `IEventCollector` | 트랜잭션 범위와 저장 시점, 분석 예약 시각, 상태 변경 없는 재전달 여부를 결정한다. |
 | Infrastructure / Persistence | Repository 공통 저장 헬퍼, `DomainEventCollector` | 저장에 수락된 변경의 이벤트만 현재 트랜잭션 시도에 수집한다. |
 | Infrastructure / Persistence / Outbox | `OutboxEventMapper`, 직렬화기, `OutboxEventEntity` | 공개 계약과 버전을 적용하고 허용된 필드만 저장한다. |
@@ -58,12 +58,14 @@ flowchart TD
 
 ## 도메인 이벤트의 발생
 
-`IDomainEvent`는 `EventId`와 UTC `OccurredAt`을 가진다. 각 이벤트는 생성할 때 UUIDv7을 한 번 발급하며, 업무 시각은 해당 행위에 전달한 `now`를 사용한다. `AggregateRoot`는 이벤트를 발생 순서대로 보관하고 읽기 전용 `DomainEvents` 목록과 `protected void Raise(IDomainEvent domainEvent)`를 제공한다. 이벤트를 발생시키는 도메인에만 적용한다.
+`IDomainEvent`는 `EventId`와 UTC `OccurredAt`을 가진다. 업무별 이벤트는 기반 record인 [DomainEvent](../../src/CloudSharp.Core/Domain/Common/Event/DomainEvent.cs)를 상속한 sealed record로 작성한다. `DomainEvent`는 생성할 때 발생 시각으로 UUIDv7 EventId를 한 번 발급하고 UTC가 아닌 시각을 거부한다. 업무 시각은 해당 행위에 전달한 `now`를 사용한다.
+
+[AggregateRoot](../../src/CloudSharp.Core/Domain/Common/Event/AggregateRoot.cs)는 이벤트를 발생 순서대로 보관하고 읽기 전용 `DomainEvents` 목록과 `protected void Raise(IDomainEvent domainEvent)`를 제공한다. 이벤트를 발생시키는 도메인에만 적용한다. `DomainEvents`는 읽은 시점의 복사본이다. 커밋이 확인되면 TransactionExecutor가 `RemoveDomainEvents`로 이번에 반영한 이벤트만 지운다.
 
 - 새 Aggregate 생성과 실제 상태 전이가 성공한 뒤에만 기록한다. 유효성 검사 실패, 같은 값으로 변경, 멱등 성공, `Reconstitute`와 조회에서는 기록하지 않는다.
 - 이벤트는 PublicId, 변경 후 버전, 발생 시각, 사유 코드처럼 발생 당시 필요한 값을 복사한다. 가변 Aggregate 참조나 최종 저장 시 다시 조회한 상태를 본문으로 사용하지 않는다.
 - 하나의 변경을 여러 객체가 함께 처리할 때 이벤트를 남기는 주체를 한 곳으로 정한다. `File`과 `Folder`는 내부 `DirectoryEntry`가 보고한 변경을 자신의 공개 이벤트로 남긴다. 태그 병합은 `Tag.MergeInto`에서만 기록해 공통 삭제 로직을 거치더라도 `TagDeleted`가 생기지 않는다.
-- 같은 대상과 같은 이벤트 종류여도 서로 다른 변경에는 다른 EventId를 부여한다. 한 번의 파일 변경에서 이름과 부모가 모두 바뀌면 `FileRenamed`와 `FileMoved`가 하나씩 생긴다.
+- 같은 대상과 같은 이벤트 종류여도 서로 다른 변경에는 다른 EventId를 부여한다. 한 번의 파일 변경에서 이름과 부모가 모두 바뀌면 `FileRenamed`와 `FileMoved`가 하나씩 생긴다. 새 발생은 생성자로 만든다. `with` 식은 EventId를 그대로 복사하므로 새 발생을 만들 때 쓰지 않는다.
 - 변경이 발생한 뒤 저장 포트에 전달되지 않은 객체의 이벤트는 Outbox에 들어가지 않는다. 저장 직후 객체를 다시 바꾸면 변경 등록도 다시 해야 한다.
 
 ### 공유 링크 폐기 예시
@@ -77,14 +79,26 @@ public interface IDomainEvent
     DateTimeOffset OccurredAt { get; }
 }
 
+public abstract record DomainEvent : IDomainEvent
+{
+    protected DomainEvent(DateTimeOffset occurredAt)
+    {
+        if (occurredAt.Offset != TimeSpan.Zero)
+            throw new ArgumentException("Domain event occurrence time must be UTC.", nameof(occurredAt));
+
+        EventId = Guid.CreateVersion7(occurredAt);
+        OccurredAt = occurredAt;
+    }
+
+    public Guid EventId { get; }
+    public DateTimeOffset OccurredAt { get; }
+}
+
 public enum ShareLinkRevocationReason { Direct, TargetPurged }
 
 public sealed record ShareLinkRevoked(
     Guid ShareLinkPublicId, long Version,
-    ShareLinkRevocationReason Reason, DateTimeOffset OccurredAt) : IDomainEvent
-{
-    public Guid EventId { get; } = Guid.CreateVersion7(OccurredAt);
-}
+    ShareLinkRevocationReason Reason, DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
 ```
 
 도메인은 실제로 폐기한 링크에만 이벤트를 남긴다. 이미 끝난 링크는 버전과 이벤트가 그대로다.
