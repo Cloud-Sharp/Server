@@ -91,7 +91,7 @@ Production v1은 기존 데모를 점진적으로 고치는 프로젝트가 아�
 | DB·Redis·Storage 어댑터 | 미착수 | EF entity, migration, repository, Redis와 Local FS 구현 없음 |
 | 인증·인가 | 미착수 | 세션 handler, 권한 policy, endpoint filter 없음 |
 | 제품 Endpoint | 미착수 | Auth, Space, File, Upload 등 실제 endpoint 없음 |
-| Worker·Outbox | 미착수 | 실행 모드와 job handler 구현 없음 |
+| Worker·Outbox | 설계 | 도메인별 이벤트 포트는 존재한다. 공통 수집·적재, Relay와 Worker는 [전환 계획](adr/outbox-worker.md#기존-포트-전환)에 따라 구현한다. |
 | 자동화된 테스트 | 미착수 | 테스트 프로젝트와 폴더 골격만 존재 |
 | 계약·배포·운영 | 문서 골격 | `contracts`, `deploy`, `ops`, `scripts`는 대부분 README placeholder |
 
@@ -230,15 +230,21 @@ Upload는 `CREATED → UPLOADING → FINALIZING → COMPLETED`로 진행하며, 
 
 ```mermaid
 flowchart LR
-    Change["도메인 변경"] --> Tx["DB 트랜잭션<br/>업무 데이터 + Outbox"]
+    Change["도메인 변경과 이벤트 발생"] --> Collect["Repository에서 수집"]
+    Collect --> Tx["UnitOfWork 저장<br/>업무 데이터 + Outbox"]
     Tx --> Relay["Outbox Relay"]
-    Relay --> Stream["Redis Streams<br/>Consumer Group"]
-    Stream --> Worker["멱등 Worker Handler"]
-    Worker --> Ack["ACK"]
-    Worker -->|"재시도 초과"| DLQ["Dead Letter Stream"]
+    Relay --> Stream["공용 Redis Stream"]
+    Stream --> Worker["그룹별 Worker"]
+    Worker -->|결과 저장| Ack["해당 그룹 ACK"]
+    Worker -->|처리 실패 확정| DLQ["DLQ 저장 및 격리 완료 기록"]
+    DLQ --> Ack
 ```
 
-Redis Pub/Sub은 durable job에 사용하지 않는다. Worker는 pending reclaim, 제한된 재시도, DLQ와 `jobId` 멱등성을 지원한다. 처리 대상은 파일 검사·메타데이터(Magika 파일 유형 판별과 자동 태그)·썸네일, 만료 업로드 정리, 휴지통 purge, storage reconciliation, 알림 projection이다.
+도메인은 실제 변경이 성공할 때 이벤트를 기록한다. 저장소는 변경을 등록하면서 이벤트를 수집하고 UnitOfWork가 공개 계약으로 변환해 함께 저장한다. 상태 변화 없는 재전달은 공통 수집 포트를 사용한다.
+
+Relay는 공용 Stream에 발행하고 각 Consumer Group은 독립적으로 처리한다. 인프라 장애를 자동 복구하고 중복 수신은 `(EventId, ConsumerGroup)`으로 걸러낸다. 처리 실패가 확정되면 해당 그룹의 작업을 즉시 DLQ에 보관한다. 후속 수동 재시도는 실패한 그룹에서만 실행한다. [Outbox와 Worker 설계](adr/outbox-worker.md)
+
+Worker는 파일 검사·메타데이터(Magika 파일 유형 판별과 자동 태그)·썸네일, 만료 업로드 정리, 휴지통 purge, storage reconciliation, 알림 projection을 담당한다.
 
 사용자 알림의 기준은 PostgreSQL의 Notification row다. SSE는 빠른 알림을 위한 best-effort 채널이므로, 클라이언트는 재연결 시 notification cursor로 누락분을 다시 조회한다.
 
@@ -310,7 +316,7 @@ Redis Pub/Sub은 durable job에 사용하지 않는다. Worker는 pending reclai
 
 모든 요청과 작업은 구조화된 JSON 로그를 사용하며 `traceId`, `correlationId`, `userId`, `spaceId`, `jobId`, `errorCode`, `elapsedMs` 등으로 연결 가능해야 한다. 예상 가능한 비즈니스 실패는 Error로 기록하지 않고, 처리되지 않은 시스템 장애만 전역 경계에서 한 번 Error로 기록한다.
 
-token, password, Authorization header, cookie, raw body, 원본 파일명·경로·storage key는 로그에 남기지 않는다. API latency와 status, DB pool, Redis latency, upload 상태, Outbox lag, Stream pending, retry·DLQ, storage 사용량, backup 상태를 metric과 alert로 연결한다.
+token, password, Authorization header, cookie, raw body, 원본 파일명·경로·storage key는 로그에 남기지 않는다. API latency와 status, DB pool, Redis latency, upload 상태, Outbox lag, 그룹별 Stream pending, 인프라 복구·미해결 DLQ, storage 사용량, backup 상태를 metric과 alert로 연결한다.
 
 ### 10.3 Health check
 
@@ -394,7 +400,7 @@ Production Compose, migration·rollback runbook, dashboard·alert, 보안·부�
 | 위험 | 영향 | 설계 대응 |
 |---|---|---|
 | DB와 파일시스템의 원자성 부재 | 고아 파일 또는 누락 object | 복구 가능한 finalize 순서, Outbox, 주기적 reconciliation과 quarantine |
-| 중복 hook·job·클라이언트 재시도 | 중복 파일·과금·후처리 | Idempotency-Key, 상태 조건부 update, `jobId` 멱등 handler |
+| 중복 hook·job·클라이언트 재시도 | 중복 파일·과금·후처리 | Idempotency-Key, 상태 조건부 update, `(EventId, ConsumerGroup)`별 멱등 처리 |
 | 권한 변경과 기존 세션·grant | 권한 회수 지연 | 요청 시 최신 계정·membership 확인, 짧은 grant TTL, 중요 작업 재검증 |
 | Redis 장애 | 로그인·rate limit·작업 전달 중단 | readiness fail closed, PostgreSQL Outbox에 미전달 작업 보존 |
 | 단일 서버 장애 | 전체 서비스 중단 | 외부 백업, 복구 runbook, 월별 복구 리허설; HA는 v1 이후 |

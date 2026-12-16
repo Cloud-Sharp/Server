@@ -11,7 +11,7 @@
 
 ## Transactional Outbox
 
-Transactional Outbox는 업무 변경과 이벤트를 함께 커밋하고 발행을 재시도할 수 있게 한다. 이벤트 소비자는 `EventId`로 중복 전달을 처리한다. [Transactional Outbox 설계](../adr/use-case-logging-decorator.md#업무-이벤트와-transactional-outbox)
+업무 변경과 감사용 이벤트를 함께 커밋한다. 감사 그룹은 `(EventId, ConsumerGroup)`으로 중복 전달을 걸러내고 감사 행의 고유 키로 중복 저장을 막는다. 감사 투영 실패는 해당 그룹의 DLQ에 즉시 보관한다. [Outbox와 Worker 설계](../adr/outbox-worker.md)
 
 ## 현재 적용 사례
 

@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Mount 안의 파일을 조회하고 이름을 바꾸거나 옮기는 유즈케이스를 다룬다. 다운로드·미리보기·공유가 함께 쓰는 파일 접근 판정과, 악성 코드 검사 결과에 대한 대응(경고·제한·격리 단계, 재검사, 관리자 격리 해제)도 포함한다. 파일 생성은 Upload finalize가, 휴지통 이동·복원·영구 삭제는 [Trash 유즈케이스](trash-use-cases.md)의 TrashOperation이 맡으며, 이 문서는 그 경계만 정한다. [File 도메인 설계](../../.llm/domains/file.md) · [콘텐츠 API 설계](../../.llm/api/content-transfer.md#4-file) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [File 도메인 코드](../../src/CloudSharp.Core/Domain/Files/File.cs) · [Folder 유즈케이스](folder-use-cases.md)
 
-FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 repository를 갖췄다. `files` EF 모델도 있으며, HTTP endpoint·오류 매핑과 DB 마이그레이션은 남아 있다. [원문 접근 정책(FL-03)](#접근-판정-fl-03)은 공유 링크 생성(SH-02), 공개 grant 발급(SH-10), 공유 스트림 검사(SH-11)에 적용했다. FL-04·FL-05·FL-08은 Core 골격이 있다. FL-06·FL-07은 입력 검증과 Core 업무 로직을 갖췄고 API DI에 등록되어 있다. 관리자 HTTP endpoint·오류 매핑과 FL-07 AuditEvent·Outbox Infrastructure adapter 등록은 후속 작업이다. FL-07 adapter의 착수 조건은 [후속 유즈케이스](../decisions/follow-up-use-cases.md#유즈케이스)에 있다. 검사 Worker는 후속 구현에서 연결한다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
+FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 repository를 갖췄다. `files` EF 모델도 있으며, HTTP endpoint·오류 매핑과 DB 마이그레이션은 남아 있다. [원문 접근 정책(FL-03)](#접근-판정-fl-03)은 공유 링크 생성(SH-02), 공개 grant 발급(SH-10), 공유 스트림 검사(SH-11)에 적용했다. FL-04·FL-05·FL-08은 Core 골격이 있다. FL-06·FL-07은 입력 검증과 Core 업무 로직을 갖췄고 API DI에 등록되어 있다. 관리자 HTTP endpoint·오류 매핑과 FL-07 감사 포트 구현과 공통 Outbox 적재 전환은 후속 작업이다. FL-07의 착수 조건은 [후속 유즈케이스](../decisions/follow-up-use-cases.md#유즈케이스)에 있다. 검사 Worker는 후속 구현에서 연결한다. Folder 유즈케이스가 구현한 잠금·폴더 조회·조상 확인·이름 충돌 포트를 재사용하고, 아래 계약을 구현 기준으로 삼는다. 악성 대응 단계, 격리 해제, `FILES_PREVIEW` 권한, 태그·공유 경로는 기존 `.llm` 설계를 바꾼 결정이며, 반영한 설계 문서는 [선행 변경](#선행-변경)에 적었다.
 
 ## 공통 규칙
 
@@ -126,7 +126,7 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 
 - **판정 매핑.** 정상이면 `MarkScanPassed`, 재시도를 모두 소진했거나 다시 시도하지 않는 기술적 실패이면 `MarkScanFailed`, 악성이면 `MarkScanMalicious`를 호출한다. 크기 한도·암호화로 끝까지 검사하지 못한 부분 성공은 악성이면 `MarkScanMalicious`, 아니면 `MarkScanFailed`다. 판정만 기록하고, 접근 제한은 FL-03이 현재 단계로 계산한다.
 - **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`RESTORING`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐으면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
-- **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백한 뒤 같은 검사 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 Worker가 같은 job을 다시 처리한다. 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
+- **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백한 뒤 같은 검사 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 [Worker가 해당 그룹의 실패를 DLQ에 격리한다](../adr/outbox-worker.md#장애별-동작). 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
 - **버전.** 판정을 기록하면 파일 버전과 `updatedAt`이 오른다(현재 도메인 동작). 상세의 `scan`·`accessStatus`가 바뀌기 때문이다. 그래서 업로드 직후 받은 ETag로 변경을 보내면 412가 될 수 있다. 이때 클라이언트는 FL-01로 ETag를 다시 받는다.
 - **후속 처리.** `FileScanPassed`·`FileScanFailed`·`FileMalwareDetected` 이벤트를 Outbox에 기록한다. 탐지는 감사 이벤트와 알림(업로더, Space 소유자·관리자, 시스템 어드민)의 대상이다. 기존 grant와 공유 링크는 지우지 않아도 FL-03이 단계에 따라 거부한다.
 
@@ -142,7 +142,7 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 - **FL-06 조회.** `GET /api/v2/admin/files`는 검사 상태(`scanStatus`, 기본 `MALICIOUS`)와 해제 여부(`released`)로 거른 파일을 Space 구분 없이 반환한다. 삭제 중이거나 삭제된(`DELETING`·`DELETED`) Space의 파일은 목록에서 뺀다. 생성 시각 내림차순, PublicId 순으로 정렬한 cursor 페이지다. 항목은 `filePublicId`, `spacePublicId`, `mountPublicId`, `name`, `sizeBytes`, `lifecycleStatus`, `scanStatus`, `malwareReleasedAt`, `createdAt`이다. `GET /api/v2/admin/files/{filePublicId}`는 FL-01 상세에 `malwareReleasedAt`을 더한 관리자 상세를 파일 ETag와 함께 반환한다. `PURGING`·`PURGED` 파일은 404다. 상세는 Space 상태와 관계없이 반환하므로, 목록에서 빠진 파일도 PublicId로 상세를 열어 FL-07에 쓸 ETag를 받을 수 있다.
 - **FL-07 해제.** `POST /api/v2/admin/files/{filePublicId}/malware-release`는 `reason`(필수)과 파일 `If-Match`를 받는다. 트랜잭션에서 파일을 읽어 버전을 대조하고, `File.ReleaseMalware`로 해제 시각을 기록한다. 버전이 오르며 응답은 관리자 상세 형식이다.
   - `MALICIOUS`가 아닌 파일은 409 `FILE_INVALID_STATUS`다. 현재 ETag로 이미 해제된 파일을 다시 해제하면 저장하지 않고 200을 반환한다. 휴지통에 있는 파일도 해제할 수 있다. 해제 취소는 두지 않으며, 잘못 해제한 파일은 휴지통·영구 삭제로 처리한다.
-  - 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않으며, Space·Mount가 보관 상태이거나 Space가 삭제 중이거나 삭제됐어도(`DELETING`·`DELETED`) 허용한다. 해제와 사유는 AuditEvent에, `FileMalwareReleased` 이벤트는 Outbox에 같은 트랜잭션으로 기록하며, 두 기록에는 FL-07 전용 포트를 쓴다([포트](#core-구현-계약)).
+  - 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않으며, Space·Mount가 보관 상태이거나 Space가 삭제 중이거나 삭제됐어도(`DELETING`·`DELETED`) 허용한다. 실제 해제 시 `File.ReleaseMalware`가 남긴 `FileMalwareReleased`를 공통 수집 경로로 저장한다. 해제와 사유는 [감사 포트](#core-구현-계약)가 같은 트랜잭션에서 AuditEvent에 기록한다.
 
 ### 스캔 중지 처리 (FL-08)
 
@@ -214,14 +214,13 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 | 포트 | 책임 |
 |---|---|
 | `IFileReader` | Mount 내부 ID와 파일 PublicId로 `File`과 부모 PublicId를 담은 독립 snapshot을 반환한다. 범위 밖이거나 폴더이면 null이다. FL-04·FL-05를 위해 내부 ID로, FL-06·FL-07을 위해 Mount 없이 PublicId로도 조회한다. |
-| `IFileWriter` | 관찰한 버전을 원본 값으로 `directory_entries`·`files`의 변경을 등록한다. 새 파일 등록은 Upload finalize가 쓴다. 저장과 커밋은 호출자가 맡는다. |
+| `IFileWriter` | 관찰한 버전을 원본 값으로 `directory_entries`·`files`의 변경을 등록한다. 새 파일 등록은 Upload finalize가 쓴다. [도메인 이벤트 수집](../adr/outbox-worker.md#이벤트-수집과-적재) 후 저장과 커밋은 호출자가 맡는다. |
 | `IFileAnnotationReader` | 파일 ID 집합에 대해 반영된 `METADATA`·`THUMBNAIL` 결과, 최신 분석 상태, 활성 태그를 반환한다. FL-01·FL-02와 목록·검색이 함께 쓴다. FileAnalysis와 Tag를 구현하기 전에는 빈 값을 반환한다. |
 | `IFileAccessReader` | 파일 PublicId(Mount 범위)나 내부 ID로 파일, 조상 사슬의 상태, Mount·Space 상태를 한 번의 조회로 읽는다. |
 | `IMalwareScanPolicyReader` | 시스템 설정의 스캔 사용 여부와 대응 단계를 반환한다. 접근 판정, 조회 projection, 파일 생성이 요청마다 한 번 읽으며, Infrastructure가 짧게 캐시한다. TTL 값은 Infrastructure 설계에서 정한다. |
 | `IScanPendingFileReader` | FL-08을 위해 기준 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 분석의 파일을 batch로 읽는다. |
 | `IAdminFileReader` | FL-06 목록을 위해 Space 구분 없이 검사 상태·해제 여부로 거른 파일 페이지를 반환한다. 삭제 중이거나 삭제된 Space의 파일은 뺀다. |
 | `IFileMalwareReleaseAuditWriter` | FL-07의 해제를 시스템 어드민, 사유, 대상 파일과 함께 현재 트랜잭션의 AuditEvent로 등록한다. |
-| `IFileMalwareReleasedEventWriter` | FL-07의 `FileMalwareReleased`를 현재 트랜잭션의 Outbox에 등록한다. |
 
 Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFolderAncestryReader`, `IContentNameConflictReader`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 각 포트의 PostgreSQL 저장소 계약은 [File Repository](../repositories/file-repositories.md)에 있다. [Folder 변경 구현](../../src/CloudSharp.Core/UseCases/Folders/MetadataUpdates/UpdateFolderUseCase.cs) · [Repository 공통 계약](../repositories/persistence-repositories.md)
 

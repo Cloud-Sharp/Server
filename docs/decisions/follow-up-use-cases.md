@@ -17,7 +17,7 @@
 | US-02 내 프로필 수정 | `PATCH /api/v2/me` | User `If-Match`로 `displayName`만 바꾼다. 빈 PATCH는 400이다. | 없음 | [Auth 유즈케이스](../use-cases/auth-use-cases.md#2-내-계정) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필) |
 | MT-11 Mount 사용량 조회 | `GET M/usage` | `MOUNT_VIEW`로 `PURGED`가 아닌 파일 크기의 합(`usedBytes`)을 반환한다. Content 구현 뒤, 파일 크기를 집계하는 RP-28 `IMountUsageReader`와 함께 구현한다. | 없음 | [Mount API](../api/mount-api.md#후속-사용량-조회) · [Mount Repository](../repositories/mount-repositories.md) |
 | Space 삭제 완료 (내부) | 없음. SP-07 뒤의 Worker | `DELETING` Space의 종속 리소스를 정리하고, 사용량과 예약량이 모두 0이면 `DELETED`로 바꾼다. 두 값이 0이 되려면 파일 영구 삭제(P2-09)와 업로드 예약 정리(P2-05)가 있어야 한다. | P2-01 (P0) | [Space 유즈케이스](../use-cases/space-use-cases.md#1-space) · [SP-07](../api/space-api.md#sp-07-space-삭제-요청) · [Space 상태 전이](../../.llm/domains/space.md#상태-전이) |
-| FL-07 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | Core 업무 로직과 API DI 등록은 있다. AuditEvent에 쓰는 `IFileMalwareReleaseAuditWriter`와 Outbox에 쓰는 `IFileMalwareReleasedEventWriter`의 Infrastructure adapter가 없어, 업무 로직을 실행하지 못하고 `DEPENDENCY_UNAVAILABLE`을 반환한다. [Outbox(P1-07)와 AuditEvent(P3-10)](#전역-관리자-우회와-영속-감사)를 만든 뒤 두 adapter를 등록한다. | P3-04 (P0) | [File 유즈케이스](../use-cases/file-use-cases.md#관리자-조회와-격리-해제-fl-06fl-07) |
+| FL-07 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | Core와 API DI에 유즈케이스가 있다. [공통 Outbox 적재](../adr/outbox-worker.md#기존-포트-전환)로 `File.ReleaseMalware`의 이벤트를 수집하도록 전환하고, 필수 감사는 `IFileMalwareReleaseAuditWriter`에 연결한다. 저장소 연동 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. | P3-04 (P0) | [File 유즈케이스](../use-cases/file-use-cases.md#관리자-조회와-격리-해제-fl-06fl-07) |
 
 ## 공통 기능
 
@@ -34,6 +34,14 @@
 | Tag | TG-01 목록(`metadata:read`), TG-07 파일 태그 교체(`files:write`). 나머지 태그 정의 작업은 Session 전용이다. | [Tag 유즈케이스](../use-cases/tag-use-cases.md#공통-규칙) |
 
 MCP 검색 호출을 AuditEvent로 남길지는 아직 정하지 않았다. [Content의 추가로 정할 항목](../use-cases/content-use-cases.md#추가로-정할-항목)
+
+### DLQ 수동 재시도
+
+P1-07에서 공용 이벤트 Stream과 그룹별 처리 이력, 처리 실패의 즉시 DLQ 보관과 경보를 먼저 구현한다. 실패한 작업을 조회하고 다시 실행하는 운영 기능은 그 뒤에 제공한다. [Outbox와 Worker 설계](../adr/outbox-worker.md#dlq-기록과-수동-재시도)
+
+- 권한이 있는 운영자가 실패 ID와 사유를 지정한다. 해당 그룹의 미해결 실패만 한 번 점유하고 기존 JobId로 실행한다. 다른 그룹에는 전달하지 않는다.
+- 성공·진행 중·이미 대체된 실패에 대한 중복 요청은 실행하지 않는다. 요청자와 사유, 이전 실패 ID와 처리 결과를 감사에 남긴다.
+- 휴지통 작업 재시작과 파일 재분석은 각각의 업무 API에서 처리한다. DLQ 운영 권한과 API 경로는 후속 설계에서 정한다.
 
 ### 전역 관리자 우회와 영속 감사
 

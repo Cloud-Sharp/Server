@@ -100,7 +100,7 @@ stateDiagram-v2
 6. **조상.** 대상의 조상 사슬을 읽는다(`IFolderAncestryReader`). 조상 중에 중간 상태가 있으면 409 `TRASH_OPERATION_CONFLICT`다(기본값 2). TRASH는 조상이 모두 `ACTIVE`여야 하며, 그 밖의 이유로 `ACTIVE`가 아닌 조상이 있으면 409 `TRASH_INVALID_STATE`다. RESTORE·PURGE의 대상은 `TRASHED` 조상 아래에 있어도 된다(기본값 3).
 7. **하위.** 폴더 대상 아래에 끝나지 않은 작업이 있어도 요청을 막지 않는다. 그 작업들은 멈추지 않고, 이 작업이 그 작업들이 끝날 때까지 처리를 기다린다(기본값 2, [TR-06 2단계](#공통)). 그래서 요청에서는 하위를 확인하지 않는다.
 8. **유형별 확인과 루트 전이.** 아래 절을 따른다.
-9. **작업 등록.** `TrashOperation`을 `PENDING`으로 만들어 등록하고, 받은 내부 ID로 루트를 전이한다. 요청자는 행위자다. 멱등 완료 기록과 함께 커밋한다. `TrashOperationRequested` Outbox 이벤트와 감사 기록(TRASH·PURGE만)은 각각 구현한 뒤 같은 트랜잭션에 넣는다(기본값 14).
+9. **작업 등록.** `TrashOperation.Create`가 `PENDING` 작업과 `TrashOperationRequested`를 만든다. 작업을 등록하고 받은 내부 ID로 루트를 전이한다. 요청자가 행위자다. 작업 등록 시 수집한 이벤트, 멱등 완료 기록과 감사 기록(TRASH·PURGE만)을 함께 커밋한다(기본값 14).
 10. **응답.** 202와 작업 리소스, `Location: O`를 반환한다. 새 작업의 `status`는 `PENDING`이고 `processedCount`는 0이다.
 11. **저장 오류.** 대상의 버전 충돌(`PRECONDITION_FAILED`)과 활성 작업 유일성 위반은 겹친 요청이 있었다는 뜻이므로 409 `TRASH_OPERATION_CONFLICT`로 바꾼다. 다시 요청하면 4단계가 진행 중인 작업을 반환한다. RESTORE의 이름 유일성 위반(`CONTENT_NAME_CONFLICT`)은 409 `TRASH_RESTORE_NAME_CONFLICT`다.
 
@@ -149,10 +149,10 @@ stateDiagram-v2
 
 ### 공통
 
-1. **전달.** `TrashOperationRequested` Outbox 이벤트가 Worker Job이 되고, handler는 작업 PublicId로 TR-06을 실행한다. 같은 Job이 여러 번 전달되어도 3단계가 걸러낸다. [WorkerJob 도메인](../../.llm/domains/worker-job.md)
+1. **전달.** 휴지통 그룹은 공용 Stream의 `TrashOperationRequested`를 읽고 작업 PublicId로 TR-06을 실행한다. 같은 이벤트의 중복은 그룹별 실행 이력으로 걸러낸다. 다른 이벤트가 같은 작업을 가리켜도 3단계의 점유 조건을 지킨다. [Outbox와 Worker 설계](../adr/outbox-worker.md)
 2. **앞선 작업 대기(기본값 2).** `PENDING` 작업을 가져가기 전에, 이 작업보다 먼저 만들어졌고 끝나지 않은 작업 중 루트가 이 작업의 루트 아래에 있는 것이 있는지 같은 트랜잭션에서 확인한다. 있으면 가져가지 않고 `PENDING`으로 둔다. 대기는 실패가 아니므로 시도 수도 오르지 않는다.
    - 루트가 중간 상태인 동안 그 아래에는 새 작업이 생기지 않으므로 기다릴 대상은 늘지 않는다. 먼저 만든 작업만 기다리므로 서로 기다리는 일도 없다.
-   - 앞선 작업의 완료 트랜잭션은 그 루트를 품고 기다리는 작업의 전달 이벤트를 Outbox에 함께 기록한다. 놓친 전달은 TR-08이 다시 보낸다.
+   - 앞선 작업의 `Complete`에서 완료 이벤트가 생긴다. 대기 작업의 상태는 바뀌지 않으므로 같은 트랜잭션에서 공통 수집기에 대기 작업별 `TrashOperationRequested`를 추가한다. 놓친 전달은 TR-08이 보완한다.
    - 앞선 작업이 재시도를 소진해 멈추면 이 작업도 계속 기다린다. 관리자가 원인을 고친 뒤 TR-11로 앞선 작업을 다시 시작해 끝내면 이어서 처리된다.
 3. **claim.** 트랜잭션에서 `PENDING` 작업이나 lease가 끝난 `PROCESSING` 작업을 `Start(workerId, leaseExpiresAt)`로 가져간다. 시도 수가 1 오른다. 가져갈 수 없으면(다른 Worker가 처리 중이거나 이미 끝남) 아무것도 바꾸지 않고 끝낸다. lease가 끝난 작업은 이미 2단계를 지났으므로 다시 확인하지 않는다.
 4. **루트 확인.** 루트가 작업 유형의 중간 상태이고 작업 참조가 맞는지 확인한다. TRASH·PURGE는 루트가 이 작업을, RESTORE는 루트가 TRASH 작업을 가리켜야 한다. 맞지 않으면 `TRASH_INVALID_STATE`로 실패한다.
@@ -162,7 +162,7 @@ stateDiagram-v2
    - 이미 목표 상태인 항목은 건너뛴다. 처리 대상이 상태와 작업 참조로 정해지므로, cursor를 잃거나 Worker가 중간에 멈춰도 다시 읽으면 같은 결과가 된다. cursor에는 다시 시작할 탐색 위치(예: 깊이 우선 탐색의 폴더별 마지막 처리 ID)를 담으며, 형식은 Repository 설계에서 정한다.
    - batch와 조회는 Mount 행을 잠그지 않는다. 루트의 중간 상태가 하위의 사용자 쓰기와 새 작업을 막고, 2단계의 대기가 앞선 작업과 겹치지 않게 한다(기본값 2). 조상 폴더의 이름 변경·이동은 허용되며, 트리가 함께 움직이므로 처리에 영향이 없다.
 6. **완료.** 하위 처리가 끝나면 한 트랜잭션에서 루트를 최종 상태로 바꾸고, 작업을 `Complete`하고, 완료 이벤트를 기록한다. 루트를 마지막에 바꿔야 처리하는 동안 트리가 막힌다.
-7. **실패.** 처리 중 오류는 별도 트랜잭션에서 `Fail(오류 코드)`로 기록하고 TR-08이 재시도한다. 실패를 기록하면 유즈케이스는 성공으로 끝나고, 결과에 작업 상태와 이번 처리의 원래 원인을 담는다. 시도 수가 최대 시도 수(Worker 설정)에 이른 처리가 실패하면 `TRASH_RETRY_EXHAUSTED`를 남기고, Worker 호스트가 결과의 원래 원인을 Error 수준의 구조화 로그와 지표로 남겨 경보에 걸리게 한다(기본값 17). 루트는 중간 상태에 남아 트리를 계속 막으며, 관리자가 원인을 고친 뒤 TR-11로 다시 시작한다.
+7. **실패.** 휴지통 작업의 실패는 별도 트랜잭션에서 `Fail(오류 코드)`로 기록하고 TR-08이 재시도한다. 실패를 기록하면 유즈케이스는 성공으로 끝나므로 Worker가 ACK한다. 결과에 작업 상태와 이번 처리의 원래 원인을 담는다. 시도 수가 최대 시도 수(Worker 설정)에 이른 처리가 실패하면 `TRASH_RETRY_EXHAUSTED`를 남기고, Worker 호스트가 결과의 원래 원인을 Error 수준의 구조화 로그와 지표로 남겨 경보에 걸리게 한다(기본값 17). 루트는 중간 상태에 남아 트리를 계속 막으며, 관리자가 원인을 고친 뒤 TR-11로 다시 시작한다.
 8. **Space·Mount 상태.** 접수된 작업은 그 뒤 Space·Mount가 보관되어도 끝까지 처리한다(기본값 12). Space 삭제 흐름과의 순서는 [Space 삭제 완료](../decisions/follow-up-use-cases.md#유즈케이스)를 설계할 때 정하며, 그때까지는 Space 상태와 관계없이 처리한다.
 
 ### TRASH
@@ -197,9 +197,11 @@ stateDiagram-v2
 
 ## 작업 재시도·복구 (TR-08)
 
-- **재시도.** `FAILED` 작업 중 시도 수가 최대보다 작고 대기 시간이 지난 작업을 `Retry`로 `PENDING`으로 되돌리고 Job을 다시 보낸다. 대기 시간은 WorkerJob처럼 지수 backoff와 jitter를 쓴다. 최대 시도 수와 간격은 Worker 설정이다.
-- **lease 만료.** lease가 끝난 `PROCESSING` 작업은 Job을 다시 보내고, TR-06의 claim이 이어서 가져간다.
-- **전달 누락.** 일정 시간 넘게 `PENDING`인 작업도 Job을 다시 보낸다. Outbox·Redis 장애로 Job이 사라진 경우를 위해서다. 앞선 작업을 기다리는 작업은 다시 보내도 TR-06의 대기 확인에서 그대로 `PENDING`으로 남는다.
+TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직전에 현재 작업과 해당 실행의 발행·처리 이력을 확인한다. 미발행, 활성 점유, 인프라 복구 중이거나 휴지통 그룹이 DLQ 기록 대기·격리 중이면 새 요청을 만들지 않는다. 다른 그룹의 실패는 휴지통을 막지 않는다. [Worker의 처리 실패와 업무 재시도](../adr/outbox-worker.md#업무-재시도와의-경계)
+
+- **업무 재시도.** TR-06이 저장한 `FAILED` 작업 중 시도 수가 최대보다 작고 대기 시간이 지난 작업을 `Retry`로 `PENDING`으로 되돌린다. `Retry`가 새 EventId로 `TrashOperationRequested`를 남긴다. 상태 갱신에 성공한 경우에만 이를 수집한다. 작업 PublicId는 유지한다. 대기 시간은 지수 backoff와 jitter를 적용하며 최대 시도 수와 간격은 Worker 설정이다.
+- **lease 만료.** `PROCESSING` 작업의 점유가 만료되고 기존 전달로 이어서 처리할 수 없으면 전달 이벤트를 다시 등록한다. TR-06의 claim이 이어서 가져간다.
+- **전달 누락.** 오래된 `PENDING` 작업에서 원본의 전송 유실이 확인되면 같은 EventId로 복구한다. 기존 전달로 진행할 수 없을 때만 작업 행을 잠그고 상태와 관련 이력을 재확인한 뒤 공통 수집기에 새 요청을 등록한다. 앞선 작업을 기다리는 경우 TR-06의 대기 확인에서 그대로 `PENDING`으로 남는다.
 - **소진.** `TRASH_RETRY_EXHAUSTED` 작업은 다시 시도하지 않는다. 루트는 중간 상태에 남고, 관리자가 TR-10으로 찾아 원인을 고친 뒤 TR-11로 다시 시작한다. 기획서의 정합성 검사도 "완료되지 않은 purge 요청"으로 찾는다. [기획서 13.3](../../.llm/%EB%B0%B1%EC%97%94%EB%93%9C%20%ED%94%84%EB%A1%9C%EB%8D%95%EC%85%98%20%EC%8B%A0%EA%B7%9C%20%EA%B5%AC%EC%B6%95%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md#133-정합성-검사)
 
 ## 영구 삭제 항목 정리 (TR-09)
@@ -216,7 +218,7 @@ stateDiagram-v2
 재시도를 다 쓴 작업은 루트가 중간 상태에 남아 그 트리를 막고, 그 트리를 품은 뒤 작업도 기다리게 한다. 원인은 주로 저장소 삭제가 계속 실패하거나 데이터가 어긋난 경우이므로, 시스템 관리자가 원인을 고친 뒤 다시 시작한다(기본값 17). [관리자 API](../../.llm/api/admin-internal.md#31-실패한-휴지통-작업)
 
 - **TR-10 목록.** Space 구분 없이 `FAILED` 작업을 마지막 변경 시각 내림차순, PublicId 순으로 정렬한 cursor 페이지다. 재시도를 기다리는 작업과 소진된 작업을 함께 담으며 `lastErrorCode`로 구분한다. 항목은 `operationPublicId`, `spacePublicId`, `mountPublicId`, `operationType`, `target`(`type`·`publicId`), `attempt`, `lastErrorCode`, `createdAt`, `updatedAt`이다. `limit`은 기본 50, 1~100이다.
-- **TR-11 재시작.** `reason`이 필요하다. 트랜잭션에서 작업을 읽어 없으면 404, `FAILED`가 아니면 409 `TRASH_INVALID_STATE`다. 작업에는 ETag가 없으므로 `If-Match` 대신 상태로 경합을 막으며, 같은 재시작을 다시 보내면 409다. 시도 수를 0으로 되돌려 `PENDING`으로 바꾸고, 같은 트랜잭션에 작업 전달 이벤트(Outbox)와 사유를 담은 AuditEvent를 기록한다. 응답은 200과 TR-05 형식의 작업이다.
+- **TR-11 재시작.** `reason`이 필요하다. 트랜잭션에서 작업을 읽어 없으면 404, `FAILED`가 아니면 409 `TRASH_INVALID_STATE`다. 작업에는 ETag가 없으므로 `If-Match` 대신 상태로 경합을 막으며, 같은 재시작을 다시 보내면 409다. `Restart`가 시도 수를 0으로 되돌려 `PENDING`으로 바꾸고 전달 이벤트를 남긴다. 같은 트랜잭션에서 이벤트와 사유를 담은 AuditEvent를 함께 저장한다. 응답은 200과 TR-05 형식의 작업이다.
   - 다시 처리할 때도 TR-06의 앞선 작업 대기와 claim을 그대로 거친다. `lastErrorCode`는 작업이 끝날 때까지 남는다.
   - Space·Mount의 상태는 보지 않는다. 접수된 작업처럼 보관 상태와 관계없이 다시 처리한다(기본값 12).
 - **경보.** 작업이 재시도를 다 쓰면 TR-06이 Error 로그와 지표를 남기고, 경보 규칙이 이를 잡는다.
@@ -295,7 +297,8 @@ stateDiagram-v2
 | 포트 | 책임 |
 |---|---|
 | `ITrashOperationReader` | Space 내부 ID와 PublicId로 작업 snapshot을 읽는다(TR-05). 대상·유형의 끝나지 않은 작업을 찾는다. 지정 작업보다 먼저 만들어진 끝나지 않은 작업 중 루트가 지정 폴더 아래에 있는 작업이 있는지 반환하고(TR-06 대기), 끝난 작업의 루트를 품고 기다리는 작업을 찾는다. 끝나지 않은 작업마다 루트의 조상 사슬을 보므로 트리 크기가 아니라 작업 수에 비례한다. 관리자 목록을 위해 Space 구분 없이 `FAILED` 작업 페이지를 읽는다(TR-10). |
-| `ITrashOperationWriter` | 새 작업을 등록하고 내부 ID를 돌려준다. 상태·cursor·처리 수·lease 변경을 lease 소유자와 상태를 조건으로 등록한다. |
+| `ITrashOperationWriter` | 전환 후에는 추가·변경할 `TrashOperation`을 받고 비교용으로만 `TrashOperationSnapshot`을 사용한다. 추가 시 내부 ID를 반환한다. 상태·cursor·처리 수·lease 변경은 관찰한 상태와 점유 조건이 맞아야 한다. 수락한 변경만 이벤트를 수집한다. |
+| `IEventCollector` | 선행 작업 완료 후 대기 해제와 TR-08의 상태 변경 없는 재전달에만 사용한다. [이벤트 수집과 적재](../adr/outbox-worker.md#이벤트-수집과-적재) |
 | `ITrashListReader` | Mount의 휴지통 루트를 `trash_operations` 기준으로 유형·정렬·cursor에 따라 한 페이지 읽는다. |
 | `ITrashTreeReader` | 작업 유형별 규칙으로 다음 batch의 하위 항목을 `File`·`Folder` snapshot과 버전으로 읽고 다음 cursor를 돌려준다. |
 | `ITrashRetentionReader` | 보존 기간이 지난 휴지통 루트를 오래된 순서로 batch로 읽는다. `DELETING`·`DELETED` Space는 뺀다. |

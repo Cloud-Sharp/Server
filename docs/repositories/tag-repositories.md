@@ -22,7 +22,7 @@ Core 포트와 TG-01~07 유즈케이스는 있고, 유즈케이스는 API DI에 
 - TG-02는 Tag가 없거나, 다른 Space의 Tag거나, `DELETED`이면 404다.
 - TG-03~06은 RP-08로 다시 읽은 Space가 `ARCHIVED`이면 409 `SPACE_ARCHIVED`, `ACTIVE`가 아니면 404로 끝나고 Tag 포트를 부르지 않는다. TG-04~06은 RP-50의 Tag가 없거나 `DELETED`이면 404, 버전이 `If-Match`와 다르면 412다.
 - TG-07은 범위 확인(409·404), 파일(404), 파일 버전(412), 파일과 조상의 상태(409), 요청한 Tag(404) 순서로 끝날 수 있다. 연결 집합이 같으면 저장하지 않고 RP-38만 읽어 응답한다.
-- TG-08은 키 Tag가 `DELETED`이거나, 같은 이름의 Tag에 다른 그룹의 키가 있거나, 파일에 이미 그 연결이 있으면 바꾸지 않고 끝난다. `TagCreated`·`FileTagsChanged`는 Outbox writer가 기록하고, 마지막 저장은 FA-02가 한다.
+- TG-08은 키 Tag가 `DELETED`이거나, 같은 이름의 Tag에 다른 그룹의 키가 있거나, 파일에 이미 그 연결이 있으면 바꾸지 않고 끝난다. `TagCreated`는 Tag 등록 시, `FileTagsChanged`는 파일 변경 등록 시 수집한다. [중간 저장과 마지막 저장](../adr/outbox-worker.md#두-번-저장하는-예)이 모두 FA-02의 한 트랜잭션에 속한다.
 
 RP-08·12·29·31·36·37·38은 다른 문서의 계약을 그대로 쓴다. TG-08의 파일은 FA-02가 RP-39의 내부 ID 조회로 읽어 넘긴다. [이 문서 밖의 포트](#이-문서-밖의-포트)
 
@@ -92,7 +92,6 @@ Tag 유즈케이스가 쓰지만 다른 문서나 후속 구현이 계약을 정
 | RP-36 `IFileReader`, RP-37 `IFileWriter` | TG-07(파일 조회와 버전), TG-08(RP-37) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
 | RP-38 `IFileAnnotationReader` | TG-07(응답의 `tags`) | [File Repository](file-repositories.md#저장소-계약) | 태그 projection 구현 · 분석 projection 후속 |
 | RP-39 `IFileAccessReader` | TG-08(FA-02가 내부 ID로 파일과 Space·Mount 상태를 읽음) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
-| `ITagCreatedEventWriter`, `IFileTagsChangedEventWriter` | TG-08. TG-03~07의 이벤트도 Outbox를 구현할 때 더한다 | Outbox(P1-07) | 구현 없음 |
 | Space·Mount 인가 서비스(RP-12, RP-23·12) | TG-01~06은 [Space 인가 필터](../../src/CloudSharp.Api/Endpoints/Spaces/SpaceAuthorizationFilter.cs), TG-07은 [Mount 인가 필터](../../src/CloudSharp.Api/Endpoints/Mounts/MountAuthorizationFilter.cs)가 유즈케이스 전에 호출 | [Space Repository](space-repositories.md#저장소-계약) · [Mount Repository](mount-repositories.md#저장-선행-조건과-트랜잭션) | 구현 · endpoint와 함께 연결 |
 | 멱등 저장소 `IIdempotencyStore` | TG-03(endpoint 필터) | [Idempotency-Key 사용법](../../src/CloudSharp.Api/README.md#idempotency-key) | 구현 |
 
@@ -122,7 +121,7 @@ Tag 유즈케이스와 `.llm` 설계가 정하지 않았거나, SQL 측정으로
   - TG-04: `ITagReader`·RP-52·53(등록함)
   - TG-05·06: `ITagReader`·RP-53·`IFileTagWriter`(등록함)
   - TG-07: `ITagReader`·RP-54·`IFileTagWriter`(등록함)과 RP-38의 태그 projection(구현함)
-  - TG-08: RP-57·RP-53~55(등록함). FA-02의 FileAnalysis 저장소·Outbox writer와 함께 연결한다(P3-09).
+  - TG-08: RP-57·RP-53~55(등록함). FA-02의 FileAnalysis 저장소와 공통 Outbox 수집기에 연결한다(P3-09).
 - **설계 문서(반영함).** 기본값 2·3·5를 [콘텐츠 테이블](../../.llm/database/content.md#tags)의 `tags` 인덱스와 `file_tags` 병합 설명에 반영했고, 기본값 4의 cursor 조건도 `tags` 인덱스 설명에 적었다. [Tag 유즈케이스](../use-cases/tag-use-cases.md#선행-변경)의 스키마 항목과 병합의 연결 이동에도 반영했다.
 
 ## 정할 것

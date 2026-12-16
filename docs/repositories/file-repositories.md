@@ -17,7 +17,7 @@ RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Sha
 | FL-07 격리 해제 | 쓰기 트랜잭션, 잠금 없음 | RP-42 → 이미 해제한 파일이 아니면 RP-37 `UpdateAsync` → AuditEvent·Outbox와 함께 저장 → 부모가 있으면 부모로 RP-31 → RP-38 → RP-40 |
 | FL-08 스캔 중지 처리 | batch마다 쓰기 트랜잭션, 잠금 없음 | RP-44 → 파일마다 RP-37 `UpdateAsync` → 분석 취소와 함께 저장 |
 
-[원문 접근 정책(FL-03)](../use-cases/file-use-cases.md#접근-판정-fl-03)은 직접 포트를 호출하거나 잠금을 획득하지 않는다. RP-12는 [Space Repository](space-repositories.md#저장소-계약)의 `ISpaceAuthorizationReader`로, 잠근 뒤 Space 상태를 다시 읽는다. 분석 완료·계획·취소, Outbox, AuditEvent 기록은 [이 문서 밖의 포트](#이-문서-밖의-포트)가 맡는다.
+[원문 접근 정책(FL-03)](../use-cases/file-use-cases.md#접근-판정-fl-03)은 직접 포트를 호출하거나 잠금을 획득하지 않는다. RP-12는 [Space Repository](space-repositories.md#저장소-계약)의 `ISpaceAuthorizationReader`로, 잠근 뒤 Space 상태를 다시 읽는다. 분석 완료·계획·취소와 AuditEvent 기록은 [이 문서 밖의 포트](#이-문서-밖의-포트)가 맡는다. 파일 이벤트는 [공통 적재 경로](../adr/outbox-worker.md#이벤트-수집과-적재)에서 저장한다.
 
 ## 저장소 계약
 
@@ -36,7 +36,7 @@ RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Sha
 ## 잠금과 트랜잭션
 
 - **Mount 잠금.** 트리 위치를 바꾸는 FL-02만 RP-29를 쓴다. 파일에는 하위 항목이 없어 순환이 생기지 않으므로, 부모를 바꿀 때도 공유 잠금이다. 목적지 폴더의 이동과 휴지통 요청은 배타 잠금을 쓰므로 이 잠금과 직렬화된다. 잠금 뒤의 조회는 먼저 커밋된 이동, 휴지통 요청, Mount 보관을 읽는다. [Folder 잠금](folder-repositories.md#잠금과-트랜잭션)
-- **낙관적 동시성.** FL-04·05·07·08은 트리 구조를 바꾸지 않으므로 Mount를 잠그지 않는다. 읽을 때 관찰한 버전을 RP-37에 넘기고, 저장할 때 버전을 검사한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 `PRECONDITION_FAILED`로 롤백한다. Worker(FL-04·08)는 같은 job을 다시 처리하고, 관리자(FL-07)는 412를 받는다.
+- **낙관적 동시성.** FL-04·05·07·08은 트리 구조를 바꾸지 않으므로 Mount를 잠그지 않는다. 읽을 때 관찰한 버전을 RP-37에 넘기고, 저장할 때 버전을 검사한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 `PRECONDITION_FAILED`로 롤백한다. FL-04는 분석 결과 반영 트랜잭션을, FL-08은 충돌한 batch를 다시 시도한다. 호출이 처리 실패로 끝나면 [해당 그룹에서 즉시 격리한다](../adr/outbox-worker.md#장애별-동작). 관리자(FL-07)는 412를 받는다.
 - **트랜잭션 요구.** 쓰기 포트 RP-37은 활성 트랜잭션이 없으면 `InvalidOperationException`을 던진다. 조회 포트는 FL-01, CT, SH-08~11처럼 트랜잭션 밖에서도 호출되므로 트랜잭션을 요구하지 않는다.
   - 트랜잭션 안에서 호출한 조회는 같은 연결에서 실행된다. 그래서 같은 트랜잭션에서 저장하고 아직 커밋하지 않은 변경도 읽는다. TG-07은 태그 연결을 저장한 뒤 RP-38로 응답의 태그를 읽고, FL-02는 저장한 뒤 RP-38·40으로 응답을 만든다.
 - **접근 판정.** RP-39는 다운로드 스트림의 Range 요청마다 호출되므로, 트랜잭션과 잠금 없이 한 SQL 문장으로 읽는다. 판정 직후 커밋된 휴지통 요청이나 탐지는 이미 시작된 응답을 끊지 않으며, 다음 Range 요청부터 반영된다.
@@ -86,7 +86,6 @@ File 유즈케이스가 쓰지만 다른 문서나 후속 설계가 계약을 �
 | RP-12 `ISpaceAuthorizationReader` | FL-02 | [Space Repository](space-repositories.md#저장소-계약) |
 | RP-29~31·34 잠금, 폴더 조회, 조상 사슬, 이름 확인 | FL-01·02·06·07 | [Folder Repository](folder-repositories.md#저장소-계약) |
 | 분석 완료·계획·취소, 결과 포인터 갱신 | FL-04·05·08 | [FileAnalysis 유즈케이스의 Core 구현 계약](../use-cases/file-analysis-use-cases.md#core-구현-계약). 포인터 열은 RP-37이 아니라 FileAnalysis 쪽 포트가 쓴다 |
-| 파일 이벤트 Outbox | FL-02(`FileRenamed`·`FileMoved`), FL-04, FL-07 | Outbox 구현 |
 | AuditEvent 기록 | FL-07 | AuditEvent 저장소 설계 |
 | 저장소 객체 확인·삭제(`IFileStorageObjectChecker`·`ITrashFileStorageDeleter`) | 다운로드 grant 발급(SH-10 포함), TR-06 | Storage adapter. FL-03은 DB에 기록된 상태만 판정하고, 객체 확인은 호출자가 한다 |
 

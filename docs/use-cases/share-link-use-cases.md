@@ -181,7 +181,7 @@ SH-01 항목, SH-02~06 응답과 SH-03 상세는 같은 형식이다.
 
 - **비활성화(SH-05).** `ACTIVE`를 `DISABLED`로 바꾸고 `disabledAt`을 기록한다. 끝난 링크는 409다. 보관된 Space·Mount에서도 허용하므로(기본값 4) Mount를 잠그지 않고 링크 버전으로만 경합을 막는다. 응답은 200과 [관리 응답](#관리-응답), ETag다. `ShareLinkDisabled` Outbox와 감사(기본값 16)를 기록한다.
 - **다시 활성화(SH-06).** `DISABLED`를 `ACTIVE`로 바꾸고 `disabledAt`을 지운다. 끝난 링크는 409다. 노출을 다시 만들므로 SH-04와 같이 Mount 공유 잠금으로 활성 범위를 확인하고(보관 상태 409), 권한 상한을 확인한다(기본값 1). 대상 상태는 보지 않는다. 대상이 휴지통에 있으면 활성화해도 복원 전까지 공개 접근은 404다. `ShareLinkActivated` Outbox와 감사를 기록한다.
-- **폐기(SH-07).** `ACTIVE`·`DISABLED`를 `REVOKED`로 바꾸고 `revokedAt`을 기록한다. 이미 `REVOKED`·`EXPIRED`이면 버전과 관계없이 저장하지 않고 204를 반환하며, `If-Match` 헤더는 그래도 필요하다(기본값 7). 보관 상태에서도 허용하므로 Mount를 잠그지 않는다(기본값 4). 응답은 204와 ETag이며, 저장하지 않았으면 현재 버전이다. `ShareLinkRevoked` Outbox와 감사를 기록한다. 폐기는 되돌릴 수 없고, 이미 발급한 grant도 다음 Range 요청부터 거부된다.
+- **폐기(SH-07).** `ACTIVE`·`DISABLED`를 `REVOKED`로 바꾸고 `revokedAt`을 기록한다. 이미 `REVOKED`·`EXPIRED`이면 버전과 관계없이 저장하지 않고 204를 반환하며, `If-Match` 헤더는 그래도 필요하다(기본값 7). 보관 상태에서도 허용하므로 Mount를 잠그지 않는다(기본값 4). 응답은 204와 ETag이며, 저장하지 않았으면 현재 버전이다. 실제 폐기 시 `ShareLinkRevoked`에 사유 코드 `DIRECT`를 남기고 감사와 함께 저장한다. 폐기는 되돌릴 수 없고, 이미 발급한 grant도 다음 Range 요청부터 거부된다.
 
 ## 공개 접근 (SH-08~10)
 
@@ -325,7 +325,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 
 ## 대상 영구 삭제에 따른 폐기 (SH-13)
 
-- TR-06의 PURGE가 파일·폴더를 `PURGED`로 확정하는 batch 트랜잭션에서 호출한다. Trash 유즈케이스 포트 표의 `IShareLinkRevoker`가 이것이다. 그 항목을 대상으로 하는 `ACTIVE`·`DISABLED` 링크를 `Revoke(now)`로 `REVOKED`로 바꾸고, `ShareLinkRevoked`(사유: 대상 영구 삭제)를 Outbox에, 시스템 행위자의 감사를 기록한다(기본값 16). 이미 끝난 링크는 그대로 둔다. [Trash PURGE](trash-use-cases.md#purge)
+- TR-06의 PURGE가 파일·폴더를 `PURGED`로 확정하는 batch 트랜잭션에서 호출한다. Trash 유즈케이스 포트 표의 `IShareLinkRevoker`가 이것이다. 그 항목을 대상으로 하는 `ACTIVE`·`DISABLED` 링크를 `Revoke`로 폐기하고 실제 전이마다 `ShareLinkRevoked`에 사유 코드 `TARGET_PURGED`를 남긴다. 시스템 행위자의 감사도 같은 트랜잭션에 기록한다(기본값 16). 이미 끝난 링크는 그대로 둔다. [Trash PURGE](trash-use-cases.md#purge)
 - 폴더 PURGE는 하위 항목을 batch마다 `PURGED`로 확정하므로, 하위 항목을 대상으로 한 링크도 그 batch에서 폐기된다.
 - PURGE 요청으로 대상이 `PURGING`이 된 때부터 공개 접근은 이미 404다. 이 단계는 링크 상태를 정리해 관리 화면과 보존 정리에 맞춘다.
 - 휴지통 이동(TR-02)과 복원(TR-03)은 링크를 바꾸지 않는다. 사용자 변경과 버전이 충돌하면 TR-06의 batch 재처리 규칙을 따른다.
@@ -398,7 +398,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 - **Space.** Space를 보관해도 링크는 동작한다(기본값 4). `DELETING`이 되면 공개·관리 모두 404이며, 링크 행은 Space 삭제 완료 흐름이 콘텐츠 행보다 먼저 지운다. [Space 삭제 완료](../decisions/follow-up-use-cases.md#유즈케이스)
 - **Mount.** Mount 보관은 생성·정책 변경·다시 활성화만 막는다(기본값 4). 공개 범위(`PRIVATE`)와 권한 덮어쓰기의 변경은 기존 링크에 영향을 주지 않는다(기본값 2).
 - **Membership·User.** 생성자의 정지·탈퇴·제거는 링크에 영향을 주지 않는다(기본값 2). 생성자 User 행은 링크가 남아 있는 동안 hard delete되지 않는다.
-- **이벤트와 감사.** Outbox 이벤트는 `ShareLinkCreated`·`ShareLinkUpdated`·`ShareLinkDisabled`·`ShareLinkActivated`·`ShareLinkRevoked`·`ShareLinkExpired`다. `ShareLinkAccessed`는 v1에서 남기지 않는다(기본값 13). 감사 범위는 기본값 16이다. token, 비밀번호와 그 해시는 이벤트·감사·로그에 남기지 않는다. [AuditEvent 기준](../../.llm/auth/security-testing.md#5-auditevent-기준)
+- **이벤트와 감사.** Outbox 이벤트는 `ShareLinkCreated`·`ShareLinkUpdated`·`ShareLinkDisabled`·`ShareLinkActivated`·`ShareLinkRevoked`·`ShareLinkExpired`다. [공통 적재 설계](../adr/outbox-worker.md#공유-링크-폐기-예시)에 따라 ShareLink가 실제 변경을 기록하고 저장소가 이벤트를 수집한다. 무변경·멱등 성공 시 이벤트는 없다. `ShareLinkAccessed`는 v1에서 남기지 않는다(기본값 13). 감사 범위는 기본값 16이다. token, 비밀번호와 그 해시는 이벤트·감사·로그에 남기지 않는다. [AuditEvent 기준](../../.llm/auth/security-testing.md#5-auditevent-기준)
 - **알림·MCP·관리자.** 링크 접근 알림, MCP 연결, Space 구분 없는 관리자 링크 목록은 v1에 두지 않는다.
 
 ## v1에 두지 않는 것

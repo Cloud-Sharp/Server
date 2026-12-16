@@ -61,6 +61,8 @@
 
 ## 설계·운영 문서
 
+- [Transactional Outbox와 Worker 설계](adr/outbox-worker.md) — 도메인 이벤트 수집, UnitOfWork 적재, 공용 Stream, 인프라 복구, DLQ와 수동 재시도
+- [이벤트 목록과 메시지 계약](../contracts/events/README.md) — 발생 조건, 공개 필드, 버전 관리와 DLQ 예시
 - [유즈케이스 로깅 데코레이터 설계](adr/use-case-logging-decorator.md) — 공통 실행 계약, 구조화 로그 정책, Transactional Outbox와의 책임 분리
 - [아키텍처 결정 기록](adr/README.md)
 - [제품·프로세스 결정 기록](decisions/README.md)

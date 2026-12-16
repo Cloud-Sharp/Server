@@ -92,6 +92,10 @@ EF 변경을 등록하고 UnitOfWork를 직접 호출한다. `expectedVersion`�
 `ChangeTracker.Clear()`를 호출한다. callback 안의 조회·변경 등록·여러 저장 사이에는
 추적을 유지하며, 중첩 호출을 거부할 때 외부 transaction의 추적을 지우지 않는다.
 
+## Outbox 연동 계획
+
+[트랜잭션 수명 설계](../../../../docs/adr/outbox-worker.md#저장과-트랜잭션-수명)에 따라 Executor의 각 실행 시도마다 이벤트 수집 범위를 연다. UnitOfWork는 같은 시도 안에서 새 EventId만 저장한다. 저장되지 않은 이벤트나 저장 실패가 남으면 커밋을 거부한다. 커밋을 확인한 뒤 반영한 이벤트만 원본 객체에서 제거하고, 시도가 끝나면 수집 범위와 EF 추적 상태를 함께 정리한다.
+
 ## 저장 오류 변환
 
 저수준 `TrySaveChangesAsync`는 기존 PostgreSQL class 23 제약 오류 분류를 유지한다.
