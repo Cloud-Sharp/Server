@@ -34,6 +34,9 @@ public sealed class FileEntityMappingTests
             Assert.That(entity.LatestMetadataAnalysisId, Is.Null);
             Assert.That(entity.LatestThumbnailAnalysisId, Is.Null);
             Assert.That(restored, Is.Not.SameAs(file));
+            Assert.That(restored.DomainEvents, Is.Empty);
+            Assert.That(file.DomainEvents, Has.Count.EqualTo(persisted ? 0 : 1));
+            file.RemoveDomainEvents(file.DomainEvents);
             Assert.That(restored, Is.EqualTo(file).UsingPropertiesComparer());
         });
     }

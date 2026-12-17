@@ -50,7 +50,7 @@ public sealed record TagsMerged(
 
 [공개 계약](../../contracts/events/README.md#이벤트-목록)에 `aggregateVersion`과 `spacePublicId`를 담는다. `TagsMerged`의 `aggregatePublicId`는 원본이고 `targetTagPublicId`는 병합 대상이다. `tags.changed`를 받으면 태그 목록과 화면에 표시 중인 파일의 태그를 다시 조회한다.
 
-## 구현할 때 바꿀 코드
+## 저장 경로
 
-- `ITagCreatedEventWriter`는 `Create`·`CreateForAutoTag`의 이벤트로 바꾼 뒤 제거한다.
+- `Create`·`CreateForAutoTag`가 같은 `TagCreated`를 남기고 `TagWriter`에서 수집한다. 태그 생성 전용 이벤트 포트는 제거했다.
 - TG-08은 새 Tag의 내부 ID를 얻으려고 중간 저장을 한다. [두 번 저장하는 예](../adr/outbox-worker.md#두-번-저장하는-예)처럼 첫 저장에서 `TagCreated`를 적재한다.

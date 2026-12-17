@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Files.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -10,7 +12,7 @@ namespace CloudSharp.Core.Domain.Files;
 /// 업로드 확정 시 등록되는 파일. 접근 판단은 이 파일의 상태와 호출자가 넘긴 시스템 바이러스 스캔 설정에 근거한다.
 /// 접근 상태는 저장하지 않고 스캔 설정으로 계산한다.
 /// </summary>
-public sealed class File
+public sealed class File : AggregateRoot
 {
     private static readonly FileMetadataValidator MetadataValidator = new();
     private readonly DirectoryEntry _entry;
@@ -47,7 +49,7 @@ public sealed class File
     public static Result<File> Create(
         long spaceId, long mountId, long? parentFolderId, long createdByUserId, string? name,
         string storageProvider, string storageObjectKey, long sizeBytes, bool malwareScanEnabled, DateTimeOffset now,
-        string? mimeType = null, string? sha256Checksum = null)
+        string? mimeType = null, string? sha256Checksum = null, ContentLocation location = default)
     {
         var entry = DirectoryEntry.Create(
             spaceId, mountId, parentFolderId, createdByUserId, name, ErrorCodes.File.InvalidStatus, now);
@@ -67,7 +69,12 @@ public sealed class File
         };
 
         var validation = MetadataValidator.Validate(file);
-        return validation.IsValid ? Result.Ok(file) : validation.ToFailureResult<File>();
+        if (!validation.IsValid)
+        {
+            return validation.ToFailureResult<File>();
+        }
+        file.Raise(new FileCreated(file.PublicId, file.Version, location.SpacePublicId, location.MountPublicId, now));
+        return Result.Ok(file);
     }
 
     public static File Reconstitute(
@@ -109,13 +116,34 @@ public sealed class File
         };
     }
 
-    public Result Rename(string? name, DateTimeOffset now) => _entry.Rename(name, now);
+    public Result Rename(string? name, DateTimeOffset now, ContentLocation location = default) =>
+        ChangeMetadata(() => _entry.Rename(name, now), location, now);
 
-    public Result MoveTo(long? parentFolderId, DateTimeOffset now) => _entry.MoveTo(parentFolderId, now);
+    public Result MoveTo(long? parentFolderId, DateTimeOffset now, ContentLocation location = default) =>
+        ChangeMetadata(() => _entry.MoveTo(parentFolderId, now), location, now);
 
-    /// <summary>이름과 부모를 함께 검증하고, 실제로 바뀌면 버전을 한 번만 올린다.</summary>
-    public Result UpdateNameAndParent(string? name, long? parentFolderId, DateTimeOffset now) =>
-        _entry.UpdateNameAndParent(name, parentFolderId, now);
+    public Result UpdateNameAndParent(string? name, long? parentFolderId, DateTimeOffset now,
+        ContentLocation location = default) =>
+        ChangeMetadata(() => _entry.UpdateNameAndParent(name, parentFolderId, now), location, now);
+
+    private Result ChangeMetadata(Func<Result> change, ContentLocation location, DateTimeOffset now)
+    {
+        var oldName = Name;
+        var oldParent = ParentFolderId;
+        var result = change();
+        if (result.IsSuccess)
+        {
+            if (oldName != Name)
+            {
+                Raise(new FileRenamed(PublicId, Version, location.SpacePublicId, location.MountPublicId, now));
+            }
+            if (oldParent != ParentFolderId)
+            {
+                Raise(new FileMoved(PublicId, Version, location.SpacePublicId, location.MountPublicId, now));
+            }
+        }
+        return result;
+    }
 
     public Result BeginTrash(long operationId, DateTimeOffset now) => _entry.BeginTrash(operationId, now);
 
@@ -133,12 +161,15 @@ public sealed class File
 
     public Result MarkPurged(DateTimeOffset now) => _entry.MarkPurged(now);
 
-    public Result MarkScanPassed(DateTimeOffset now) => SettlePendingScan(FileScanStatus.Passed, now);
+    public Result MarkScanPassed(DateTimeOffset now, ContentLocation location = default) =>
+        SettlePendingScan(FileScanStatus.Passed, now, location);
 
-    public Result MarkScanFailed(DateTimeOffset now) => SettlePendingScan(FileScanStatus.Failed, now);
+    public Result MarkScanFailed(DateTimeOffset now, ContentLocation location = default) =>
+        SettlePendingScan(FileScanStatus.Failed, now, location);
 
     /// <summary>악성 판정만 기록한다. 접근 제한은 스캔 설정으로 계산한다.</summary>
-    public Result MarkScanMalicious(DateTimeOffset now) => SettlePendingScan(FileScanStatus.Malicious, now);
+    public Result MarkScanMalicious(DateTimeOffset now, ContentLocation location = default, Guid uploaderPublicId = default) =>
+        SettlePendingScan(FileScanStatus.Malicious, now, location, uploaderPublicId);
 
     /// <summary>스캔을 끌 때 대기 중인 검사를 검사 안 함으로 바꾼다.</summary>
     public Result SkipScan(DateTimeOffset now) => SettlePendingScan(FileScanStatus.Skipped, now);
@@ -157,7 +188,7 @@ public sealed class File
     }
 
     /// <summary>악성 판정 파일의 제한을 해제한다. 이미 해제된 파일은 바꾸지 않는다. 해제 취소는 없다.</summary>
-    public Result ReleaseMalware(DateTimeOffset now)
+    public Result ReleaseMalware(DateTimeOffset now, ContentLocation location = default, Guid uploaderPublicId = default)
     {
         if (ScanStatus != FileScanStatus.Malicious || LifecycleStatus == ContentLifecycleStatus.Purged)
         {
@@ -165,14 +196,20 @@ public sealed class File
                 ErrorCodes.File.InvalidStatus, "Only a malicious file that has not been purged can be released."));
         }
 
-        return _entry.ApplyChange(now, () => MalwareReleasedAt = now, hasChange: MalwareReleasedAt is null);
+        var before = Version;
+        var result = _entry.ApplyChange(now, () => MalwareReleasedAt = now, hasChange: MalwareReleasedAt is null);
+        if (result.IsSuccess && before != Version)
+        {
+            Raise(new FileMalwareReleased(PublicId, Version, location.SpacePublicId, location.MountPublicId, uploaderPublicId, now));
+        }
+        return result;
     }
 
     /// <summary>
     /// 태그 집합이 바뀐 것(사용자 교체·자동 적용)을 기록하고 버전을 올린다. 영구 삭제 중이거나 삭제된 파일에는 허용하지 않는다.
     /// 사용자 교체에 필요한 활성 상태와 조상 확인은 유즈케이스가 맡는다.
     /// </summary>
-    public Result MarkTagsChanged(DateTimeOffset now)
+    public Result MarkTagsChanged(DateTimeOffset now, ContentLocation location = default)
     {
         if (LifecycleStatus is ContentLifecycleStatus.Purging or ContentLifecycleStatus.Purged)
         {
@@ -180,7 +217,12 @@ public sealed class File
                 ErrorCodes.File.InvalidStatus, "Tags cannot change on a file that is being purged."));
         }
 
-        return _entry.ApplyChange(now, static () => { });
+        var result = _entry.ApplyChange(now, static () => { });
+        if (result.IsSuccess)
+        {
+            Raise(new FileTagsChanged(PublicId, Version, location.SpacePublicId, location.MountPublicId, now));
+        }
+        return result;
     }
 
     /// <summary>스캔이 켜져 있고 해제되지 않은 악성 판정 파일만 대응 단계에 따른 상태가 된다.</summary>
@@ -193,7 +235,8 @@ public sealed class File
 
     public Result CanShare(MalwareScanPolicy policy) => EvaluateAccess(policy, blockedWhenRestricted: true);
 
-    private Result SettlePendingScan(FileScanStatus scanStatus, DateTimeOffset now)
+    private Result SettlePendingScan(FileScanStatus scanStatus, DateTimeOffset now,
+        ContentLocation location = default, Guid uploaderPublicId = default)
     {
         if (ScanStatus != FileScanStatus.Pending || LifecycleStatus == ContentLifecycleStatus.Purged)
         {
@@ -201,7 +244,19 @@ public sealed class File
                 ErrorCodes.File.InvalidStatus, "Only a pending scan on a file that has not been purged can be settled."));
         }
 
-        return _entry.ApplyChange(now, () => ScanStatus = scanStatus);
+        var result = _entry.ApplyChange(now, () => ScanStatus = scanStatus);
+        if (result.IsSuccess && scanStatus != FileScanStatus.Skipped)
+        {
+            var (space, mount) = location;
+            Raise(scanStatus switch
+            {
+                FileScanStatus.Passed => new FileScanPassed(PublicId, Version, space, mount, now),
+                FileScanStatus.Failed => new FileScanFailed(PublicId, Version, space, mount, now),
+                FileScanStatus.Malicious => new FileMalwareDetected(PublicId, Version, space, mount, uploaderPublicId, now),
+                _ => throw new InvalidOperationException("Unsupported scan outcome."),
+            });
+        }
+        return result;
     }
 
     private Result EvaluateAccess(MalwareScanPolicy policy, bool blockedWhenRestricted)

@@ -60,4 +60,4 @@ public sealed record TrashOperationFailed(
 ## 구현할 때 바꿀 코드
 
 - [ADR](../adr/outbox-worker.md#스냅샷과-예약-작업)에 따라 [쓰기 포트](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationWriter.cs)가 도메인을 받도록 `AddAsync(TrashOperation operation, …)`와 `TryUpdateAsync(TrashOperation change, TrashOperationSnapshot observed, …)`로 바꾼다. 완료·실패 이벤트는 점유 조건을 통과한 갱신에서만 수집한다.
-- `ITrashOperationEventWriter`는 생성·재시도·재시작·완료·실패와 순수 재전달을 모두 전환한 뒤 제거한다.
+- 대기 해제와 TR-08의 순수 재전달은 `IEventCollector`로 전환했다. 생성·재시도·재시작·완료·실패를 수집하는 저장소를 연결할 때 `ITrashOperationEventWriter`를 제거한다.

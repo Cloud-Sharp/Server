@@ -235,7 +235,8 @@ public sealed class UpdateFileUseCase : IUseCase<UpdateFileCommand, FileResultDt
             }
 
             var observedVersion = target.Version;
-            var mutationResult = target.UpdateNameAndParent(command.Name?.Value, finalParentId, Clock!.UtcNow);
+            var mutationResult = target.UpdateNameAndParent(command.Name?.Value, finalParentId, Clock!.UtcNow,
+            new(command.Mount.Space.SpacePublicId, command.Mount.MountPublicId));
             if (mutationResult.IsFailed)
             {
                 return FileUseCaseSupport.TranslateDomainFailure<FileResultDto>(mutationResult.Errors);

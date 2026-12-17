@@ -86,7 +86,7 @@ public class RecoverTrashOperationsUseCaseTests
     }
 
     private static RecoverTrashOperationsUseCase UseCase(TrashWriteHarness harness, MaintenanceReader reader) =>
-        new(reader, harness.Operations, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock);
+        new(reader, harness.Operations, harness.Effects, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock);
 
     private sealed class MaintenanceReader(params TrashOperationSnapshot[] due) : ITrashMaintenanceReader
     {

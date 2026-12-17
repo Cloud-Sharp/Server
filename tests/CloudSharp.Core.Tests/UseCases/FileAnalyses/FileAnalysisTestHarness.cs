@@ -8,12 +8,16 @@ using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
+using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
+using CloudSharp.Core.Domain.FileAnalyses.Event;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Files.Event;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Tags;
+using CloudSharp.Core.Domain.Tags.Event;
 using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.FileAnalyses;
 using CloudSharp.Core.UseCases.FileAnalyses.AdminListings;
@@ -94,10 +98,8 @@ internal sealed class FileAnalysisTestHarness
       IFileAnalysisAuditWriter,
       IFileAnalysisMaintenanceReader,
       IFileAnalysisEventWriter,
+      IEventCollector,
       IFileAnalysisAutoTagReader,
-      IFileScanEventWriter,
-      ITagCreatedEventWriter,
-      IFileTagsChangedEventWriter,
       IMalwareScanner,
       IMetadataExtractor,
       IThumbnailGenerator,
@@ -185,8 +187,6 @@ internal sealed class FileAnalysisTestHarness
     public IError? PlannedEventFailure { get; set; }
     public Queue<IError?> PlannedEventOutcomes { get; } = new();
     public IError? OutcomeEventFailure { get; set; }
-    public IError? ScanEventFailure { get; set; }
-    public IError? TagEventFailure { get; set; }
     public IError? TagAddFailure { get; set; }
     public IError? AuditFailure { get; set; }
     public IError? PointerFailure { get; set; }
@@ -226,7 +226,7 @@ internal sealed class FileAnalysisTestHarness
 
     public ExecuteFileAnalysisUseCase Execute => new(
         this, this, this, this, this, this, this, this, this, this,
-        this, this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RecoverFileAnalysesUseCase Recover => new(
         this, this, this, this, this, this, Planner, UnitOfWork, Transaction, Clock, Settings);
@@ -643,6 +643,14 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(Result.Ok(UnplannedFilePublicIds));
     }
 
+    public void Add(IDomainEvent domainEvent)
+    {
+        var transactionId = Transaction.RequireActive();
+        var planned = (FileAnalysisPlanned)domainEvent;
+        Record("analysis.event-planned");
+        PlannedEvents.Add(new(planned.FileAnalysisPublicId, planned.AnalysisType, planned.AvailableAt, transactionId));
+    }
+
     public Task<Result> AddPlannedAsync(
         Guid analysisPublicId,
         FileAnalysisType analysisType,
@@ -724,6 +732,11 @@ internal sealed class FileAnalysisTestHarness
         var transactionId = Transaction.RequireActive();
         Record("tag.add");
         TagCreates.Add(new(FileAnalysisTestData.Copy(tag), transactionId));
+        foreach (var created in tag.DomainEvents.OfType<TagCreated>())
+        {
+            Record("tag.event-created");
+            TagCreatedEvents.Add(new(created.TagPublicId, transactionId));
+        }
         return Task.FromResult(Result.Ok());
     }
 
@@ -732,14 +745,6 @@ internal sealed class FileAnalysisTestHarness
         var transactionId = Transaction.RequireActive();
         Record("tag.update");
         TagUpdates.Add(new(FileAnalysisTestData.Copy(tag), expectedVersion, transactionId));
-        return Task.FromResult(Result.Ok());
-    }
-
-    Task<Result> ITagCreatedEventWriter.AddAsync(Guid tagPublicId, CancellationToken cancellationToken)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("tag.event-created");
-        TagCreatedEvents.Add(new(tagPublicId, transactionId));
         return Task.FromResult(Result.Ok());
     }
 
@@ -778,25 +783,6 @@ internal sealed class FileAnalysisTestHarness
                 tag.NormalizedName, tag.Color, tag.Status, tag.Version, tag.CreatedAt, tag.UpdatedAt, tag.DeletedAt),
                 transactionId));
         }
-    }
-
-    public Task<Result> AddAsync(
-        Guid filePublicId,
-        FileScanStatus status,
-        CancellationToken cancellationToken = default)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("file.event-scan");
-        ScanEvents.Add(new(filePublicId, status, transactionId));
-        return Task.FromResult(ScanEventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
-    }
-
-    public Task<Result> AddAsync(Guid filePublicId, CancellationToken cancellationToken = default)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("file.event-tags-changed");
-        TagEvents.Add(new(filePublicId, transactionId));
-        return Task.FromResult(TagEventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
     public Task<Result<MalwareScanResult>> ScanAsync(
@@ -891,6 +877,23 @@ internal sealed class FileAnalysisTestHarness
         Record("file.update");
         FileUpdates.Add(new(FileAnalysisTestData.Copy(file), expectedVersion, transactionId));
         var failure = FileUpdateOutcomes.Count > 0 ? FileUpdateOutcomes.Dequeue() : FileUpdateFailure;
+        if (failure is null)
+        {
+            foreach (var change in file.DomainEvents)
+            {
+                switch (change)
+                {
+                    case FileTagsChanged tags:
+                        Record("file.event-tags-changed");
+                        TagEvents.Add(new(tags.FilePublicId, transactionId));
+                        break;
+                    case FileScanPassed or FileScanFailed or FileMalwareDetected:
+                        Record("file.event-scan");
+                        ScanEvents.Add(new(file.PublicId, file.ScanStatus, transactionId));
+                        break;
+                }
+            }
+        }
         return Task.FromResult(failure is null ? Result.Ok() : Result.Fail(failure));
     }
 

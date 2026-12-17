@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Folders.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using FluentResults;
@@ -5,7 +7,7 @@ using FluentResults;
 namespace CloudSharp.Core.Domain.Folders;
 
 /// <summary>Mount 안의 논리 폴더. 부모의 소속, 조상 관계, 형제 이름 충돌은 유즈케이스에서 확인한다.</summary>
-public sealed class Folder
+public sealed class Folder : AggregateRoot
 {
     private readonly DirectoryEntry _entry;
 
@@ -28,9 +30,15 @@ public sealed class Folder
     private Folder(DirectoryEntry entry) => _entry = entry;
 
     public static Result<Folder> Create(
-        long spaceId, long mountId, long? parentFolderId, long createdByUserId, string? name, DateTimeOffset now) =>
+        long spaceId, long mountId, long? parentFolderId, long createdByUserId, string? name, DateTimeOffset now,
+        ContentLocation location = default) =>
         DirectoryEntry.Create(spaceId, mountId, parentFolderId, createdByUserId, name, ErrorCodes.Folder.InvalidStatus, now)
-            .Map(entry => new Folder(entry));
+            .Map(entry =>
+            {
+                var folder = new Folder(entry);
+                folder.Raise(new FolderCreated(folder.PublicId, folder.Version, location.SpacePublicId, location.MountPublicId, now));
+                return folder;
+            });
 
     public static Folder Reconstitute(
         long id, Guid publicId, long spaceId, long mountId, long? parentFolderId, long createdByUserId,
@@ -47,17 +55,38 @@ public sealed class Folder
             trashOperationId, version, createdAt, updatedAt, trashedAt, purgedAt, ErrorCodes.Folder.InvalidStatus));
     }
 
-    public Result Rename(string? name, DateTimeOffset now) => _entry.Rename(name, now);
+    public Result Rename(string? name, DateTimeOffset now, ContentLocation location = default) =>
+        ChangeMetadata(() => _entry.Rename(name, now), location, now);
 
-    public Result MoveTo(long? parentFolderId, DateTimeOffset now) =>
+    public Result MoveTo(long? parentFolderId, DateTimeOffset now, ContentLocation location = default) =>
         Id > 0 && parentFolderId == Id
             ? Result.Fail(new ContentError(ErrorCodes.Folder.Cycle, "A folder cannot be its own parent."))
-            : _entry.MoveTo(parentFolderId, now);
+            : ChangeMetadata(() => _entry.MoveTo(parentFolderId, now), location, now);
 
-    public Result UpdateNameAndParent(string? name, long? parentFolderId, DateTimeOffset now) =>
+    public Result UpdateNameAndParent(string? name, long? parentFolderId, DateTimeOffset now,
+        ContentLocation location = default) =>
         Id > 0 && parentFolderId == Id
             ? Result.Fail(new ContentError(ErrorCodes.Folder.Cycle, "A folder cannot be its own parent."))
-            : _entry.UpdateNameAndParent(name, parentFolderId, now);
+            : ChangeMetadata(() => _entry.UpdateNameAndParent(name, parentFolderId, now), location, now);
+
+    private Result ChangeMetadata(Func<Result> change, ContentLocation location, DateTimeOffset now)
+    {
+        var oldName = Name;
+        var oldParent = ParentFolderId;
+        var result = change();
+        if (result.IsSuccess)
+        {
+            if (oldName != Name)
+            {
+                Raise(new FolderRenamed(PublicId, Version, location.SpacePublicId, location.MountPublicId, now));
+            }
+            if (oldParent != ParentFolderId)
+            {
+                Raise(new FolderMoved(PublicId, Version, location.SpacePublicId, location.MountPublicId, now));
+            }
+        }
+        return result;
+    }
 
     public Result BeginTrash(long operationId, DateTimeOffset now) => _entry.BeginTrash(operationId, now);
 

@@ -3,6 +3,12 @@
 Core의 transaction 포트를 EF Core로 구현하고 Dapper 명령을 같은 PostgreSQL
 transaction에 참여시키는 규칙을 정의한다.
 
+## 도메인 이벤트 적재
+
+[DomainEventCollector](DomainEventCollector.cs)는 같은 DbContext의 Writer, UnitOfWork와 실행기가 공유한다. EF Writer는 변경을 등록한 직후 `dbContext.Events.Capture(aggregate)`를 호출한다. Dapper로 단일 Aggregate를 조건부 변경할 때는 `ExecuteMutationAsync`를 사용한다. 영향받은 행이 없으면 수집하지 않는다.
+
+실행 전략이 재시도할 수 있는 작업은 콜백 안에서 다시 조회하고 변경을 등록한다. 중간 저장 후에도 커밋 전까지 Aggregate의 이벤트를 보존한다. 한 번 저장한 EventId는 다음 저장에서 건너뛴다. 유효하지 않은 공개 계약, 미등록 타입, 미저장 이벤트, 무시된 저장 실패는 커밋을 막는다. [트랜잭션 수명과 재전달](../../../../docs/adr/outbox-worker.md#저장과-트랜잭션-수명)을 참고한다.
+
 ## 구성 요소
 
 | 구현 | 수명 | 역할 |

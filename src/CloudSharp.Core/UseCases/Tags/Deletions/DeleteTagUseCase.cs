@@ -115,7 +115,7 @@ public sealed class DeleteTagUseCase : IUseCase<DeleteTagCommand, DeleteTagResul
 
         var observedVersion = tag.Version;
         var now = Clock!.UtcNow;
-        var deleteResult = tag.Delete(now);
+        var deleteResult = tag.Delete(now, space.PublicId);
         if (deleteResult.IsFailed)
         {
             return TranslateDomainFailure<DeleteTagResultDto>(deleteResult.Errors);

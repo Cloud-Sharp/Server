@@ -5,6 +5,7 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.TrashOperations;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using FluentResults;
 
@@ -16,6 +17,7 @@ public sealed class RecoverTrashOperationsUseCase
     private ITrashMaintenanceReader MaintenanceReader { get; } = null!;
     private ITrashOperationWriter OperationWriter { get; } = null!;
     private ITrashOperationEventWriter EventWriter { get; } = null!;
+    private IEventCollector Collector { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -26,6 +28,7 @@ public sealed class RecoverTrashOperationsUseCase
         ITrashMaintenanceReader maintenanceReader,
         ITrashOperationWriter operationWriter,
         ITrashOperationEventWriter eventWriter,
+        IEventCollector collector,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock)
@@ -33,6 +36,7 @@ public sealed class RecoverTrashOperationsUseCase
         MaintenanceReader = maintenanceReader;
         OperationWriter = operationWriter;
         EventWriter = eventWriter;
+        Collector = collector;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -50,7 +54,7 @@ public sealed class RecoverTrashOperationsUseCase
             return validation.ToFailureResult<RecoverTrashOperationsResultDto>();
         }
 
-        if (MaintenanceReader is null || OperationWriter is null || EventWriter is null || UnitOfWork is null
+        if (MaintenanceReader is null || OperationWriter is null || EventWriter is null || Collector is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<RecoverTrashOperationsResultDto>(CommonError.DependencyUnavailable());
@@ -95,7 +99,8 @@ public sealed class RecoverTrashOperationsUseCase
             case TrashOperationStatus.Failed:
                 return await RetryAsync(operation, now, cancellationToken);
             default:
-                return await RedeliverAsync(operation, cancellationToken);
+                Collector.Add(new TrashOperationRequested(operation.PublicId, now));
+                return await SaveAsync(cancellationToken);
         }
     }
 
@@ -119,18 +124,19 @@ public sealed class RecoverTrashOperationsUseCase
             return Result.Fail(accepted.Errors);
         }
 
-        return accepted.Value ? await RedeliverAsync(change, cancellationToken) : Result.Ok();
-    }
+        if (!accepted.Value) return Result.Ok();
 
-    private async Task<Result> RedeliverAsync(TrashOperationSnapshot operation, CancellationToken cancellationToken)
-    {
         var eventResult = await EventWriter!.AddAsync(
-            TrashOperationEventKind.TrashOperationRequested, operation.PublicId, cancellationToken);
+            TrashOperationEventKind.TrashOperationRequested, change.PublicId, cancellationToken);
         if (eventResult.IsFailed)
         {
             return eventResult;
         }
+        return await SaveAsync(cancellationToken);
+    }
 
+    private async Task<Result> SaveAsync(CancellationToken cancellationToken)
+    {
         var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);
         return saveResult.IsSuccess ? Result.Ok() : Result.Fail(saveResult.Errors);
     }

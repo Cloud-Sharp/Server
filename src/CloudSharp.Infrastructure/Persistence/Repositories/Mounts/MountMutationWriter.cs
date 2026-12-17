@@ -60,6 +60,7 @@ internal sealed class MountMutationWriter(AppDbContext dbContext) : IMountMutati
 
         ReconcileRoleGrants(dbContext, entity, roleGrantResult.Value, mount);
         ReconcileUserGrants(dbContext, entity, userGrantResult.Value, mount);
+        dbContext.Events.Capture(mount);
         return Result.Ok();
     }
 

@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Idempotency;
+using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
@@ -81,6 +82,7 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<TagStatus>(TagStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<OutboxStatus>("outbox_status_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<WorkerExecutionStatus>("worker_execution_status_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
@@ -89,6 +91,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IIdempotencyTransactionContext>(provider =>
             provider.GetRequiredService<IdempotencyTransactionContext>());
         services.AddScoped<IUnitOfWork, EfCoreUnitOfWork>();
+        services.AddScoped<IEventCollector>(sp => sp.GetRequiredService<AppDbContext>().Events);
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ISpaceRepository, SpaceRepository>();
         services.AddScoped<ISpaceDetailsReader, SpaceDetailsReader>();

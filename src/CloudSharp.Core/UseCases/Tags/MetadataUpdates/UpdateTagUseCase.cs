@@ -140,7 +140,7 @@ public sealed class UpdateTagUseCase : IUseCase<UpdateTagCommand, TagResultDto>
         }
 
         var observedVersion = tag.Version;
-        var mutationResult = tag.UpdateNameAndColor(command.Name, command.Color, Clock!.UtcNow);
+        var mutationResult = tag.UpdateNameAndColor(command.Name, command.Color, Clock!.UtcNow, space.PublicId);
         if (mutationResult.IsFailed)
         {
             return TranslateDomainFailure<TagResultDto>(mutationResult.Errors);

@@ -56,6 +56,7 @@ internal sealed class SpaceMembershipRepository(AppDbContext dbContext) : ISpace
         cancellationToken.ThrowIfCancellationRequested();
 
         StageAdd(dbContext, membership);
+        dbContext.Events.Capture(membership);
         return Task.FromResult(Result.Ok());
     }
 
@@ -99,6 +100,7 @@ internal sealed class SpaceMembershipRepository(AppDbContext dbContext) : ISpace
         versionEntry.IsModified = true;
 
         ReconcileLinks(dbContext, entity, linkResult.Value, membership);
+        dbContext.Events.Capture(membership);
         return Result.Ok();
     }
 

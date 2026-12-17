@@ -1,3 +1,4 @@
+using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Files;
@@ -179,7 +180,8 @@ internal static class TrashRequestSupport
         TrashRootEntry root,
         DateTimeOffset now,
         ITrashOperationWriter operationWriter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ContentLocation location = default)
     {
         var targetType = root.Type == ContentEntryType.Folder
             ? TrashOperationTargetType.Folder
@@ -190,7 +192,7 @@ internal static class TrashRequestSupport
             requestedByUserId,
             operationType,
             new TrashOperationTarget(root.EntryId, targetType, root.PublicId),
-            now);
+            now, location);
         if (createResult.IsFailed)
         {
             return Result.Fail<TrashOperationSnapshot>(createResult.Errors);

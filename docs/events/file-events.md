@@ -73,7 +73,7 @@ public sealed record FileTagsChanged(
 
 `notification` 그룹은 탐지 시 업로더·Space 소유자·활성 관리자·시스템 관리자, 해제 시 업로더, 검사 실패 시 시스템 관리자에게 알림을 저장한다. 탐지와 해제에는 `uploaderPublicId`를 포함한다. 검사 중간 실패와 분석 종료는 중복 알림을 만들지 않는다. [알림 수신자](consumer-groups.md#알림-수신자)
 
-## 구현할 때 바꿀 코드
+## 저장 경로
 
-- [ADR](../adr/outbox-worker.md#도메인-이벤트의-발생)에 따라 File이 DirectoryEntry가 바꾼 항목을 알아야 한다. 지금 `DirectoryEntry`의 `Rename`·`MoveTo`·`UpdateNameAndParent`는 성공 여부만 돌려준다.
-- `IFileScanEventWriter`, `IFileMalwareReleasedEventWriter`, `IFileTagsChangedEventWriter`는 각 행위의 이벤트로 바꾼 뒤 제거한다.
+- `File`은 `DirectoryEntry`의 변경 전후 이름과 부모를 비교해 같은 버전에 이름 변경과 이동을 순서대로 기록한다.
+- `FileWriter`가 검사 판정·격리 해제·태그 변경 이벤트를 수집한다. 기존 세 이벤트 전용 포트는 제거했다.

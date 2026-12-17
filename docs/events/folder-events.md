@@ -43,6 +43,6 @@ public sealed record FolderMoved(
 
 세 이벤트 모두 [공개 계약](../../contracts/events/README.md#이벤트-목록)에 `aggregateVersion`, `spacePublicId`, `mountPublicId`를 담는다. 이동 전후 목록을 모두 갱신하도록 Mount 단위로 `contents.changed`를 보낸다.
 
-## 구현할 때 바꿀 코드
+## 저장 경로
 
-- Folder가 DirectoryEntry가 바꾼 항목을 알아야 한다. [File 이벤트](file-events.md#구현할-때-바꿀-코드)와 같은 변경이다.
+- `Folder`는 변경 전후 이름과 부모를 비교해 [File 이벤트](file-events.md#저장-경로)와 같은 순서로 기록한다. `FolderWriter`가 생성·변경을 등록한 뒤 수집한다.

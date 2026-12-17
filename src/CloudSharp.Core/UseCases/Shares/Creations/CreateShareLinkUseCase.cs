@@ -158,7 +158,7 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
             targetResult.Value.Target,
             policy,
             passwordHash,
-            now);
+            now, new(mount.Space.SpacePublicId, mount.MountPublicId));
         if (creation.IsFailed)
         {
             return ShareLinkUseCaseSupport.TranslateDomainFailure<CreateShareLinkResultDto>(creation.Errors);

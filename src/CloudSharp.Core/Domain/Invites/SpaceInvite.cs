@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Invites.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Tokens;
@@ -13,7 +15,7 @@ namespace CloudSharp.Core.Domain.Invites;
 /// Role ID를 별도로 보관하지 않는다. 기존 OWNER·활성 멤버의 반복 수락 판정, Viewer Role 조회와
 /// Membership 생성, 권한·계정·Space 상태 확인, 트랜잭션은 호출 UseCase가 검증한다.
 /// </summary>
-public sealed class SpaceInvite
+public sealed class SpaceInvite : AggregateRoot
 {
     /// <summary>내부 PK. 신규 객체는 0이며 외부 응답에 노출하지 않는다.</summary>
     public long Id { get; private set; }
@@ -96,6 +98,7 @@ public sealed class SpaceInvite
             return validation.ToFailureResult<SpaceInvite>();
         }
 
+        candidate.Raise(new SpaceInviteCreated(candidate.PublicId, now));
         return Result.Ok(candidate);
     }
 
@@ -237,7 +240,7 @@ public sealed class SpaceInvite
     /// 수락 한 건을 기록해 사용 횟수를 증가시킨다. 사용 한도의 마지막 허용 수락은 성공과 함께
     /// EXPIRED로 전환한다. 중복 수락 판정과 Viewer Role 조회, Membership 생성은 호출 UseCase가 검증한다.
     /// </summary>
-    public Result RecordAcceptance(DateTimeOffset now)
+    public Result RecordAcceptance(DateTimeOffset now, Guid spacePublicId = default, Guid inviterPublicId = default)
     {
         var canAccept = CanAccept(now);
         if (canAccept.IsFailed)
@@ -257,7 +260,7 @@ public sealed class SpaceInvite
             {
                 Status = SpaceInviteStatus.Expired;
             }
-        });
+        }, () => new SpaceInviteAccepted(PublicId, Version, spacePublicId, inviterPublicId, now));
     }
 
     /// <summary>ACTIVE 초대 링크를 폐기해 이후 수락을 막는다. 이미 참여한 멤버는 멤버 관리 대상이다.</summary>
@@ -278,7 +281,7 @@ public sealed class SpaceInvite
         {
             Status = SpaceInviteStatus.Revoked;
             RevokedAt = now;
-        });
+        }, () => new SpaceInviteRevoked(PublicId, now));
     }
 
     /// <summary>
@@ -304,7 +307,7 @@ public sealed class SpaceInvite
                 SpaceInviteError.InvalidState("Invite has not reached its expiry time or usage limit."));
         }
 
-        return ApplyChange(now, () => Status = SpaceInviteStatus.Expired);
+        return ApplyChange(now, () => Status = SpaceInviteStatus.Expired, () => new SpaceInviteExpired(PublicId, now));
     }
 
     private Result ValidateNow(DateTimeOffset now)
@@ -318,7 +321,7 @@ public sealed class SpaceInvite
         return Result.Ok();
     }
 
-    private Result ApplyChange(DateTimeOffset now, Action change)
+    private Result ApplyChange(DateTimeOffset now, Action change, Func<IDomainEvent> createEvent)
     {
         if (Version == long.MaxValue)
         {
@@ -328,6 +331,7 @@ public sealed class SpaceInvite
         change();
         Version++;
         UpdatedAt = now;
+        Raise(createEvent());
         return Result.Ok();
     }
 

@@ -1,5 +1,8 @@
 using System.Data;
 using CloudSharp.Core.Abstractions.Transactions;
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Sessions.Event;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
@@ -8,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using NUnit.Framework;
 using Testcontainers.PostgreSql;
 
@@ -38,6 +42,7 @@ public sealed class EfCoreTransactionExecutorTests
             .Build();
 
         await postgres.StartAsync();
+        await using var database = await CreateDatabaseScopeAsync(initialize: true);
     }
 
     [OneTimeTearDown]
@@ -274,7 +279,131 @@ public sealed class EfCoreTransactionExecutorTests
         Assert.That(operationInvoked, Is.False);
     }
 
-    private async Task<DatabaseScope> CreateDatabaseScopeAsync()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ExecuteMutationAsync_ShouldCollectOnlySuccessfulConditionalWrites(bool matches)
+    {
+        await using var database = await CreateDatabaseScopeAsync();
+        var source = new ProbeAggregate();
+        var request = new TrashOperationRequested(Guid.CreateVersion7(), DateTimeOffset.UtcNow);
+        source.Record(request);
+
+        var result = await database.TransactionExecutor.ExecuteAsync(async ct =>
+        {
+            await InsertWithDapperAsync(database, 1, ct);
+            var changed = await database.DapperSession.ExecuteMutationAsync(source,
+                "UPDATE transaction_probe SET source = 'changed' WHERE id = @id", new { id = matches ? 1 : 2 }, ct);
+            Assert.That(changed, Is.EqualTo(matches ? 1 : 0));
+            return await database.UnitOfWork.SaveChangesAsync(ct);
+        });
+
+        Assert.That(result.IsSuccess, Is.True, result.ToString());
+        Assert.That(source.DomainEvents, Has.Count.EqualTo(matches ? 0 : 1));
+        Assert.That(await database.DbContext.OutboxEvents.AnyAsync(e => e.EventId == request.EventId), Is.EqualTo(matches));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ExecuteAsync_ShouldDiscardOnlyTheFailedAttempt(bool generic)
+    {
+        await using var database = await CreateDatabaseScopeAsync(retry: true);
+        var events = database.DbContext.Events;
+        var first = new TrashOperationRequested(Guid.CreateVersion7(), DateTimeOffset.UtcNow);
+        var second = new TrashOperationRequested(Guid.CreateVersion7(), DateTimeOffset.UtcNow);
+        var attempts = 0;
+        async Task<Result> Write(CancellationToken ct)
+        {
+            events.Add(++attempts == 1 ? first : second);
+            events.Add(new UserLoggedOut(Guid.CreateVersion7(), DateTimeOffset.UtcNow));
+            var saved = await database.UnitOfWork.SaveChangesAsync(ct);
+            Assert.That(saved.IsSuccess, Is.True, saved.ToString());
+            Assert.That(saved.Value, Is.EqualTo(1));
+            if (attempts == 1) throw new NpgsqlException("Transient fault", new IOException());
+            return Result.Ok();
+        }
+
+        if (generic)
+        {
+            var result = await database.TransactionExecutor.ExecuteAsync(async ct =>
+            {
+                await Write(ct);
+                return Result.Ok(42);
+            });
+            Assert.That(result.Value, Is.EqualTo(42));
+        }
+        else
+        {
+            Assert.That((await database.TransactionExecutor.ExecuteAsync(Write)).IsSuccess, Is.True);
+        }
+        Assert.That(attempts, Is.EqualTo(2));
+        var committed = await database.DbContext.OutboxEvents
+            .Where(e => e.EventId == first.EventId || e.EventId == second.EventId).Select(e => e.EventId).ToArrayAsync();
+        Assert.That(committed, Is.EqualTo(new[] { second.EventId }));
+    }
+
+    [TestCase("unregistered")]
+    [TestCase("invalid")]
+    [TestCase("unsaved")]
+    public async Task ExecuteAsync_ShouldRejectInvalidOrUnsavedEvents(string reason)
+    {
+        await using var database = await CreateDatabaseScopeAsync();
+        var events = database.DbContext.Events;
+        var now = DateTimeOffset.UtcNow;
+        Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await database.TransactionExecutor.ExecuteAsync(async ct =>
+            {
+                await InsertWithDapperAsync(database, 1, ct);
+                events.Add(reason switch
+                {
+                    "unregistered" => new Unregistered(now),
+                    "invalid" => new TrashOperationRequested(Guid.Empty, now),
+                    _ => new TrashOperationRequested(Guid.CreateVersion7(), now)
+                });
+                if (reason != "unsaved") await database.UnitOfWork.SaveChangesAsync(ct);
+                return Result.Ok();
+            }));
+        Assert.That(await CountRowsAsync(database), Is.Zero);
+    }
+
+    [Test]
+    public async Task UpgradeSql_ShouldMatchTheNewDatabaseOutboxSchema()
+    {
+        var root = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
+        while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, "cloudsharp.sln")))
+            root = root.Parent;
+        var script = await System.IO.File.ReadAllTextAsync(Path.Combine(root!.FullName, "ops", "migrations", "add_outbox.sql"));
+
+        await using var connection = new NpgsqlConnection(postgres!.GetConnectionString());
+        await connection.OpenAsync();
+        await connection.ExecuteAsync("CREATE SCHEMA upgrade; SET search_path = upgrade, public");
+        await connection.ExecuteAsync(script);
+
+        const string shape = """
+            SELECT concat_ws('|', 'column', column_name, udt_name, character_maximum_length,
+                is_nullable, is_identity, replace(column_default, 'public.', ''))
+            FROM information_schema.columns
+            WHERE table_schema = @schema AND table_name = 'outbox_events'
+            UNION ALL
+            SELECT 'index|' || replace(replace(indexdef, ' ON ' || @schema || '.', ' ON '), 'public.', '')
+            FROM pg_indexes
+            WHERE schemaname = @schema AND tablename = 'outbox_events'
+            UNION ALL
+            SELECT 'constraint|' || conname || '|' || replace(pg_get_constraintdef(oid), 'public.', '')
+            FROM pg_constraint WHERE conrelid = to_regclass(@schema || '.outbox_events')
+            """;
+        var fresh = await connection.QueryAsync<string>(shape, new { schema = "public" });
+        var upgraded = await connection.QueryAsync<string>(shape, new { schema = "upgrade" });
+        Assert.That(upgraded, Is.EquivalentTo(fresh));
+    }
+
+    private sealed record Unregistered(DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);
+
+    private sealed class ProbeAggregate : AggregateRoot
+    {
+        public void Record(IDomainEvent source) => Raise(source);
+    }
+
+    private async Task<DatabaseScope> CreateDatabaseScopeAsync(bool retry = false, bool initialize = false)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -284,11 +413,17 @@ public sealed class EfCoreTransactionExecutorTests
             .Build();
         var services = new ServiceCollection();
         services.AddPostgreSqlPersistence(configuration);
+        if (retry)
+        {
+            services.ConfigureDbContext<AppDbContext>(options =>
+                options.UseNpgsql(npgsql => npgsql.EnableRetryOnFailure(1, TimeSpan.Zero, null)));
+        }
 
         var provider = services.BuildServiceProvider();
         var scope = provider.CreateAsyncScope();
         var database = new DatabaseScope(provider, scope);
 
+        if (initialize) await database.DbContext.Database.EnsureCreatedAsync();
         await database.DbContext.Database.OpenConnectionAsync();
         var createCommand = database.DapperSession.CreateCommand(CreateProbeTableSql);
         await database.DapperSession.Connection.ExecuteAsync(createCommand);

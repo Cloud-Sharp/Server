@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Tags.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using FluentResults;
@@ -6,7 +8,7 @@ using FluentValidation;
 namespace CloudSharp.Core.Domain.Tags;
 
 /// <summary>Space에서 공유하는 태그 정의. 활성 이름과 자동 태그 키의 유일성은 저장소에서 보장한다.</summary>
-public sealed class Tag
+public sealed class Tag : AggregateRoot
 {
     private static readonly TagCreateValidator CreateValidator = new();
     private static readonly TagNameValidator NameValidator = new();
@@ -40,13 +42,13 @@ public sealed class Tag
     private bool IsActive => Status == TagStatus.Active;
 
     /// <summary>사용자가 만드는 Tag다. 자동 태그 키는 없다.</summary>
-    public static Result<Tag> Create(long spaceId, long createdByUserId, string? name, string? color, DateTimeOffset now)
-        => CreateNew(spaceId, createdByUserId, autoTagKey: null, name, color, now);
+    public static Result<Tag> Create(long spaceId, long createdByUserId, string? name, string? color, DateTimeOffset now, Guid spacePublicId = default)
+        => CreateNew(spaceId, createdByUserId, autoTagKey: null, name, color, now, spacePublicId);
 
     /// <summary>자동 태그를 위해 시스템이 만드는 Tag다. 생성자가 없고 자동 태그 키를 반드시 가진다.</summary>
     public static Result<Tag> CreateForAutoTag(
-        long spaceId, string? autoTagKey, string? name, string? color, DateTimeOffset now)
-        => CreateNew(spaceId, createdByUserId: null, autoTagKey ?? string.Empty, name, color, now);
+        long spaceId, string? autoTagKey, string? name, string? color, DateTimeOffset now, Guid spacePublicId = default)
+        => CreateNew(spaceId, createdByUserId: null, autoTagKey ?? string.Empty, name, color, now, spacePublicId);
 
     public static Tag Reconstitute(
         long id, Guid publicId, long spaceId, long? createdByUserId, string? autoTagKey, string name,
@@ -98,7 +100,7 @@ public sealed class Tag
         };
     }
 
-    public Result Rename(string? name, DateTimeOffset now)
+    public Result Rename(string? name, DateTimeOffset now, Guid spacePublicId = default)
     {
         var newName = name?.Trim() ?? string.Empty;
         var validation = NameValidator.Validate(newName);
@@ -111,10 +113,10 @@ public sealed class Tag
         {
             Name = newName;
             NormalizedName = newName.ToUpperInvariant();
-        }, hasChange: Name != newName);
+        }, () => new TagUpdated(PublicId, Version, spacePublicId, now), hasChange: Name != newName);
     }
 
-    public Result ChangeColor(string? color, DateTimeOffset now)
+    public Result ChangeColor(string? color, DateTimeOffset now, Guid spacePublicId = default)
     {
         var newColor = color ?? string.Empty;
         var validation = ColorValidator.Validate(newColor);
@@ -123,11 +125,12 @@ public sealed class Tag
             return validation.ToFailureResult();
         }
 
-        return ApplyChange(now, () => Color = newColor, hasChange: Color != newColor);
+        return ApplyChange(now, () => Color = newColor,
+            () => new TagUpdated(PublicId, Version, spacePublicId, now), hasChange: Color != newColor);
     }
 
     /// <summary>이름과 색상을 함께 검증하고, 실제로 바뀌면 버전을 한 번만 올린다. null로 넘긴 값은 유지한다.</summary>
-    public Result UpdateNameAndColor(string? name, string? color, DateTimeOffset now)
+    public Result UpdateNameAndColor(string? name, string? color, DateTimeOffset now, Guid spacePublicId = default)
     {
         var newName = Name;
         if (name is not null)
@@ -156,7 +159,8 @@ public sealed class Tag
             Name = newName;
             NormalizedName = newName.ToUpperInvariant();
             Color = newColor;
-        }, hasChange: newName != Name || newColor != Color);
+        }, () => new TagUpdated(PublicId, Version, spacePublicId, now),
+            hasChange: newName != Name || newColor != Color);
     }
 
     /// <summary>
@@ -193,14 +197,15 @@ public sealed class Tag
     }
 
     /// <summary>Tag를 삭제한다. 자동 태그 키는 남아 그 그룹의 자동 태그를 끈다.</summary>
-    public Result Delete(DateTimeOffset now) => ApplyChange(now, () => MarkDeleted(now));
+    public Result Delete(DateTimeOffset now, Guid spacePublicId = default) =>
+        ApplyChange(now, () => MarkDeleted(now), () => new TagDeleted(PublicId, Version, spacePublicId, now));
 
     /// <summary>
     /// 같은 Space의 다른 활성 Tag로 병합하며 이 Tag를 삭제한다. 대상에 자동 태그 키가 없으면 이 Tag의 키를 대상으로 옮기고,
     /// 대상에 키가 있으면 이 Tag의 키를 남겨 그 그룹의 자동 태그를 끈다. 대상의 버전과 UpdatedAt은 바뀌지 않는다.
     /// 파일 연결의 이동은 유즈케이스가 저장소로 처리한다.
     /// </summary>
-    public Result MergeInto(Tag target, DateTimeOffset now)
+    public Result MergeInto(Tag target, DateTimeOffset now, Guid spacePublicId = default)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.PublicId == PublicId)
@@ -227,11 +232,11 @@ public sealed class Tag
                 target.AutoTagKey = AutoTagKey;
                 AutoTagKey = null;
             }
-        });
+        }, () => new TagsMerged(PublicId, Version, spacePublicId, target.PublicId, now));
     }
 
     private static Result<Tag> CreateNew(
-        long spaceId, long? createdByUserId, string? autoTagKey, string? name, string? color, DateTimeOffset now)
+        long spaceId, long? createdByUserId, string? autoTagKey, string? name, string? color, DateTimeOffset now, Guid spacePublicId)
     {
         var tag = new Tag
         {
@@ -254,6 +259,7 @@ public sealed class Tag
 
         tag.PublicId = Guid.CreateVersion7();
         tag.NormalizedName = tag.Name.ToUpperInvariant();
+        tag.Raise(new TagCreated(tag.PublicId, tag.Version, spacePublicId, now));
         return Result.Ok(tag);
     }
 
@@ -263,7 +269,7 @@ public sealed class Tag
         DeletedAt = now;
     }
 
-    private Result ApplyChange(DateTimeOffset now, Action change, bool hasChange = true)
+    private Result ApplyChange(DateTimeOffset now, Action change, Func<IDomainEvent> createEvent, bool hasChange = true)
     {
         if (!IsActive)
         {
@@ -288,6 +294,7 @@ public sealed class Tag
         change();
         Version++;
         UpdatedAt = now;
+        Raise(createEvent());
         return Result.Ok();
     }
 }

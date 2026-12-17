@@ -41,6 +41,7 @@ internal sealed class SpaceRepository(AppDbContext dbContext) : ISpaceRepository
         cancellationToken.ThrowIfCancellationRequested();
 
         dbContext.Spaces.Add(SpaceEntity.FromDomain(space));
+        dbContext.Events.Capture(space);
         return Task.FromResult(Result.Ok());
     }
 
@@ -72,6 +73,7 @@ internal sealed class SpaceRepository(AppDbContext dbContext) : ISpaceRepository
         versionEntry.OriginalValue = expectedVersion;
         versionEntry.IsModified = true;
 
+        dbContext.Events.Capture(space);
         return Task.FromResult(Result.Ok());
     }
 }

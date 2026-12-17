@@ -1,11 +1,14 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.ShareLinks.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Tokens;
 using FluentResults;
 
 namespace CloudSharp.Core.Domain.ShareLinks;
 
-public sealed class ShareLink
+public sealed class ShareLink : AggregateRoot
 {
+    public ContentLocation Location { get; private init; }
     public long Id { get; private init; }
     public Guid PublicId { get; private init; }
     public long SpaceId => Target.SpaceId;
@@ -42,7 +45,8 @@ public sealed class ShareLink
         ShareLinkTarget target,
         ShareLinkPolicy policy,
         string? passwordHash,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        ContentLocation location = default)
     {
         if (target is null || target.SpaceId != spaceId || target.MountId != mountId)
         {
@@ -61,8 +65,9 @@ public sealed class ShareLink
             return validation.ToResult<ShareLink>();
         }
 
-        return Result.Ok(new ShareLink
+        var link = new ShareLink
         {
+            Location = location,
             PublicId = Guid.CreateVersion7(),
             CreatedByUserId = createdByUserId,
             TokenHash = tokenHash,
@@ -73,7 +78,9 @@ public sealed class ShareLink
             Version = 1,
             CreatedAt = now,
             UpdatedAt = now,
-        });
+        };
+        link.Raise(new ShareLinkCreated(link.PublicId, link.Version, location.SpacePublicId, location.MountPublicId, now));
+        return Result.Ok(link);
     }
 
     public static ShareLink Reconstitute(
@@ -94,7 +101,8 @@ public sealed class ShareLink
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
         DateTimeOffset? disabledAt,
-        DateTimeOffset? revokedAt)
+        DateTimeOffset? revokedAt,
+        ContentLocation location = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(id);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(createdByUserId);
@@ -144,6 +152,7 @@ public sealed class ShareLink
         return new ShareLink
         {
             Id = id,
+            Location = location,
             PublicId = publicId,
             CreatedByUserId = createdByUserId,
             TokenHash = tokenHash,
@@ -216,15 +225,16 @@ public sealed class ShareLink
         {
             Policy = policy;
             PasswordHash = removePassword ? null : newPasswordHash ?? PasswordHash;
-        });
+        }, () => new ShareLinkUpdated(PublicId, Version, Location.SpacePublicId, Location.MountPublicId, now));
     }
 
     public Result Disable(DateTimeOffset now) => SetActivation(ShareLinkStatus.Disabled, now);
 
     public Result Activate(DateTimeOffset now) => SetActivation(ShareLinkStatus.Active, now);
 
-    public Result Revoke(DateTimeOffset now)
+    public Result Revoke(DateTimeOffset now, ShareLinkRevocationReason reason = ShareLinkRevocationReason.Direct)
     {
+        if (!Enum.IsDefined(reason)) throw new ArgumentOutOfRangeException(nameof(reason));
         if (GetTerminalError(now) is not null)
         {
             return Result.Ok();
@@ -234,7 +244,7 @@ public sealed class ShareLink
         {
             Status = ShareLinkStatus.Revoked;
             RevokedAt = now;
-        });
+        }, () => new ShareLinkRevoked(PublicId, Version, Location.SpacePublicId, Location.MountPublicId, reason, now));
     }
 
     public Result Expire(DateTimeOffset now)
@@ -249,7 +259,8 @@ public sealed class ShareLink
             return Result.Fail(ShareLinkError.InvalidState("Share link has not reached its expiry time."));
         }
 
-        return ApplyChange(now, () => Status = ShareLinkStatus.Expired);
+        return ApplyChange(now, () => Status = ShareLinkStatus.Expired,
+            () => new ShareLinkExpired(PublicId, Version, Location.SpacePublicId, Location.MountPublicId, now));
     }
 
     private Result SetActivation(ShareLinkStatus status, DateTimeOffset now)
@@ -269,7 +280,9 @@ public sealed class ShareLink
         {
             Status = status;
             DisabledAt = status == ShareLinkStatus.Disabled ? now : null;
-        });
+        }, () => status == ShareLinkStatus.Active
+            ? new ShareLinkActivated(PublicId, Version, Location.SpacePublicId, Location.MountPublicId, now)
+            : new ShareLinkDisabled(PublicId, Version, Location.SpacePublicId, Location.MountPublicId, now));
     }
 
     private ShareLinkError? GetTerminalError(DateTimeOffset now) => GetEffectiveStatus(now) switch
@@ -279,7 +292,7 @@ public sealed class ShareLink
         _ => null,
     };
 
-    private Result ApplyChange(DateTimeOffset now, Action change)
+    private Result ApplyChange(DateTimeOffset now, Action change, Func<IDomainEvent> createEvent)
     {
         if (now.Offset != TimeSpan.Zero || now < UpdatedAt || Version == long.MaxValue)
         {
@@ -289,6 +302,7 @@ public sealed class ShareLink
         change();
         UpdatedAt = now;
         Version++;
+        Raise(createEvent());
         return Result.Ok();
     }
 

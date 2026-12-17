@@ -109,7 +109,8 @@ public sealed class ReplaceSpaceMemberRolesUseCase : IUseCase<ReplaceSpaceMember
             resolvedRoles.Add(role);
         }
 
-        var replacement = snapshot.Membership.ReplaceRoles(resolvedRoles, command.Space.UserId, now);
+        var replacement = snapshot.Membership.ReplaceRoles(resolvedRoles, command.Space.UserId, now,
+            command.Space.SpacePublicId, snapshot.UserPublicId);
         if (replacement.IsFailed)
         {
             return Result.Fail<SpaceMembershipReadSnapshot>(replacement.Errors);

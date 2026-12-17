@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Memberships.Event;
 using System.Collections.Frozen;
 using CloudSharp.Core.Common.Errors;
 using FluentResults;
@@ -10,7 +12,7 @@ namespace CloudSharp.Core.Domain.Memberships;
 /// OWNER와 동일한 User의 Membership 생성 차단, 계정·Space 상태 확인, 활성 Membership 유일성,
 /// 요청자 권한, 초대 가입 Role 제한과 동시성은 UseCase·저장소가 검증한다.
 /// </summary>
-public sealed class SpaceMembership
+public sealed class SpaceMembership : AggregateRoot
 {
     /// <summary>내부 PK. 신규 객체는 0이며 외부 응답에 노출하지 않는다.</summary>
     public long Id { get; private set; }
@@ -56,7 +58,9 @@ public sealed class SpaceMembership
         long userId,
         IReadOnlyCollection<SpaceRole> roles,
         long assignedByUserId,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Guid spacePublicId = default,
+        Guid userPublicId = default)
     {
         if (spaceId <= 0)
         {
@@ -84,7 +88,7 @@ public sealed class SpaceMembership
             return Result.Fail<SpaceMembership>(rolesValidation.Errors);
         }
 
-        return Result.Ok(new SpaceMembership
+        var membership = new SpaceMembership
         {
             PublicId = Guid.CreateVersion7(),
             SpaceId = spaceId,
@@ -94,7 +98,9 @@ public sealed class SpaceMembership
             JoinedAt = now,
             UpdatedAt = now,
             RoleAssignments = BuildAssignments(roles, assignedByUserId, now),
-        });
+        };
+        membership.Raise(new SpaceMemberJoined(membership.PublicId, membership.Version, spacePublicId, userPublicId, now));
+        return Result.Ok(membership);
     }
 
     /// <summary>
@@ -218,7 +224,7 @@ public sealed class SpaceMembership
     /// 새 Role에만 현재 부여자·시각을 기록한다. 같은 Role ID 집합은 순서·부여자와 관계없이 변경 없는 성공이다.
     /// 요청자 권한과 초대 Role 제한은 UseCase가 검증한다.
     /// </summary>
-    public Result ReplaceRoles(IReadOnlyCollection<SpaceRole> roles, long assignedByUserId, DateTimeOffset now)
+    public Result ReplaceRoles(IReadOnlyCollection<SpaceRole> roles, long assignedByUserId, DateTimeOffset now, Guid spacePublicId = default, Guid userPublicId = default)
     {
         var validation = EnsureActiveOrSuspended(now);
         if (validation.IsFailed)
@@ -251,11 +257,12 @@ public sealed class SpaceMembership
                 .Select(role => MembershipRoleAssignment.Create(role.Id, assignedByUserId, now)))
             .ToFrozenSet();
 
-        return ApplyChange(now, () => RoleAssignments = replacement);
+        return ApplyChange(now, () => RoleAssignments = replacement,
+            () => new SpaceMemberRolesReplaced(PublicId, Version, spacePublicId, userPublicId, now));
     }
 
     /// <summary>ACTIVE 멤버를 정지해 권한 평가에서 제외한다.</summary>
-    public Result Suspend(DateTimeOffset now)
+    public Result Suspend(DateTimeOffset now, Guid spacePublicId = default, Guid userPublicId = default)
     {
         if (Status == SpaceMembershipStatus.Left)
         {
@@ -277,11 +284,11 @@ public sealed class SpaceMembership
         {
             Status = SpaceMembershipStatus.Suspended;
             SuspendedAt = now;
-        });
+        }, () => new SpaceMemberSuspended(PublicId, Version, spacePublicId, userPublicId, now));
     }
 
     /// <summary>정지된 멤버를 활성화한다. Role 할당이 하나 이상 남아 있어야 한다.</summary>
-    public Result Activate(DateTimeOffset now)
+    public Result Activate(DateTimeOffset now, Guid spacePublicId = default, Guid userPublicId = default)
     {
         if (Status == SpaceMembershipStatus.Left)
         {
@@ -308,16 +315,18 @@ public sealed class SpaceMembership
         {
             Status = SpaceMembershipStatus.Active;
             SuspendedAt = null;
-        });
+        }, () => new SpaceMemberActivated(PublicId, Version, spacePublicId, userPublicId, now));
     }
 
     /// <summary>멤버 스스로 Space를 떠난다. 반복 호출은 비활성 오류이며 탈퇴 API의 멱등성은 UseCase가 담당한다.</summary>
-    public Result Leave(DateTimeOffset now) => LeaveSpace(now);
+    public Result Leave(DateTimeOffset now, Guid spacePublicId = default, Guid userPublicId = default) =>
+        LeaveSpace(now, () => new SpaceMemberLeft(PublicId, Version, spacePublicId, userPublicId, now));
 
     /// <summary>관리자가 멤버를 제거한다. 전이와 기록 정리는 <see cref="Leave"/>와 동일하다.</summary>
-    public Result Remove(DateTimeOffset now) => LeaveSpace(now);
+    public Result Remove(DateTimeOffset now, Guid spacePublicId = default, Guid userPublicId = default) =>
+        LeaveSpace(now, () => new SpaceMemberRemoved(PublicId, Version, spacePublicId, userPublicId, now));
 
-    private Result LeaveSpace(DateTimeOffset now)
+    private Result LeaveSpace(DateTimeOffset now, Func<IDomainEvent> createEvent)
     {
         if (Status == SpaceMembershipStatus.Left)
         {
@@ -335,7 +344,7 @@ public sealed class SpaceMembership
             Status = SpaceMembershipStatus.Left;
             SuspendedAt = null;
             LeftAt = now;
-        });
+        }, createEvent);
     }
 
     private Result EnsureActiveOrSuspended(DateTimeOffset now) =>
@@ -354,7 +363,7 @@ public sealed class SpaceMembership
         return Result.Ok();
     }
 
-    private Result ApplyChange(DateTimeOffset now, Action change)
+    private Result ApplyChange(DateTimeOffset now, Action change, Func<IDomainEvent> createEvent)
     {
         if (Version == long.MaxValue)
         {
@@ -365,6 +374,7 @@ public sealed class SpaceMembership
         change();
         Version++;
         UpdatedAt = now;
+        Raise(createEvent());
         return Result.Ok();
     }
 

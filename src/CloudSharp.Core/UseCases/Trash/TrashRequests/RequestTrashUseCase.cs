@@ -163,7 +163,8 @@ public sealed class RequestTrashUseCase : IUseCase<RequestTrashCommand, TrashOpe
             root,
             now,
             OperationWriter!,
-            cancellationToken);
+            cancellationToken,
+            new(mount.Space.SpacePublicId, mount.MountPublicId));
         if (operationResult.IsFailed)
         {
             return Result.Fail<TrashOperationDto>(operationResult.Errors);

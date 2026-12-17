@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Tags;
@@ -19,8 +18,6 @@ internal sealed class ApplyAutoTagsStep(
     ITagWriter tagWriter,
     IFileTagReader fileTagReader,
     IFileTagWriter fileTagWriter,
-    ITagCreatedEventWriter tagCreatedEventWriter,
-    IFileTagsChangedEventWriter tagsChangedEventWriter,
     IFileWriter fileWriter,
     IFileAnalysisAutoTagColorSelector autoTagColorSelector,
     IUnitOfWork unitOfWork)
@@ -47,7 +44,6 @@ internal sealed class ApplyAutoTagsStep(
         }
 
         Tag? tag = keyed.Value;
-        var created = false;
         if (tag is not null)
         {
             if (tag.Status != TagStatus.Active)
@@ -118,16 +114,6 @@ internal sealed class ApplyAutoTagsStep(
                 }
 
                 tag = savedTag;
-                created = true;
-            }
-        }
-
-        if (created)
-        {
-            var createdEvent = await tagCreatedEventWriter.AddAsync(tag.PublicId, cancellationToken);
-            if (createdEvent.IsFailed)
-            {
-                return createdEvent;
             }
         }
 
@@ -161,9 +147,6 @@ internal sealed class ApplyAutoTagsStep(
             return tagsChanged;
         }
 
-        var fileUpdated = await fileWriter.UpdateAsync(file, expectedFileVersion, cancellationToken);
-        return fileUpdated.IsFailed
-            ? fileUpdated
-            : await tagsChangedEventWriter.AddAsync(file.PublicId, cancellationToken);
+        return await fileWriter.UpdateAsync(file, expectedFileVersion, cancellationToken);
     }
 }

@@ -12,6 +12,7 @@ using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Domain.Users;
 using CloudSharp.Core.Messaging;
 using CloudSharp.Core.UseCases.Notifications;
+using CloudSharp.Infrastructure.Messaging;
 using CloudSharp.Infrastructure.Messaging.RedisStreams;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
@@ -24,13 +25,23 @@ namespace CloudSharp.Api.IntegrationTests.Realtime;
 [TestFixture]
 [Category("ApiIntegration")]
 [NonParallelizable]
-public sealed class EventStreamEndpointTests : SpaceIntegrationTestBase
+public sealed partial class EventStreamEndpointTests : SpaceIntegrationTestBase
 {
     private const string Path = "/api/v2/events/stream";
 
     // Redis 재시작은 다른 픽스처의 연결과 데이터를 건드리지 않는다.
     internal override Task<ApiIntegrationEnvironment> StartEnvironmentAsync() =>
-        ApiIntegrationEnvironment.StartAsync(new ApiIntegrationEnvironmentOptions { BindRedisPort = true });
+        ApiIntegrationEnvironment.StartAsync(new ApiIntegrationEnvironmentOptions
+        {
+            BindRedisPort = true,
+            ConfigureTestServices = (services, _) =>
+            {
+                services.AddOutboxRelay();
+                services.AddScoped<LeaseHandoff>();
+                services.ConfigureDbContext<AppDbContext>((sp, options) =>
+                    options.AddInterceptors(sp.GetRequiredService<LeaseHandoff>()));
+            },
+        });
 
     internal override ValueTask DisposeEnvironmentAsync() => Environment.DisposeAsync();
 

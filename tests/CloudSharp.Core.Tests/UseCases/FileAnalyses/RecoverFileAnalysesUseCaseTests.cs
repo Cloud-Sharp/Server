@@ -189,8 +189,8 @@ public sealed class RecoverFileAnalysesUseCaseTests
         harness.PendingRecoveryCandidates = [first, second, third];
         harness.TimedOutRecoveryCandidates = [Processing(4, FileAnalysisType.Metadata, FileAnalysisTestData.Now.AddMinutes(-10))];
         harness.UnplannedFilePublicIds = [PublicId(450_101)];
-        harness.PlannedEventOutcomes.Enqueue(null);
-        harness.PlannedEventOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
+        harness.SaveOutcomes.Enqueue(null);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
 
         var result = await harness.Recover.ExecuteAsync(new RecoverFileAnalysesCommand());
 
@@ -200,7 +200,7 @@ public sealed class RecoverFileAnalysesUseCaseTests
         Assert.That(harness.PlannedEvents.Select(item => item.AnalysisPublicId), Does.Not.Contain(third.PublicId));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
-        Assert.That(harness.Saves, Has.Count.EqualTo(1));
+        Assert.That(harness.Saves, Has.Count.EqualTo(2));
         Assert.That(harness.TimedOutReads, Is.Empty);
         Assert.That(harness.UnplannedReads, Is.Empty);
         Assert.That(harness.RecordingPlanner.FilePublicIds, Is.Empty);

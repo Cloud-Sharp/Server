@@ -6,6 +6,7 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.FileAnalyses;
+using CloudSharp.Core.Domain.FileAnalyses.Event;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
@@ -22,7 +23,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
     private IFileWriter FileWriter { get; } = null!;
     private IFileAccessReader FileAccessReader { get; } = null!;
     private IFileAnalysisEventWriter EventWriter { get; } = null!;
-    private IFileScanEventWriter ScanEventWriter { get; } = null!;
+    private IEventCollector Collector { get; } = null!;
     private IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> Planner { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -37,7 +38,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         IFileWriter fileWriter,
         IFileAccessReader fileAccessReader,
         IFileAnalysisEventWriter eventWriter,
-        IFileScanEventWriter scanEventWriter,
+        IEventCollector collector,
         IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> planner,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -49,7 +50,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         FileWriter = fileWriter;
         FileAccessReader = fileAccessReader;
         EventWriter = eventWriter;
-        ScanEventWriter = scanEventWriter;
+        Collector = collector;
         Planner = planner;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -69,7 +70,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         }
 
         if (MaintenanceReader is null || AnalysisWriter is null || FileWriter is null || FileAccessReader is null
-            || EventWriter is null || ScanEventWriter is null || Planner is null || UnitOfWork is null
+            || EventWriter is null || Collector is null || Planner is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null || Settings is null)
         {
             return Result.Fail<RecoverFileAnalysesResultDto>(CommonError.DependencyUnavailable());
@@ -93,13 +94,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
             var redelivered = await TransactionExecutor.ExecuteAsync(
                 async ct =>
                 {
-                    var planned = await EventWriter.AddPlannedAsync(
-                        analysis.PublicId, analysis.AnalysisType, now, ct);
-                    if (planned.IsFailed)
-                    {
-                        return planned;
-                    }
-
+                    Collector.Add(new FileAnalysisPlanned(analysis.PublicId, analysis.AnalysisType, now, now));
                     var saved = await UnitOfWork.SaveChangesAsync(ct);
                     return saved.IsFailed ? Result.Fail(saved.Errors) : Result.Ok();
                 },
@@ -208,7 +203,8 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         var retryScheduled = false;
         if (FileAnalysisExecutionPolicy.CanRetry(analysis, ErrorCodes.FileAnalysis.Timeout, Settings))
         {
-            var retry = analysis.ScheduleRetry(now);
+            var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
+            var retry = analysis.ScheduleRetry(now, availableAt);
             if (retry.IsSuccess)
             {
                 var added = await AnalysisWriter.AddAsync(retry.Value, cancellationToken);
@@ -217,7 +213,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
                     return added;
                 }
 
-                var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
                 var planned = await EventWriter.AddPlannedAsync(
                     retry.Value.PublicId, retry.Value.AnalysisType, availableAt, cancellationToken);
                 if (planned.IsFailed)
@@ -231,7 +226,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
 
         if (!retryScheduled && analysis.AnalysisType == FileAnalysisType.MalwareScan)
         {
-            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, ScanEventWriter, now)
+            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
                 .ExecuteAsync(analysis.FileId, FileScanStatus.Failed, cancellationToken);
             if (applied.IsFailed)
             {

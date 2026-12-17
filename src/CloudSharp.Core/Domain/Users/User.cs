@@ -1,3 +1,6 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Sessions.Event;
+using CloudSharp.Core.Domain.Users.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using FluentResults;
@@ -9,7 +12,7 @@ namespace CloudSharp.Core.Domain.Users;
 /// 로그인 가능한 계정 Aggregate. 식별 정보, 프로필, 시스템 상태, 보안 버전을 소유한다.
 /// 비밀번호 원문, 세션, Space 권한은 소유하지 않는다. 모든 상태 전이는 행위 중심 메서드로 처리한다.
 /// </summary>
-public sealed class User
+public sealed class User : AggregateRoot
 {
     /// <summary>
     /// 내부 PK. 외부 응답과 이벤트에 노출하지 않는다.
@@ -136,6 +139,7 @@ public sealed class User
             UpdatedAt = now,
         };
 
+        user.Raise(new UserRegistered(user.PublicId, now));
         return Result.Ok(user);
     }
 
@@ -299,6 +303,7 @@ public sealed class User
 
         DisplayName = newDisplayName;
         BumpVersion(now);
+        Raise(new UserProfileChanged(PublicId, now));
         return Result.Ok();
     }
 
@@ -326,6 +331,7 @@ public sealed class User
         PasswordHash = passwordHash.Trim();
         SecurityVersion++;
         BumpVersion(now);
+        Raise(new UserPasswordChanged(PublicId, now));
         return Result.Ok();
     }
 
@@ -353,6 +359,7 @@ public sealed class User
         SuspendedAt = now;
         SecurityVersion++;
         BumpVersion(now);
+        Raise(new UserSuspended(PublicId, now));
         return Result.Ok();
     }
 
@@ -380,6 +387,7 @@ public sealed class User
         Status = UserStatus.Active;
         SuspendedAt = null;
         BumpVersion(now);
+        Raise(new UserActivated(PublicId, now));
         return Result.Ok();
     }
 
@@ -405,6 +413,7 @@ public sealed class User
         SuspendedAt = null;
         SecurityVersion++;
         BumpVersion(now);
+        Raise(new UserDeleted(PublicId, now));
         return Result.Ok();
     }
 
@@ -436,6 +445,7 @@ public sealed class User
 
         SystemRole = role;
         BumpVersion(now);
+        Raise(new UserSystemRoleChanged(PublicId, now));
         return Result.Ok();
     }
 
@@ -456,6 +466,7 @@ public sealed class User
 
         SecurityVersion++;
         BumpVersion(now);
+        Raise(new UserSessionsRevoked(PublicId, now));
         return Result.Ok();
     }
 

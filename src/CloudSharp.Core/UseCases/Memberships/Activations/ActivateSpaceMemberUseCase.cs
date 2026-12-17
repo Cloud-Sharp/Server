@@ -66,16 +66,16 @@ public sealed class ActivateSpaceMemberUseCase : IUseCase<ActivateSpaceMemberCom
             command.Space,
             command.MembershipPublicId,
             command.ExpectedVersion,
-            ActivateAsync,
+            (snapshot, now, _) => ActivateAsync(snapshot, now, command.Space.SpacePublicId),
             cancellationToken);
     }
 
     private static Task<Result<SpaceMembershipReadSnapshot>> ActivateAsync(
         SpaceMembershipReadSnapshot snapshot,
         DateTimeOffset now,
-        CancellationToken _)
+        Guid spacePublicId)
     {
-        var activation = snapshot.Membership.Activate(now);
+        var activation = snapshot.Membership.Activate(now, spacePublicId, snapshot.UserPublicId);
         return Task.FromResult(activation.IsFailed
             ? Result.Fail<SpaceMembershipReadSnapshot>(activation.Errors)
             : Result.Ok(snapshot));

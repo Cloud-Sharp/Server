@@ -103,7 +103,7 @@ internal sealed class MountOverwriteMutationWorkflow(
         }
 
         var observedVersion = mount.Version;
-        var mutationResult = mount.SetOverwrite(targetType, targetId, allow, deny, clock!.UtcNow);
+        var mutationResult = mount.SetOverwrite(targetType, targetId, allow, deny, clock!.UtcNow, snapshot.Space.PublicId);
         if (mutationResult.IsFailed)
         {
             return Result.Fail<MountPermissionResultDto>(mutationResult.Errors);

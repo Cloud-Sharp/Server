@@ -142,7 +142,7 @@ public sealed class MergeTagsUseCase : IUseCase<MergeTagsCommand, TagResultDto>
 
             var movesAutoTagKey = source.AutoTagKey is not null && target.AutoTagKey is null;
             var observedVersion = source.Version;
-            var mergeResult = source.MergeInto(target, now);
+            var mergeResult = source.MergeInto(target, now, space.PublicId);
             if (mergeResult.IsFailed)
             {
                 return TranslateDomainFailure<TagResultDto>(mergeResult.Errors);

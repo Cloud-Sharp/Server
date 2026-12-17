@@ -51,7 +51,7 @@ public sealed record FileAnalysisFailed(
 
 [공개 계약](../../contracts/events/README.md#이벤트-목록)에서 `analysisPublicId`는 `aggregatePublicId`와 같다. `file-analysis` 그룹은 `FileAnalysisPlanned`를 받아 FA-02를 실행한다. 종료 이벤트는 `spacePublicId`, `mountPublicId`, `filePublicId`로 현재 조회 권한을 확인한 뒤 `file.analysis.changed`를 보낸다. 분석 종료만으로 알림을 저장하지 않는다. 검사 실패 알림의 원천은 파일에 판정이 반영된 `FileScanFailed`다.
 
-## 구현할 때 바꿀 코드
+## 저장 경로
 
-- [ADR](../adr/outbox-worker.md#스냅샷과-예약-작업)에 따라 `Create`와 `ScheduleRetry`가 UTC `availableAt`을 받는다. 지금은 두 행위 모두 받지 않는다.
-- `IFileAnalysisEventWriter`는 계획·종료와 FA-03의 재전달을 모두 전환한 뒤 제거한다.
+- `Create`와 `ScheduleRetry`가 UTC `availableAt`을 받아 한 번만 계획을 기록한다. [예약 작업](../adr/outbox-worker.md#스냅샷과-예약-작업)을 따른다.
+- FA-03의 순수 재전달은 `IEventCollector`를 쓴다. 계획과 종료를 수집하는 분석 저장소를 연결할 때 나머지 `IFileAnalysisEventWriter` 호출을 함께 제거한다.

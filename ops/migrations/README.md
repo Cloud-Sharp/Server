@@ -2,6 +2,12 @@
 
 Migration policy (expand-migrate-contract) and verification checklist.
 
+## Transactional Outbox
+
+Apply [add_outbox.sql](add_outbox.sql) once to the target schema with `users` and `spaces` before deploying the updated API or [Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md). The script creates `outbox_status_t`, `outbox_events`, constraints and indexes in a transaction. Fresh databases created by EF already have these objects. Compare definitions first if upgrading a partially provisioned schema.
+
+Start the Relay after the API can write the new table. For a rollback, stop the Relay and roll back the application version. Keep the table and pending messages until delivery has been reconciled. The [PostgreSQL integration test](../../tests/CloudSharp.Infrastructure.Tests/Persistence/Transactions/EfCoreTransactionExecutorTests.cs) compares the upgrade schema with a fresh EF schema.
+
 ## Event consumers
 
 Apply [add_event_consumers.sql](add_event_consumers.sql) once to an existing CloudSharp schema with `users` and `spaces` before starting the updated API or [notification worker](../../src/CloudSharp.Api/Workers/README.md). It creates `worker_execution_status_t`, `worker_job_executions`, `notifications`, their constraints and indexes in one transaction. Select the target schema in the PostgreSQL client. If these objects already exist, compare their definitions with the EF model before upgrading. Fresh databases get them from the model.

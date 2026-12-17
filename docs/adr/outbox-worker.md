@@ -8,9 +8,9 @@
 
 | 구분 | 현재 저장소 | 목표 |
 |---|---|---|
-| 이벤트 발생 | 유즈케이스가 [업무별 EventWriter 7개](../../src/CloudSharp.Core/Abstractions/Messaging)를 직접 호출한다. | 상태 전이에 성공한 도메인이 불변 이벤트를 남긴다. |
-| 적재 | Core 객체를 별도 EF Entity로 매핑한다. 일부 명령은 Dapper를 쓴다. Outbox 저장 구현은 없다. | 두 저장 경로에서 공통 수집기를 쓰고 UnitOfWork가 `outbox_events`에 함께 저장한다. |
-| 전달 | API의 Realtime·SSE와 별도 `notification` Worker를 구현했다. Outbox Relay, 분석·휴지통 Worker는 아직 없다. | Relay가 공용 Redis Stream에 발행하고 각 Consumer Group이 독립 처리한다. |
+| 이벤트 발생 | Space·멤버십·초대·Mount·파일·폴더·태그의 구현된 변경과 공유 링크·휴지통·분석의 도메인 행위가 `Raise`를 호출한다. | [남은 세 포트](#기존-포트-전환)는 저장소를 연결할 때 전환한다. |
+| 적재 | EF 저장소와 조건부 Dapper 쓰기가 [수집기](../../src/CloudSharp.Infrastructure/Persistence/Transactions/DomainEventCollector.cs)를 공유한다. `SaveChangesAsync`가 같은 트랜잭션에서 업무 변경과 `outbox_events`를 저장한다. | 새 쓰기 경로에도 동일한 수집 절차를 적용한다. |
+| 전달 | [독립 Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md)가 공용 Redis Stream에 발행한다. API의 Realtime과 별도 알림 Worker가 각각 읽는다. | 분석·휴지통 Worker는 해당 저장 포트와 함께 연결한다. |
 | 복구 | 휴지통·파일 분석의 업무 복구 유즈케이스가 있다. | 인프라 장애는 자동 복구한다. 처리 실패는 해당 그룹의 작업만 DLQ에 보관한다. |
 
 [전체 흐름](#전체-흐름) · [적재 방식](#이벤트-수집과-적재) · [트랜잭션 수명](#저장과-트랜잭션-수명) · [장애별 동작](#장애별-동작) · [기존 포트 전환](#기존-포트-전환) · [단계별 검증](#구현-순서와-검증-기준)
@@ -75,7 +75,7 @@ flowchart TD
 
 ### 공유 링크 폐기 예시
 
-[현재 ShareLink](../../src/CloudSharp.Core/Domain/ShareLinks/ShareLink.cs)와 [폐기 유즈케이스](../../src/CloudSharp.Core/UseCases/Shares/Revocations/RevokeShareLinkUseCase.cs)를 전환하는 예다. 호출자가 행위에 전달하는 폐기 사유는 도메인에서 허용한 두 값으로 제한한다.
+[ShareLink](../../src/CloudSharp.Core/Domain/ShareLinks/ShareLink.cs)는 링크를 생성하거나 복원할 때 Space와 Mount의 공개 ID를 받는다. 아래는 저장소가 도메인 이벤트를 수집하도록 전환한 뒤의 폐기 예시다.
 
 ```csharp
 public interface IDomainEvent
@@ -99,7 +99,7 @@ public abstract record DomainEvent : IDomainEvent
     public DateTimeOffset OccurredAt { get; }
 }
 
-public enum ShareLinkRevocationReason { Direct, TargetPurged }
+public enum ShareLinkRevocationReason { Direct = 1, TargetPurged }
 
 public sealed record ShareLinkRevoked(
     Guid ShareLinkPublicId, long Version, Guid SpacePublicId, Guid MountPublicId,
@@ -113,23 +113,19 @@ public sealed record ShareLinkRevoked(
 if (GetTerminalError(now) is not null)
     return Result.Ok();
 
-var changed = ApplyChange(now, () =>
+return ApplyChange(now, () =>
 {
     Status = ShareLinkStatus.Revoked;
     RevokedAt = now;
-});
-
-if (changed.IsSuccess)
-    Raise(new ShareLinkRevoked(PublicId, Version, spacePublicId, mountPublicId, reason, now));
-
-return changed;
+}, () => new ShareLinkRevoked(
+    PublicId, Version, Location.SpacePublicId, Location.MountPublicId, reason, now));
 ```
 
 다음은 저장 흐름만 보인 예다. 기존 접근 범위 검사, 이미 종료된 링크에 대한 성공 응답, 기대 버전 검사와 결과 DTO 변환은 유지한다.
 
 ```csharp
 var observedVersion = link.Version;
-var changed = link.Revoke(now, reason, spacePublicId, mountPublicId);
+var changed = link.Revoke(now, reason);
 if (changed.IsFailed)
     return changed;
 if (link.Version == observedVersion)
@@ -151,7 +147,9 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 
 [TagWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Tags/TagWriter.cs)는 `Tag`를 `TagEntity`로 변환한다. [FileTagWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Tags/FileTagWriter.cs)의 일부 집합 변경은 SQL로 직접 수행한다. EF ChangeTracker만 순회하면 원본 도메인 이벤트와 직접 실행한 명령을 모두 확인할 수 없다.
 
-공통 저장 헬퍼는 변경 등록이 성공한 시점에 해당 객체의 이벤트 목록을 복사해 수집기로 넘긴다. 이후 객체에 추가되는 이벤트까지 따라가지 않는다. Repository는 호출 사이에 도메인이나 트랜잭션 상태를 보관하지 않는다.
+EF Writer는 변경을 수락한 직후 `dbContext.Events.Capture(aggregate)`를 호출한다. 이때 복사한 목록만 이번 저장에 포함한다. `DapperDbSession.ExecuteMutationAsync`는 현재 트랜잭션에 SQL을 결합하고 영향받은 행이 있을 때만 같은 수집기를 호출한다. 태그 병합처럼 연결 행만 일괄 갱신하는 SQL은 별도 파일 이벤트를 만들지 않는다.
+
+행위가 알고 있는 공개 ID를 우선 사용한다. 기존 호출에 숫자 FK만 있는 멤버십 대상자·초대자·업로더 등은 변경 등록 때 키를 복사한다. [OutboxReferences](../../src/CloudSharp.Infrastructure/Persistence/Transactions/OutboxReferences.cs)가 같은 DbContext에서 누락된 공개 ID를 확인한다. 공개 메시지에는 숫자 키가 들어가지 않는다. `aggregate_id`와 `space_id`는 등록 시 확인한 양수만 내부 열에 기록한다. `actor_user_id`는 대상자와 구분하기 위해 비워 둔다.
 
 조건부 갱신이 거절된 객체는 폐기한다. 같은 객체를 수정해 다시 제출하면 거절된 변경의 이벤트까지 섞일 수 있다. 재시도에는 최신 상태를 읽어 다시 적용한다.
 
@@ -185,7 +183,7 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 
 `DomainEventCollector` 하나를 동일 DbContext의 Writer, 예외 경로의 `IEventCollector`, UnitOfWork와 TransactionExecutor가 공유한다. DI 수명은 scoped로 두고 실제 목록은 **트랜잭션 실행 시도마다** 새로 연다. 한 요청이나 Worker scope에서 트랜잭션이 여러 번 열려도 서로 섞이지 않는다.
 
-1. [TransactionExecutor](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreTransactionExecutor.cs)가 실행 전략의 콜백 안에서 DB 트랜잭션과 빈 수집 범위를 시작한다. 두 `ExecuteAsync` 오버로드와 API 멱등 처리 경로에 같은 규칙을 적용한다. 활성 범위 밖에서 수집을 시도하면 구현 오류다.
+1. [TransactionExecutor](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreTransactionExecutor.cs)가 실행 전략의 콜백 안에서 수집 범위와 DB 트랜잭션을 연다. 두 오버로드와 API 멱등 처리 경로가 같은 규칙을 따른다. 기존 EF 호출이 실행 직전에 등록한 변경은 첫 시도에 포함되므로 재실행 가능한 업무는 콜백 안에서 변경을 다시 등록한다. 상태 전이 없는 `IEventCollector.Add`는 실행 중인 트랜잭션 시도에서만 허용한다.
 2. 수집기는 EventId로 중복을 확인한다. 같은 불변 이벤트를 여러 번 등록해도 한 번만 저장한다. 동일 ID에 서로 다른 내용이 들어오면 실패한다. 수집 순서와 이벤트를 소유한 객체를 함께 기억한다.
 3. [UnitOfWork](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreUnitOfWork.cs)가 이번 시도에 아직 저장하지 않은 이벤트만 가져온다. 매핑과 스키마 검증을 마치고 `PENDING` 행을 같은 DbContext에 추가한 다음 기존 `TrySaveChangesAsync`를 호출한다. 기존 저장 오류 변환을 유지한다.
 4. 저장 성공 시 해당 배치의 ID만 저장 완료로 표시한다. 이 표시는 현재 시도 안에서만 유효하다. 이후 같은 이벤트는 건너뛰고 새 이벤트만 저장한다. 아직 Aggregate의 이벤트를 지우거나 Redis를 호출하지 않는다.
@@ -229,7 +227,7 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 
 ## 전달 흐름
 
-1. Relay가 `available_at`이 지난 `PENDING` 행을 `(available_at, id)` 순서로 조회한다. 짧은 DB 트랜잭션에서 `FOR UPDATE SKIP LOCKED`로 선점하고 `PROCESSING`과 소유자·만료 시각을 기록한다.
+1. [Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/PostgresOutboxRelay.cs)가 발행 시각이 지난 `PENDING` 행과 점유가 만료된 `PROCESSING` 행을 `(available_at, id)` 순서로 최대 32건 선택한다. `FOR UPDATE SKIP LOCKED`와 `UPDATE … RETURNING`을 한 SQL 문으로 실행한다. 매 선점마다 새로운 토큰과 DB 시각 기준 30초의 만료 시각을 쓴다.
 2. 선점을 커밋한 뒤 DB 트랜잭션 밖에서 공용 Redis Stream에 `XADD`한다. 이벤트당 논리적 발행은 하나이고 별도 `outbox_deliveries` 테이블은 두지 않는다. 응답이 유실되면 물리적으로 중복 발행될 수 있다.
 3. 선점 당시 소유자와 만료 시각이 일치하고 선점이 여전히 유효할 때만 메시지 ID와 `PUBLISHED`를 기록한다. 발행 실패도 소유권을 검사해 반영한다. 만료 복구는 관찰한 선점이 그대로이고 기간이 지난 경우에만 수행한다. 이미 선점을 잃은 Relay는 새 소유자의 결과를 변경할 수 없다.
 4. 각 그룹은 공용 Stream을 독립적으로 읽고 같은 그룹의 Worker들은 일을 나눠 맡는다. 담당 범위 밖의 이벤트도 읽어서 해당 그룹이 바로 ACK한다. 담당 이벤트의 미지원 버전이나 누락된 처리기는 실패로 격리한다. `PUBLISHED`는 Redis가 발행을 수락했다는 뜻이며 그룹별 완료 여부는 실행 이력에 기록한다.
@@ -252,7 +250,7 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 | `JobId` | 그룹이 담당 이벤트를 처음 처리할 때 UUIDv7으로 발급해 실행 이력에 저장한다. 중복 수신, 인프라 복구, 후속 수동 재시도에 같은 값을 사용한다. |
 | `FailureId` | 확정된 실패 한 건을 식별한다. 같은 실패를 DLQ에 다시 기록할 때 유지하고, 수동 재시도가 다시 실패하면 새로 발급한다. |
 
-- `outbox_events`에는 이벤트별로 한 행을 둔다. 발행 상태는 `PENDING → PROCESSING → PUBLISHED`다. 일시 장애와 선점 만료 시 `PENDING`으로 돌아간다. 발행 자체가 영구적으로 불가능한 손상 데이터만 `DEAD`로 격리하고 경보를 보낸다. 소비자의 실패는 이미 발행한 행을 변경하지 않는다.
+- `outbox_events`에는 이벤트별로 한 행을 둔다. 발행 상태는 `PENDING → PROCESSING → PUBLISHED`다. Redis 일시 장애 시 `PENDING`으로 돌아간다. 점유가 만료된 행은 다음 선점에서 새 토큰으로 인계한다. 발행 자체가 영구적으로 불가능한 손상 데이터만 `DEAD`로 격리하고 경보를 보낸다. 소비자의 실패는 이미 발행한 행을 변경하지 않는다.
 - `worker_job_executions`는 `UNIQUE (source_event_id, consumer_group)`과 `UNIQUE (job_id)`를 둔다. 한 그룹은 이벤트당 논리 작업 하나를 맡는다. 여러 Worker가 같은 작업을 받으면 최초 등록에 성공한 하나만 실행한다. 점유 만료 후 인계받은 Worker는 회차를 올린다. 결과를 저장할 때 현재 회차와 일치하는지 확인해 이전 소유자의 늦은 결과를 차단한다.
 - 짧은 DB 작업은 업무 반영과 실행 성공을 같은 트랜잭션으로 확정한다. 여러 트랜잭션이나 외부 I/O가 필요한 작업은 업무 상태와 고유 키로 중단 지점에서 이어간다. 결과 저장 뒤 실행 이력 갱신 전에 종료돼도 기존 결과를 확인하고 중복 반영을 막는다.
 - [메시지 계약](../../contracts/events/README.md)에 따라 외부 식별자를 사용한다. 재전달로 순서가 바뀔 수 있으므로 상태 변경은 대상의 현재 상태와 버전을 확인한다. 후속 작업이 새 업무 이벤트를 만들 때는 해당 업무 트랜잭션에서 같은 수집 절차를 적용한다. Relay 상태 변경, 실행 이력과 DLQ 보관은 다시 Outbox 이벤트를 만들지 않는다.
@@ -310,17 +308,17 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 
 전환 단위는 같은 이벤트를 만드는 모든 경로다. 기존 발행 호출과 자동 수집을 동시에 켜면 각각 새 ID를 만들 수 있어 EventId 유일성으로 중복을 막을 수 없다. 각 단위에서 도메인과 매핑, Writer 수집, 기존 호출 제거, 테스트 전환을 함께 반영한다.
 
-| 현재 포트 | 전환 후 발생 위치 | 확인할 경로 |
+| 기존 포트 | 도메인 발생 위치 | 구현 상태와 전환 조건 |
 |---|---|---|
-| `IShareLinkEventWriter` | `ShareLink` 생성과 정책·상태 변경 | 직접 폐기, 영구 삭제에 따른 폐기, 일괄 만료, 변경 없는 요청 |
-| `ITrashOperationEventWriter` | `TrashOperation` 생성·완료·실패·재시작, 상태 변경 없는 재전달은 공통 수집기 | 스냅샷 전환, 조건부 갱신 거절, 선행 작업 완료 후 대기 해제 |
-| `IFileAnalysisEventWriter` | `FileAnalysis` 생성·예약·완료·부분 완료·실패, 순수 재전달은 공통 수집기 | 최초 계획, 예약 시각, 시간 초과, 검사 중지 취소 |
-| `IFileScanEventWriter` | `File` 검사 판정 | 실제 판정이 바뀐 경우만 기록 |
-| `IFileMalwareReleasedEventWriter` | `File.ReleaseMalware` | 멱등 성공 시 추가 이벤트 없음. 필수 감사는 별도 저장 |
-| `ITagCreatedEventWriter` | `Tag.Create`와 `Tag.CreateForAutoTag` | 사용자 생성과 시스템 자동 생성 모두 같은 계약 적용 |
-| `IFileTagsChangedEventWriter` | `File.MarkTagsChanged` | 수동 교체와 자동 연결, 실제 집합 변화 확인 |
+| `IShareLinkEventWriter` | `ShareLink` 생성, 정책·상태 변경 | **유지**. 생성·수정·활성·비활성·폐기·만료 경로가 사용한다. 링크 저장소와 대상 영구 삭제 처리가 공개 ID를 포함해 복원하고 링크별 성공을 수집할 때 함께 제거한다. |
+| `ITrashOperationEventWriter` | `TrashOperation` 생성·완료·실패·재시도·재시작 | **유지**. 요청·처리·복구·재시작에서 스냅샷을 쓴다. 변경 객체를 받는 저장소가 조건부 갱신 성공 시에만 수집할 때 제거한다. TR-06 대기 해제와 TR-08 순수 재전달은 `IEventCollector`로 전환했다. |
+| `IFileAnalysisEventWriter` | `FileAnalysis` 생성·예약·완료·부분 완료·실패 | **유지**. 계획·실행·시간 초과·취소·수동 재분석이 사용한다. 분석 저장소가 파일·Space·Mount 공개 ID를 제공하고 계획·종료를 수집할 때 제거한다. FA-03 순수 재전달은 `IEventCollector`로 전환했다. |
+| `IFileScanEventWriter` | `File` 검사 판정 | **제거**. `FileWriter`가 실제 판정 변경을 수집한다. |
+| `IFileMalwareReleasedEventWriter` | `File.ReleaseMalware` | **제거**. 이미 해제한 파일에는 이벤트가 없다. 필수 감사 포트 구현은 별도 작업이다. |
+| `ITagCreatedEventWriter` | `Tag.Create`와 `Tag.CreateForAutoTag` | **제거**. 사용자 생성과 자동 생성을 `TagWriter`에서 수집한다. |
+| `IFileTagsChangedEventWriter` | `File.MarkTagsChanged` | **제거**. 수동 교체와 자동 연결 모두 `FileWriter`를 거친다. |
 
-기존 7개 인터페이스와 생성자 의존성, DI 등록 및 테스트 대역은 각 포트의 마지막 사용처가 전환된 뒤 제거한다. 아직 이벤트가 연결되지 않은 파일·폴더 변경, 업로드 완료와 태그 관리에도 같은 방식을 적용한다. 분석 계획의 원천은 업로드 완료 트랜잭션에서 `File.Create`가 남긴 `FileCreated` 한 건으로 통일한다.
+남겨 둔 업무별 포트에는 Outbox 어댑터를 등록하지 않는다. 위의 미완성 저장소를 연결하는 변경에서 기존 호출을 제거해 이중 적재를 방지한다. 업로드 완료 경로를 구현하면 `File.Create`가 남긴 `FileCreated` 한 건을 수집한다. 사용자 정의 역할의 권한 변경·삭제, 시스템 검사 설정 변경은 아직 원천 행위가 없다.
 
 ## 구현 순서와 검증 기준
 
@@ -329,7 +327,7 @@ return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
 | 1. Core 이벤트 | 정상 전이만 이벤트를 남긴다. 실패·무변경·복원은 0건이다. 여러 전이의 순서와 발생 당시 값이 유지된다. |
 | 2. 수집기와 매핑 | 미등록 타입, 중복 매핑, 스키마 위반과 민감정보 노출을 검출한다. 수집 범위 밖 호출을 거부한다. |
 | 3. PostgreSQL 적재 | EF·Dapper 혼합 변경과 이벤트가 함께 커밋·롤백된다. 조건부 쓰기 거절, 저장 생략, 중간 저장 뒤 실패, 재실행, 같은 scope의 다음 트랜잭션을 검증한다. |
-| 4. 첫 전환과 확장 | 공유 링크 폐기부터 전환해 직접 폐기와 영구 삭제가 같은 계약으로 한 건씩 기록되는지 확인한다. 휴지통과 파일 분석의 재전달, 자동 태그의 중간 저장을 검증한다. |
+| 4. 첫 전환과 확장 | MB-04 멤버 정지를 실제 HTTP 요청으로 실행해 대상자 권한 갱신과 개인 알림을 검증한다. 휴지통과 파일 분석의 재전달, 자동 태그의 중간 저장을 검증한다. |
 | 5. Relay | 예약 시각 전에는 발행하지 않는다. 동시 선점과 만료, Redis 중단, `XADD` 직후 종료를 거쳐도 같은 EventId로 복구한다. |
 | 6. 그룹별 처리 | 두 그룹이 독립 처리한다. 중복 수신·커밋 직후 ACK 유실에도 업무 결과가 그룹별로 한 번만 반영된다. |
 | 7. 격리와 복구 | 첫 처리 실패에 해당 그룹만 격리한다. DLQ 기록 전후 중단 때 실패한 업무를 자동 재실행하지 않는다. TR-08·FA-03이 격리 건을 우회하지 않는다. |

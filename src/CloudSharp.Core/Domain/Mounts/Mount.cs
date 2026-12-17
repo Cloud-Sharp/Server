@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Mounts.Event;
 using System.Collections.Frozen;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
@@ -7,7 +9,7 @@ using FluentValidation;
 
 namespace CloudSharp.Core.Domain.Mounts;
 
-public sealed class Mount
+public sealed class Mount : AggregateRoot
 {
     private FrozenDictionary<OverwriteTarget, MountPermissionOverwrite> _overwrites =
         FrozenDictionary<OverwriteTarget, MountPermissionOverwrite>.Empty;
@@ -31,7 +33,8 @@ public sealed class Mount
         string name,
         MountVisibility visibility,
         DateTimeOffset now,
-        IEnumerable<MountPermissionOverwrite>? overwrites = null)
+        IEnumerable<MountPermissionOverwrite>? overwrites = null,
+        Guid spacePublicId = default)
     {
         if (spaceId <= 0)
         {
@@ -73,7 +76,7 @@ public sealed class Mount
             }
         }
 
-        return Result.Ok(new Mount
+        var mount = new Mount
         {
             PublicId = Guid.CreateVersion7(),
             SpaceId = spaceId,
@@ -84,7 +87,9 @@ public sealed class Mount
             CreatedAt = now,
             UpdatedAt = now,
             _overwrites = overwritesByTarget.ToFrozenDictionary(),
-        });
+        };
+        mount.Raise(new MountCreated(mount.PublicId, mount.Version, spacePublicId, now));
+        return Result.Ok(mount);
     }
 
     public static Mount Reconstitute(
@@ -179,7 +184,7 @@ public sealed class Mount
         };
     }
 
-    public Result UpdateSettings(string? name, MountVisibility? visibility, DateTimeOffset now)
+    public Result UpdateSettings(string? name, MountVisibility? visibility, DateTimeOffset now, Guid spacePublicId = default)
     {
         var validation = ValidateNow(now);
         if (validation.IsFailed)
@@ -223,10 +228,10 @@ public sealed class Mount
         {
             Name = normalizedName;
             Visibility = nextVisibility;
-        });
+        }, () => new MountUpdated(PublicId, Version, spacePublicId, now));
     }
 
-    public Result Archive(DateTimeOffset now)
+    public Result Archive(DateTimeOffset now, Guid spacePublicId = default)
     {
         if (Status != MountStatus.Active)
         {
@@ -243,10 +248,10 @@ public sealed class Mount
         {
             Status = MountStatus.Archived;
             ArchivedAt = now;
-        });
+        }, () => new MountArchived(PublicId, Version, spacePublicId, now));
     }
 
-    public Result Reactivate(DateTimeOffset now)
+    public Result Reactivate(DateTimeOffset now, Guid spacePublicId = default)
     {
         if (Status != MountStatus.Archived)
         {
@@ -263,7 +268,7 @@ public sealed class Mount
         {
             Status = MountStatus.Active;
             ArchivedAt = null;
-        });
+        }, () => new MountReactivated(PublicId, Version, spacePublicId, now));
     }
 
     /// <summary>대상의 덮어쓰기를 찾는다. 없으면 null이다.</summary>
@@ -279,7 +284,8 @@ public sealed class Mount
         long targetId,
         IEnumerable<SpacePermission> allow,
         IEnumerable<SpacePermission> deny,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Guid spacePublicId = default)
     {
         var validation = ValidateNow(now);
         if (validation.IsFailed)
@@ -297,9 +303,11 @@ public sealed class Mount
         var target = new OverwriteTarget(targetType, targetId);
         var hasOverwrite = _overwrites.TryGetValue(target, out var existing);
 
+        MountPermissionsChanged Changed() => new(PublicId, Version, spacePublicId, now);
+
         if (overwrite.IsEmpty)
         {
-            return hasOverwrite ? ApplyChange(now, () => RemoveOverwrite(target)) : Result.Ok();
+            return hasOverwrite ? ApplyChange(now, () => RemoveOverwrite(target), Changed) : Result.Ok();
         }
 
         if (hasOverwrite
@@ -309,7 +317,7 @@ public sealed class Mount
             return Result.Ok();
         }
 
-        return ApplyChange(now, () => StoreOverwrite(target, overwrite));
+        return ApplyChange(now, () => StoreOverwrite(target, overwrite), Changed);
     }
 
     private Result ValidateNow(DateTimeOffset now)
@@ -322,7 +330,7 @@ public sealed class Mount
         return Result.Ok();
     }
 
-    private Result ApplyChange(DateTimeOffset now, Action change)
+    private Result ApplyChange(DateTimeOffset now, Action change, Func<IDomainEvent> createEvent)
     {
         if (Version == long.MaxValue)
         {
@@ -332,6 +340,7 @@ public sealed class Mount
         change();
         Version++;
         UpdatedAt = now;
+        Raise(createEvent());
         return Result.Ok();
     }
 

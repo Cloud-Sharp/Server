@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Sessions.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Tokens;
 using CloudSharp.Core.Domain.Users;
@@ -9,7 +11,7 @@ namespace CloudSharp.Core.Domain.Sessions;
 /// 로그인으로 발급된 opaque bearer token의 단명 인증 상태. Redis에 저장하는 보안 모델로 취급하며
 /// 영속 Aggregate가 아니다. 원문 token은 저장하지 않고 <see cref="TokenHash"/>만 보관한다.
 /// </summary>
-public sealed class UserSession
+public sealed class UserSession : AggregateRoot
 {
     /// <summary>Idle timeout: 24시간.</summary>
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromHours(24);
@@ -95,7 +97,7 @@ public sealed class UserSession
             idleExpiresAt = absoluteExpiresAt;
         }
 
-        return new UserSession
+        var session = new UserSession
         {
             SessionId = Guid.CreateVersion7(),
             UserId = userId,
@@ -107,6 +109,8 @@ public sealed class UserSession
             IdleExpiresAt = idleExpiresAt,
             AbsoluteExpiresAt = absoluteExpiresAt,
         };
+        session.Raise(new UserLoggedIn(userPublicId, now));
+        return session;
     }
 
     /// <summary>

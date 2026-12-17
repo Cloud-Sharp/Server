@@ -90,7 +90,7 @@ internal sealed class ApiIntegrationEnvironment : IAsyncDisposable
         {
             var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             await context.Database.ExecuteSqlRawAsync(
-                "TRUNCATE TABLE users, idempotency_requests, worker_job_executions RESTART IDENTITY CASCADE");
+                "TRUNCATE TABLE users, idempotency_requests, worker_job_executions, outbox_events RESTART IDENTITY CASCADE");
         }
 
         await TestRedis.GetDatabase().ExecuteAsync("FLUSHDB");

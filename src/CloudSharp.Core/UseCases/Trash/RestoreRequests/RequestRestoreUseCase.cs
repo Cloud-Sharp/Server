@@ -193,7 +193,8 @@ public sealed class RequestRestoreUseCase : IUseCase<RequestRestoreCommand, Tras
             root,
             now,
             OperationWriter!,
-            cancellationToken);
+            cancellationToken,
+            new(mount.Space.SpacePublicId, mount.MountPublicId));
         if (operationResult.IsFailed)
         {
             return Result.Fail<TrashOperationDto>(operationResult.Errors);

@@ -10,7 +10,7 @@ public static class EventStreamCodec
     public const string Stream = "cloudsharp:events";
     public const string Field = "event";
 
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };

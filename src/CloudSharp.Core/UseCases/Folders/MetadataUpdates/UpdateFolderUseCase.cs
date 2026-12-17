@@ -219,7 +219,8 @@ public sealed class UpdateFolderUseCase : IUseCase<UpdateFolderCommand, FolderRe
         }
 
         var observedVersion = target.Version;
-        var mutationResult = target.UpdateNameAndParent(command.Name?.Value, finalParentId, Clock!.UtcNow);
+        var mutationResult = target.UpdateNameAndParent(command.Name?.Value, finalParentId, Clock!.UtcNow,
+            new(command.Mount.Space.SpacePublicId, command.Mount.MountPublicId));
         if (mutationResult.IsFailed)
         {
             return FolderUseCaseSupport.TranslateDomainFailure<FolderResultDto>(mutationResult.Errors);

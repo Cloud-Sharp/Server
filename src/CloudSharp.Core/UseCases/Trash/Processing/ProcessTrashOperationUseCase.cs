@@ -12,6 +12,7 @@ using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.TrashOperations;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using FluentResults;
 using File = CloudSharp.Core.Domain.Files.File;
@@ -45,6 +46,7 @@ public sealed class ProcessTrashOperationUseCase
     private ITrashFileStorageDeleter StorageDeleter { get; } = null!;
     private ISpaceRepository SpaceRepository { get; } = null!;
     private ITrashOperationEventWriter EventWriter { get; } = null!;
+    private IEventCollector Collector { get; } = null!;
     private IShareLinkRevoker ShareLinkRevoker { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -65,6 +67,7 @@ public sealed class ProcessTrashOperationUseCase
         ITrashFileStorageDeleter storageDeleter,
         ISpaceRepository spaceRepository,
         ITrashOperationEventWriter eventWriter,
+        IEventCollector collector,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
@@ -84,6 +87,7 @@ public sealed class ProcessTrashOperationUseCase
         StorageDeleter = storageDeleter;
         SpaceRepository = spaceRepository;
         EventWriter = eventWriter;
+        Collector = collector;
         ShareLinkRevoker = shareLinkRevoker;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -106,7 +110,7 @@ public sealed class ProcessTrashOperationUseCase
 
         if (OperationReader is null || OperationWriter is null || TreeReader is null || FolderReader is null
             || FileReader is null || FolderWriter is null || FileWriter is null || StorageDeleter is null
-            || SpaceRepository is null || EventWriter is null || ShareLinkRevoker is null || UnitOfWork is null
+            || SpaceRepository is null || EventWriter is null || Collector is null || ShareLinkRevoker is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(CommonError.DependencyUnavailable());
@@ -692,12 +696,7 @@ public sealed class ProcessTrashOperationUseCase
 
         foreach (var waiting in waitingResult.Value)
         {
-            var redeliveryResult = await EventWriter.AddAsync(
-                TrashOperationEventKind.TrashOperationRequested, waiting.PublicId, cancellationToken);
-            if (redeliveryResult.IsFailed)
-            {
-                return Result.Fail<ProcessTrashOperationResultDto>(redeliveryResult.Errors);
-            }
+            Collector.Add(new TrashOperationRequested(waiting.PublicId, now));
         }
 
         var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);

@@ -26,6 +26,9 @@ public sealed class TagEntityMappingTests
         {
             Assert.That(entity.Id, Is.EqualTo(tag.Id));
             Assert.That(restored, Is.Not.SameAs(tag));
+            Assert.That(restored.DomainEvents, Is.Empty);
+            Assert.That(tag.DomainEvents, Has.Count.EqualTo(persisted ? 0 : 1));
+            tag.RemoveDomainEvents(tag.DomainEvents);
             Assert.That(restored, Is.EqualTo(tag).UsingPropertiesComparer());
         });
     }

@@ -206,7 +206,8 @@ public sealed class ReplaceFileTagsUseCase : IUseCase<ReplaceFileTagsCommand, Fi
             }
 
             var observedVersion = file.Version;
-            var mutationResult = file.MarkTagsChanged(now);
+            var mutationResult = file.MarkTagsChanged(now,
+            new(command.Mount.Space.SpacePublicId, command.Mount.MountPublicId));
             if (mutationResult.IsFailed)
             {
                 return TranslateDomainFailure<FileTagSetResultDto>(mutationResult.Errors);

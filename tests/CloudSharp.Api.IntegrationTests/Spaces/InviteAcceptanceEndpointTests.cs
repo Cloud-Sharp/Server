@@ -4,7 +4,10 @@ using CloudSharp.Api.IntegrationTests.TestHost;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 
 namespace CloudSharp.Api.IntegrationTests.Spaces;
@@ -322,6 +325,12 @@ public sealed class InviteAcceptanceEndpointTests : InviteIntegrationTestBase
                 && entry.Result.MembershipPublicId == membership.PublicId), Is.True);
         });
         await AssertViewerGrantAsync(space, membership);
+        await using (var scope = Environment.Factory.Services.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var events = await context.OutboxEvents.AsNoTracking().Select(e => e.EventType).ToArrayAsync();
+            Assert.That(events, Is.EquivalentTo(new[] { "SpaceMemberJoined", "SpaceInviteAccepted" }));
+        }
         await AssertSingleUseAsync(invite.Row, sameActor ? SpaceInviteStatus.Active : SpaceInviteStatus.Expired);
     }
 

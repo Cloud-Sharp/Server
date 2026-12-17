@@ -123,7 +123,7 @@ public sealed class LeaveSpaceUseCase : IUseCase<LeaveSpaceCommand, LeaveSpaceRe
         }
 
         var observedVersion = membership.Version;
-        var departure = membership.Leave(Clock.UtcNow);
+        var departure = membership.Leave(Clock.UtcNow, space.PublicId);
         if (departure.IsFailed)
         {
             return Result.Fail<LeaveSpaceResultDto>(departure.Errors);

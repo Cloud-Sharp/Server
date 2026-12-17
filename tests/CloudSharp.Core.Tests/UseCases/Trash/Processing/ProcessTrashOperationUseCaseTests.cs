@@ -532,7 +532,8 @@ public class ProcessTrashOperationUseCaseTests
     private static ProcessTrashOperationUseCase UseCase(
         TrashWriteHarness harness, WorkerPorts ports, IShareLinkRevoker? shareLinkRevoker = null) => new(
         harness.Operations, harness.Operations, ports, harness.Folders, harness.Files, harness, harness,
-        ports, ports.Spaces, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock, LeaseDuration,
+        ports, ports.Spaces, harness.Effects, harness.Effects,
+        harness.UnitOfWork, harness.Transaction, harness.Clock, LeaseDuration,
         MaxAttempts, shareLinkRevoker ?? new RecordingShareLinkRevoker(harness.Session));
 
     private static TrashOperationSnapshot WaitingOperation(FolderReadSnapshot ancestor) =>

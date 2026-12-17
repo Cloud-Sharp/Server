@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using FluentResults;
@@ -9,12 +11,14 @@ namespace CloudSharp.Core.Domain.TrashOperations;
 /// 휴지통 이동·복원·영구 삭제 작업의 실행 상태와 진행 위치를 관리한다.
 /// 대상의 상태, 앞선 작업과의 관계, 영속 갱신 시점의 lease 일치는 유즈케이스와 저장 포트가 확인한다.
 /// </summary>
-public sealed class TrashOperation
+public sealed class TrashOperation : AggregateRoot
 {
     private static readonly CreationValidator CreateValidator = new();
     private static readonly WorkerIdValidator ClaimValidator = new();
     private static readonly FailureCodeValidator ErrorCodeValidator = new();
 
+    public ContentLocation Location { get; private init; }
+    public Guid? RequesterPublicId { get; private init; }
     public long Id { get; private set; }
     public Guid PublicId { get; private set; }
     public long SpaceId { get; private set; }
@@ -42,10 +46,14 @@ public sealed class TrashOperation
         long? requestedByUserId,
         TrashOperationType operationType,
         TrashOperationTarget rootTarget,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        ContentLocation location = default,
+        Guid? requesterPublicId = null)
     {
         var operation = new TrashOperation
         {
+            Location = location,
+            RequesterPublicId = requesterPublicId,
             SpaceId = spaceId,
             MountId = mountId,
             RequestedByUserId = requestedByUserId,
@@ -62,6 +70,7 @@ public sealed class TrashOperation
         }
 
         operation.PublicId = Guid.CreateVersion7(now);
+        operation.Raise(new TrashOperationRequested(operation.PublicId, now));
         return Result.Ok(operation);
     }
 
@@ -84,7 +93,9 @@ public sealed class TrashOperation
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
         DateTimeOffset? startedAt,
-        DateTimeOffset? completedAt)
+        DateTimeOffset? completedAt,
+        ContentLocation location = default,
+        Guid? requesterPublicId = null)
     {
         if (id < 0 || !IsPublicId(publicId) || spaceId <= 0 || mountId <= 0 || requestedByUserId is <= 0
             || rootTarget.EntryId <= 0 || !IsPublicId(rootTarget.PublicId))
@@ -121,6 +132,8 @@ public sealed class TrashOperation
         {
             Id = id,
             PublicId = publicId,
+            Location = location,
+            RequesterPublicId = requesterPublicId,
             SpaceId = spaceId,
             MountId = mountId,
             RequestedByUserId = requestedByUserId,
@@ -210,6 +223,13 @@ public sealed class TrashOperation
 
         ProcessedCount = processedCount;
         EndAttempt(TrashOperationStatus.Completed, null, now);
+        Raise(OperationType switch
+        {
+            TrashOperationType.Trash => new TreeTrashed(PublicId, Location.SpacePublicId, Location.MountPublicId, now),
+            TrashOperationType.Restore => new TreeRestored(PublicId, Location.SpacePublicId, Location.MountPublicId, now),
+            TrashOperationType.Purge => new TreePurged(PublicId, Location.SpacePublicId, Location.MountPublicId, RequesterPublicId, now),
+            _ => throw new InvalidOperationException()
+        });
         return Result.Ok();
     }
 
@@ -228,6 +248,7 @@ public sealed class TrashOperation
         }
 
         EndAttempt(TrashOperationStatus.Failed, errorCode, now);
+        Raise(new TrashOperationFailed(PublicId, Location.SpacePublicId, Location.MountPublicId, RequesterPublicId, errorCode!, now));
         return Result.Ok();
     }
 
@@ -260,6 +281,7 @@ public sealed class TrashOperation
         StartedAt = null;
         CompletedAt = null;
         UpdatedAt = now;
+        Raise(new TrashOperationRequested(PublicId, now));
         return Result.Ok();
     }
 

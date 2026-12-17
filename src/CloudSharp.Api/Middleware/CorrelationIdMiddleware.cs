@@ -24,6 +24,7 @@ public sealed class CorrelationIdMiddleware
         var correlationId = ResolveCorrelationId(context.Request.Headers);
 
         context.TraceIdentifier = correlationId;
+        System.Diagnostics.Activity.Current?.SetTag("cloudsharp.correlation_id", correlationId);
         context.Response.Headers[HeaderName] = correlationId;
 
         using (logger.BeginScope(new Dictionary<string, object?>

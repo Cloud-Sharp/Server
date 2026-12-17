@@ -110,7 +110,7 @@ public sealed class CreateTagUseCase : IUseCase<CreateTagCommand, TagResultDto>
                 ErrorCodes.Tag.NameConflict, "An active tag with this name already exists in the space."));
         }
 
-        var createResult = Tag.Create(space.Id, context.UserId, name, command.Color, Clock!.UtcNow);
+        var createResult = Tag.Create(space.Id, context.UserId, name, command.Color, Clock!.UtcNow, space.PublicId);
         if (createResult.IsFailed)
         {
             return Result.Fail<TagResultDto>(createResult.Errors);

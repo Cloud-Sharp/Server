@@ -66,16 +66,16 @@ public sealed class SuspendSpaceMemberUseCase : IUseCase<SuspendSpaceMemberComma
             command.Space,
             command.MembershipPublicId,
             command.ExpectedVersion,
-            SuspendAsync,
+            (snapshot, now, _) => SuspendAsync(snapshot, now, command.Space.SpacePublicId),
             cancellationToken);
     }
 
     private static Task<Result<SpaceMembershipReadSnapshot>> SuspendAsync(
         SpaceMembershipReadSnapshot snapshot,
         DateTimeOffset now,
-        CancellationToken _)
+        Guid spacePublicId)
     {
-        var suspension = snapshot.Membership.Suspend(now);
+        var suspension = snapshot.Membership.Suspend(now, spacePublicId, snapshot.UserPublicId);
         return Task.FromResult(suspension.IsFailed
             ? Result.Fail<SpaceMembershipReadSnapshot>(suspension.Errors)
             : Result.Ok(snapshot));

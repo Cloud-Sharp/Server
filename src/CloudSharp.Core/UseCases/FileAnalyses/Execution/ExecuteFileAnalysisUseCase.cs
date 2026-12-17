@@ -32,9 +32,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
     private IFileTagReader FileTagReader { get; } = null!;
     private IFileTagWriter FileTagWriter { get; } = null!;
     private IFileAnalysisEventWriter EventWriter { get; } = null!;
-    private IFileScanEventWriter ScanEventWriter { get; } = null!;
-    private ITagCreatedEventWriter TagCreatedEventWriter { get; } = null!;
-    private IFileTagsChangedEventWriter TagsChangedEventWriter { get; } = null!;
     private IMalwareScanner MalwareScanner { get; } = null!;
     private IMetadataExtractor MetadataExtractor { get; } = null!;
     private IThumbnailGenerator ThumbnailGenerator { get; } = null!;
@@ -58,9 +55,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         IFileTagReader fileTagReader,
         IFileTagWriter fileTagWriter,
         IFileAnalysisEventWriter eventWriter,
-        IFileScanEventWriter scanEventWriter,
-        ITagCreatedEventWriter tagCreatedEventWriter,
-        IFileTagsChangedEventWriter tagsChangedEventWriter,
         IMalwareScanner malwareScanner,
         IMetadataExtractor metadataExtractor,
         IThumbnailGenerator thumbnailGenerator,
@@ -81,9 +75,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         FileTagReader = fileTagReader;
         FileTagWriter = fileTagWriter;
         EventWriter = eventWriter;
-        ScanEventWriter = scanEventWriter;
-        TagCreatedEventWriter = tagCreatedEventWriter;
-        TagsChangedEventWriter = tagsChangedEventWriter;
         MalwareScanner = malwareScanner;
         MetadataExtractor = metadataExtractor;
         ThumbnailGenerator = thumbnailGenerator;
@@ -109,8 +100,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
 
         if (AnalysisReader is null || FileAccessReader is null || AnalysisWriter is null || FileWriter is null
             || ResultPointerWriter is null || AutoTagReader is null || TagWriter is null || FileTagReader is null
-            || FileTagWriter is null || EventWriter is null || ScanEventWriter is null || TagCreatedEventWriter is null
-            || TagsChangedEventWriter is null || MalwareScanner is null || MetadataExtractor is null
+            || FileTagWriter is null || EventWriter is null
+            || MalwareScanner is null || MetadataExtractor is null
             || ThumbnailGenerator is null || PreviewKindSelector is null || AutoTagColorSelector is null
             || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
         {
@@ -606,7 +597,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         var retryScheduled = false;
         if (FileAnalysisExecutionPolicy.CanRetry(analysis, errorCode, Settings))
         {
-            var retry = analysis.ScheduleRetry(now);
+            var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
+            var retry = analysis.ScheduleRetry(now, availableAt);
             if (retry.IsSuccess)
             {
                 var added = await AnalysisWriter.AddAsync(retry.Value, cancellationToken);
@@ -615,7 +607,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
                     return Result.Fail<ApplicationResult>(added.Errors);
                 }
 
-                var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
                 var planned = await EventWriter.AddPlannedAsync(
                     retry.Value.PublicId, retry.Value.AnalysisType, availableAt, cancellationToken);
                 if (planned.IsFailed)
@@ -630,7 +621,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         if (!retryScheduled && analysis.AnalysisType == FileAnalysisType.MalwareScan
             && errorCode is not (ErrorCodes.FileAnalysis.TargetUnavailable or ErrorCodes.FileAnalysis.ScanDisabled))
         {
-            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, ScanEventWriter, now)
+            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
                 .ExecuteAsync(analysis.FileId, FileScanStatus.Failed, cancellationToken);
             if (applied.IsFailed)
             {
@@ -694,7 +685,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             : analysis.Status == FileAnalysisStatus.Partial
                 ? FileScanStatus.Failed
                 : FileScanStatus.Passed;
-        return await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, ScanEventWriter, now)
+        return await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
             .ExecuteAsync(analysis.FileId, outcome, cancellationToken);
     }
 
@@ -720,7 +711,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         {
             var tagged = await new ApplyAutoTagsStep(
                     target.File, now, AutoTagReader, TagWriter, FileTagReader, FileTagWriter,
-                    TagCreatedEventWriter, TagsChangedEventWriter, FileWriter, AutoTagColorSelector, UnitOfWork)
+                    FileWriter, AutoTagColorSelector, UnitOfWork)
                 .ExecuteAsync(analysis.FileId, output.Metadata!.Group, cancellationToken);
             if (tagged.IsFailed)
             {

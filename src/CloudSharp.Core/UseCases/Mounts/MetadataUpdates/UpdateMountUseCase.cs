@@ -50,7 +50,7 @@ public sealed class UpdateMountUseCase : IUseCase<UpdateMountCommand, MountResul
             (mount, now) => mount.UpdateSettings(
                 command.Name?.Value,
                 command.Visibility?.Value,
-                now),
+                now, command.Mount.Space.SpacePublicId),
             cancellationToken);
     }
 }

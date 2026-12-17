@@ -64,8 +64,8 @@ public sealed record ShareLinkRevoked(
 
 ## 구현할 때 바꿀 코드
 
-[ADR의 공유 링크 폐기 예시](../adr/outbox-worker.md#공유-링크-폐기-예시)가 첫 전환 대상이다.
+[폐기 예시](../adr/outbox-worker.md#공유-링크-폐기-예시)의 도메인 행위는 구현했다. 공유 링크 저장소를 연결할 때 다음 조건을 적용한다.
 
-- `Revoke(now)`에 `ShareLinkRevocationReason reason`을 추가한다.
-- 대상 영구 삭제에 따른 폐기는 지금 [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs)가 SQL로 한 번에 처리해 도메인 행위를 거치지 않는다. 링크마다 `Revoke(now, TargetPurged)`를 거치게 바꾼다.
+- `Create`와 `Reconstitute`에 Space와 Mount의 `ContentLocation`을 전달한다. `Revoke`의 기본 사유는 `Direct`다.
+- [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs)가 영구 삭제를 처리할 때 링크마다 `Revoke(now, TargetPurged)`를 호출하고 조건부 쓰기 성공을 확인한다.
 - `IShareLinkEventWriter`는 직접 폐기, 영구 삭제에 따른 폐기, 일괄 만료, 변경 없는 요청을 모두 전환한 뒤 제거한다.

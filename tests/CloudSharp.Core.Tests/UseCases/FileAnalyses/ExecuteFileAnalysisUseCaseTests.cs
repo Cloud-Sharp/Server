@@ -1141,7 +1141,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(harness.Saves.Select(save => save.TransactionId),
             Is.EqualTo(new[] { transactionId, transactionId }));
         Assert.That(harness.Saves[0].TagCreates, Is.EqualTo(1));
-        Assert.That(harness.Saves[1].TagCreatedEvents, Is.EqualTo(1));
+        Assert.That(harness.Saves[0].TagCreatedEvents, Is.EqualTo(1));
         Assert.That(harness.CommittedCalls.Where(call => call is "auto-tag.read-key" or "auto-tag.read-name"
             or "auto-tag.select-color" or "tag.add" or "save" or "file-tag.add"), Is.EqualTo(new[]
         {
