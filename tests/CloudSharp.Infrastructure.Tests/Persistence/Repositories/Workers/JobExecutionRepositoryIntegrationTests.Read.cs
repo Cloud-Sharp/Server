@@ -202,9 +202,12 @@ public sealed partial class JobExecutionRepositoryIntegrationTests
         var key = JobExecutionTestValues.TrashKey(JobExecutionTestValues.PublicId(1));
         if (row == CorruptRow.UnknownStatusLabel)
         {
-            await using var unknown = await JobExecutionUnknownStatusDatabase.CreateAsync(database!);
+            // ADD VALUE는 되돌릴 수 없으므로 이 케이스만의 DB에 추가한다.
+            await using var unknown = new JobExecutionTestDatabase("cloudsharp_job_execution_unknown_status");
+            await unknown.StartAsync();
             await using (var sql = await unknown.OpenConnectionAsync())
             {
+                await sql.ExecuteAsync("ALTER TYPE worker_execution_status_t ADD VALUE 'UNMAPPED_STATUS'");
                 await sql.ExecuteAsync("""
                     INSERT INTO worker_job_executions
                         (job_id, source_event_id, consumer_group, source_stream_id, job_type, job_version,

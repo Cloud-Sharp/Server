@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Spaces;
 
@@ -31,24 +30,18 @@ public sealed class SpaceRepositoryIntegrationTests
 {
     private static readonly DateTimeOffset Timestamp = new(2026, 11, 17, 1, 2, 3, TimeSpan.Zero);
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
     private ServiceProvider? services;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase("cloudsharp_space_repository_tests")
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync("cloudsharp_space_repository_tests");
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PostgreSql"] = postgres.GetConnectionString(),
+                ["ConnectionStrings:PostgreSql"] = postgres.ConnectionString,
             })
             .Build();
         services = new ServiceCollection()
@@ -66,14 +59,10 @@ public sealed class SpaceRepositoryIntegrationTests
     [OneTimeTearDown]
     public async Task OneTimeTearDown()
     {
+        await using var database = postgres;
         if (services is not null)
         {
             await services.DisposeAsync();
-        }
-
-        if (postgres is not null)
-        {
-            await postgres.DisposeAsync();
         }
     }
 

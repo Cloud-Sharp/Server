@@ -112,7 +112,7 @@ internal static class TagRepositoryLocking
     }
 
     public static Task<bool> TerminateSessionAsync(NpgsqlConnection observer, int backendPid) =>
-        observer.QuerySingleAsync<bool>("SELECT pg_terminate_backend(@Pid)", new { Pid = backendPid });
+        RepositoryDatabase.TerminateSessionAsync(observer, backendPid);
 
     /// <summary>트랜잭션 정리가 실패해도 테스트 본문의 결과를 가리지 않도록 예외를 무시하고 정리한다.</summary>
     public static async Task DisposeQuietlyAsync(IDbContextTransaction transaction)

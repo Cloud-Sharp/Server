@@ -483,7 +483,7 @@ public sealed class ContentChildrenReaderIntegrationTests
     [Test]
     public async Task ReadAsync_RP_45_DB_10_WithUnknownScanStatusLabel_ShouldPropagateConversionFailure()
     {
-        await using var unknown = await ContentUnknownScanDatabase.CreateAsync(database!);
+        await using var unknown = await ContentUnknownScanDatabase.CreateAsync();
         await using (var sql = await unknown.OpenConnectionAsync())
         {
             await sql.ExecuteAsync("""
@@ -500,7 +500,7 @@ public sealed class ContentChildrenReaderIntegrationTests
                 FROM entry;
                 """, new
             {
-                SpaceId = unknown.SpaceId,
+                SpaceId = FolderRepositoryTestDatabase.SpaceId,
                 MountId = unknown.MountId,
                 Now = FolderRepositoryTestDatabase.CreatedAt,
             });
@@ -509,7 +509,7 @@ public sealed class ContentChildrenReaderIntegrationTests
         await using var scope = unknown.CreateScope();
         var exception = Assert.ThrowsAsync<InvalidOperationException>(
             async () => await scope.Children.ReadAsync(
-                unknown.SpaceId, unknown.MountId, null, null, 50,
+                FolderRepositoryTestDatabase.SpaceId, unknown.MountId, null, null, 50,
                 ContentEntryTypeFilter.All, ContentChildrenSort.UpdatedAt, true));
         Assert.That(exception, Is.Not.InstanceOf<NotImplementedException>());
     }

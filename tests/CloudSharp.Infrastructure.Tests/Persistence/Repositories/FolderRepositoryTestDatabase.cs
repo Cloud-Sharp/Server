@@ -23,7 +23,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
 
@@ -31,7 +30,7 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
 /// Folder·Content 저장소 계약 테스트가 공유하는 PostgreSQL 환경이다. 케이스마다 <see cref="ResetAsync"/>로
 /// Mount와 항목을 격리하고, scope와 독립 연결은 호출자가 각자 만든다.
 /// </summary>
-internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsyncDisposable
+internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAsyncDisposable
 {
     public const long SpaceId = 1;
     public const long OtherSpaceId = 2;
@@ -44,10 +43,10 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     public static readonly DateTimeOffset UpdatedAt = CreatedAt.AddHours(3);
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
     private ServiceProvider? services;
 
-    public string ConnectionString => postgres!.GetConnectionString();
+    public string ConnectionString => postgres!.ConnectionString;
 
     /// <summary>Space S의 ACTIVE Mount M이다.</summary>
     public long MountId { get; private set; }
@@ -60,13 +59,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
 
     public async Task StartAsync()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase(databaseName)
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync(applicationName);
         services = CreateServices(ConnectionString);
 
         await using var scope = CreateScope();
@@ -376,7 +369,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     };
 
     /// <summary>연결 문자열마다 저장소를 갖춘 컨테이너를 만든다. 케이스 전용 데이터베이스도 같은 구성을 쓴다.</summary>
-    internal static ServiceProvider CreateServices(string connectionString)
+    private static ServiceProvider CreateServices(string connectionString)
     {
         var services = new ServiceCollection();
         services.AddPostgreSqlPersistence(new ConfigurationBuilder()
@@ -397,14 +390,10 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
 
     public async ValueTask DisposeAsync()
     {
+        await using var database = postgres;
         if (services is not null)
         {
             await services.DisposeAsync();
-        }
-
-        if (postgres is not null)
-        {
-            await postgres.DisposeAsync();
         }
     }
 

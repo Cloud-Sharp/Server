@@ -119,7 +119,7 @@ internal static class JobExecutionTestLocking
     }
 
     public static Task<bool> TerminateSessionAsync(NpgsqlConnection observer, int backendPid) =>
-        observer.QuerySingleAsync<bool>("SELECT pg_terminate_backend(@Pid)", new { Pid = backendPid });
+        RepositoryDatabase.TerminateSessionAsync(observer, backendPid);
 
     public static async Task WaitUntilDatabaseTimeAfterAsync(
         NpgsqlConnection observer, DateTimeOffset boundary, CancellationToken cancellationToken = default)

@@ -19,7 +19,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Mounts;
 
@@ -62,28 +61,22 @@ public sealed class MountReaderIntegrationTests
     private static readonly Guid LastMountPublicId = new("019b26d0-0000-7000-8000-000000000200");
     private static readonly Guid OtherMountPublicId = new("019b26d0-0000-7000-8000-000000001500");
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
     private NpgsqlConnection? sql;
     private ServiceProvider? services;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase("cloudsharp_mount_reader_tests")
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync("cloudsharp_mount_reader_tests");
 
-        sql = new NpgsqlConnection(postgres.GetConnectionString());
+        sql = new NpgsqlConnection(postgres.ConnectionString);
         await sql.OpenAsync();
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PostgreSql"] = postgres.GetConnectionString(),
+                ["ConnectionStrings:PostgreSql"] = postgres.ConnectionString,
             })
             .Build();
         services = new ServiceCollection()
@@ -147,6 +140,7 @@ public sealed class MountReaderIntegrationTests
     [OneTimeTearDown]
     public async Task OneTimeTearDown()
     {
+        await using var database = postgres;
         if (services is not null)
         {
             await services.DisposeAsync();
@@ -155,11 +149,6 @@ public sealed class MountReaderIntegrationTests
         if (sql is not null)
         {
             await sql.DisposeAsync();
-        }
-
-        if (postgres is not null)
-        {
-            await postgres.DisposeAsync();
         }
     }
 
@@ -360,7 +349,7 @@ public sealed class MountReaderIntegrationTests
             }
 
             var readerPid = await readerStarted.Task;
-            await using var observer = new NpgsqlConnection(postgres!.GetConnectionString());
+            await using var observer = new NpgsqlConnection(postgres!.ConnectionString);
             await observer.OpenAsync();
             var stopwatch = Stopwatch.StartNew();
             while (true)
