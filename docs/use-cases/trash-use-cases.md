@@ -154,7 +154,7 @@ stateDiagram-v2
    - 루트가 중간 상태인 동안 그 아래에는 새 작업이 생기지 않으므로 기다릴 대상은 늘지 않는다. 먼저 만든 작업만 기다리므로 서로 기다리는 일도 없다.
    - 앞선 작업의 `Complete`에서 완료 이벤트가 생긴다. 대기 작업의 상태는 바뀌지 않으므로 같은 트랜잭션에서 공통 수집기에 대기 작업별 `TrashOperationRequested`를 추가한다. 놓친 전달은 TR-08이 보완한다.
    - 앞선 작업이 재시도를 소진해 멈추면 이 작업도 계속 기다린다. 관리자가 원인을 고친 뒤 TR-11로 앞선 작업을 다시 시작해 끝내면 이어서 처리된다.
-3. **claim.** 트랜잭션에서 `PENDING` 작업이나 lease가 끝난 `PROCESSING` 작업을 `Start(workerId, leaseExpiresAt)`로 가져간다. 시도 수가 1 오른다. 가져갈 수 없으면(다른 Worker가 처리 중이거나 이미 끝남) 아무것도 바꾸지 않고 끝낸다. lease가 끝난 작업은 이미 2단계를 지났으므로 다시 확인하지 않는다.
+3. **claim.** 트랜잭션에서 `PENDING` 작업이나 lease가 끝난 `PROCESSING` 작업을 `Start(workerId, leaseExpiresAt)`로 가져간다. `workerId`는 [실행 이력의 점유 회차](../adr/consumer-group-execution.md#도메인-점유와의-관계)를 포함한 `{JobId:N}:{attempt}`다. 같은 인스턴스가 인계해도 점유자가 달라진다. 점유에 성공하면 휴지통 작업의 시도 수가 1 오른다. 해당 작업의 기존 점유가 유효하거나 작업이 이미 끝났으면 아무것도 바꾸지 않는다. lease가 끝난 작업은 이미 2단계를 지났으므로 다시 확인하지 않는다.
 4. **루트 확인.** 루트가 작업 유형의 중간 상태이고 작업 참조가 맞는지 확인한다. TRASH·PURGE는 루트가 이 작업을, RESTORE는 루트가 TRASH 작업을 가리켜야 한다. 맞지 않으면 `TRASH_INVALID_STATE`로 실패한다.
 5. **batch.** 하위 항목을 batch로 읽어 도메인 행위로 바꾸고, 같은 트랜잭션에서 작업의 cursor·`processedCount`·lease를 갱신한다.
    - 작업 행은 lease 소유자와 상태를 조건으로 갱신한다. lease를 잃었으면 batch를 롤백하고 멈추며, 다른 Worker가 같은 작업을 이어서 처리한다.
@@ -197,11 +197,11 @@ stateDiagram-v2
 
 ## 작업 재시도·복구 (TR-08)
 
-TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직전에 현재 작업과 해당 실행의 발행·처리 이력을 확인한다. 미발행, 활성 점유, 인프라 복구 중이거나 `trash` 그룹이 DLQ 기록 대기·격리 중이면 새 요청을 만들지 않는다. 다른 그룹의 실패는 휴지통을 막지 않는다. [Worker의 처리 실패와 업무 재시도](../adr/outbox-worker.md#업무-재시도와의-경계)
+TR-08은 작업 행을 잠그고 현재 작업과 `trash` 그룹의 [전달 상태](../adr/consumer-group-execution.md#7-업무-복구의-전달-상태-조회)를 다시 확인한다. `None` 또는 `Succeeded`일 때만 아래 업무 규칙에 따라 재시도·재전달할 수 있다. 미발행·처리 중·격리 건은 건너뛴다. `Suspected`이면 v1에서는 원본을 보존하고 경보만 보낸다. 다른 그룹의 실패는 휴지통을 막지 않는다. [Worker의 처리 실패와 업무 재시도](../adr/outbox-worker.md#업무-재시도와의-경계)
 
 - **업무 재시도.** TR-06이 저장한 `FAILED` 작업 중 시도 수가 최대보다 작고 대기 시간이 지난 작업을 `Retry`로 `PENDING`으로 되돌린다. `Retry`가 새 EventId로 `TrashOperationRequested`를 남긴다. 상태 갱신에 성공한 경우에만 이를 수집한다. 작업 PublicId는 유지한다. 대기 시간은 지수 backoff와 jitter를 적용하며 최대 시도 수와 간격은 Worker 설정이다.
 - **lease 만료.** `PROCESSING` 작업의 점유가 만료되고 기존 전달로 이어서 처리할 수 없으면 전달 이벤트를 다시 등록한다. TR-06의 claim이 이어서 가져간다.
-- **전달 누락.** 오래된 `PENDING` 작업에서 원본의 전송 유실이 확인되면 같은 EventId로 복구한다. 기존 전달로 진행할 수 없을 때만 작업 행을 잠그고 상태와 관련 이력을 재확인한 뒤 공통 수집기에 새 요청을 등록한다. 앞선 작업을 기다리는 경우 TR-06의 대기 확인에서 그대로 `PENDING`으로 남는다.
+- **전달 누락.** 오래된 `PENDING` 작업에서 위 조건을 충족하고 기존 전달로 진행할 수 없을 때만 공통 수집기에 새 요청을 등록한다. 앞선 작업을 기다리는 경우 TR-06의 대기 확인에서 그대로 `PENDING`으로 남는다.
 - **소진.** `TRASH_RETRY_EXHAUSTED` 작업은 다시 시도하지 않는다. 루트는 중간 상태에 남고, 관리자가 TR-10으로 찾아 원인을 고친 뒤 TR-11로 다시 시작한다. 기획서의 정합성 검사도 "완료되지 않은 purge 요청"으로 찾는다. [기획서 13.3](../../.llm/%EB%B0%B1%EC%97%94%EB%93%9C%20%ED%94%84%EB%A1%9C%EB%8D%95%EC%85%98%20%EC%8B%A0%EA%B7%9C%20%EA%B5%AC%EC%B6%95%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md#133-정합성-검사)
 
 ## 영구 삭제 항목 정리 (TR-09)
@@ -319,7 +319,7 @@ TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직�
   - `Folder.BeginRestore`는 자신을 부모로 받으면 `FOLDER_CYCLE`이다. 기존 `Restore`는 하위 항목의 제자리 복원에 쓴다. `Reconstitute`는 `RESTORING`에도 `trashedAt`을 요구한다.
   - 자동 재시도(`Retry`)와 달리 관리자 재시작은 시도 수도 0으로 되돌린다(기본값 17).
 - **오류 코드.** `TRASH_INVALID_STATE`, `TRASH_OPERATION_CONFLICT`, `TRASH_RESTORE_NAME_CONFLICT`, `TRASH_STORAGE_DELETE_FAILED`, `TRASH_RETRY_EXHAUSTED`를 추가하고 앞의 셋을 HTTP 카탈로그에 409로 등록한다. 뒤의 둘은 작업의 `lastErrorCode`로만 쓴다. `TRASH_TARGET_NOT_FOUND`는 응답에 쓰지 않으므로 만들지 않는다. UnitOfWork는 활성 작업 부분 유일 인덱스 위반을 `TRASH_OPERATION_CONFLICT`로 바꾼다. Folder·File 유즈케이스에서 정한 `FOLDER_*`·`MOUNT_ARCHIVED`의 카탈로그 등록도 필요하다. 입력 검증용 코드는 400 필드 오류로 나가므로 카탈로그에 등록하지 않는다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
-- **스키마(반영함).** [기존 DB용 SQL](../../ops/migrations/add_share_links_and_trash_operations.sql)이 `trash_operations`와 세 enum을 만들고 `directory_entries`의 `(trash_operation_id, mount_id)`를 작업에 연결한다. EF로 새로 만든 DB에도 같은 제약이 적용된다.
+- **스키마(반영함).** [휴지통 작업 EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/TrashOperationConfiguration.cs)은 `trash_operations`와 세 enum의 매핑을 정의한다. [디렉터리 항목 EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/DirectoryEntryConfiguration.cs)은 `directory_entries`의 `(trash_operation_id, mount_id)`를 같은 Mount의 작업에 연결한다.
   - `trash_operations.requested_by_user_id`는 null을 허용하고 `updated_at`을 둔다. `idempotency_key_hash` 열과 그 유일 인덱스는 만들지 않는다(기본값 10·11).
   - `content_lifecycle_status_t`에 `RESTORING`을 넣고 `ux_entries_parent_name_live`·`idx_entries_mount_parent_live`의 조건과 `chk_entries_lifecycle_timestamps`에 반영한다(기본값 4).
 - **이름 점유.** `IContentNameConflictReader`·`IContentChildrenReader`가 점유로 보는 상태와 업로드 이름 예약 확인에 `RESTORING`을 더하고, 두 포트의 주석도 고친다(기본값 4).
@@ -369,7 +369,8 @@ TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직�
 - **차단.** TRASH 요청 직후 트리 아래의 생성·이동·업로드 finalize·태그 교체·원문 접근이 거부되고, 발급된 grant는 다음 Range 요청부터 거부된다. `RESTORING` 동안 목적지 이름이 점유되고 트리 아래의 쓰기가 거부된다.
 - **복원.** 생략은 원래 위치, null은 Mount 최상위, PublicId는 그 폴더로 복원한다. 원래 부모가 휴지통에 있으면 409 `FOLDER_INVALID_STATUS`, 이름이 같으면 409 `TRASH_RESTORE_NAME_CONFLICT`이며 `restore.name`으로 다시 요청하면 성공한다. 다른 목적지로 옮겨 100단계를 넘으면 409 `FOLDER_DEPTH_EXCEEDED`이고, 원래 위치와 Mount 최상위로는 깊이 때문에 실패하지 않는다. 같은 TRASH 작업의 하위만 복원되고 따로 들어간 하위 항목은 휴지통 목록에 남는다. 태그·검사 판정·공유 링크가 돌아온다.
 - **영구 삭제.** 저장소 삭제가 실패하면 그 파일이 `PURGING`에 남고 작업이 `TRASH_STORAGE_DELETE_FAILED`로 실패하며, 재시도 뒤 성공한다. Space 사용량은 `PURGED`가 된 파일만큼만 줄고 대상 공유 링크가 폐기된다. 따로 들어간 하위 항목도 함께 지워지며, `PURGING`·`PURGED`가 된 항목은 상세에서 404다.
-- **Worker.** 큰 트리를 batch로 처리한다. 중간에 멈춘 작업을 lease가 끝난 뒤 다른 Worker가 이어서 처리해도 항목을 중복 변경하지 않는다. lease를 잃은 batch는 롤백되고, 검사 판정과 버전이 충돌한 batch는 다시 처리된다. 루트가 마지막에 바뀌며, 접수 뒤 Mount를 보관해도 작업이 끝난다.
+- **Worker.** 큰 트리를 batch로 처리한다. 멈춘 작업을 lease 만료 뒤 같은 인스턴스가 인계해도 새 회차의 `WorkerId`로 이어서 처리하며 항목을 중복 변경하지 않는다. lease를 잃은 batch는 롤백되고, 검사 판정과 버전이 충돌한 batch는 다시 처리된다. 루트가 마지막에 바뀌며, 접수 뒤 Mount를 보관해도 작업이 끝난다.
+- **전달 유실 의심.** 발행 후 유예 시간이 지나도 `trash` 그룹의 실행 이력이 없으면 TR-08은 경보만 보낸다. 작업과 원본 이벤트의 상태가 유지되며 추가 발행은 없다.
 - **목록.** 루트만 나오고 하위 항목과 처리 중인 항목은 나오지 않으며, 따로 들어간 하위 항목은 자기 루트로 나온다. 정렬·방향·폴더 그룹·PublicId tie-breaker, 다른 조건에 재사용한 cursor의 400, `purgeEligibleAt = trashedAt + 보존 기간`, `ancestors`의 순서를 확인한다. 큰 휴지통 트리가 있어도 읽는 행이 루트 수에 비례한다.
 - **인가.** `VIEWER`의 TR-02~04와 `FILES_READ`를 거부한 덮어쓰기에서의 TR-01은 404다. 보관된 Space·Mount에서 TR-01은 성공하고 TR-02~04는 409다. TR-05는 본인 작업을 `FILES_WRITE` 없이 볼 수 있고, 타인 작업은 `OPERATIONS_MANAGE`가 있어야 하며 없으면 404다. 보존 Worker의 작업은 `OPERATIONS_MANAGE`로만 보인다.
 - **관리자.** `SYSTEM_ADMIN`이 아니면 TR-10·11이 거부된다. TR-10은 Space 구분 없이 `FAILED` 작업만 보여 준다. TR-11은 `reason`이 없으면 400이고, `FAILED`가 아니거나 같은 재시작을 반복하면 409다. 재시작한 작업은 시도 수가 0이 되고 앞선 작업 대기를 거쳐 끝까지 처리되며, 사유가 AuditEvent에 남는다.

@@ -1,12 +1,23 @@
 # 단일 Worker 프로세스와 소비자 그룹 설계 (제안)
 
-> **1단계 호스트 통합 구현 완료.** 2~6단계의 공통 실행기와 추가 그룹 연결은 제안이다. 후속 설계는 확정하면 [관련 문서](#확정-후-반영할-문서)와 함께 반영한다.
+> **1단계 호스트 통합 구현 완료.** 아래 [여섯 가지 결정](#설계-결정)은 2~6단계의 구현 기준이다. 공통 실행기, 추가 그룹과 실행 이력 스키마 변경은 아직 구현 전이다.
 
-**API 프로세스 1개와 Worker 프로세스 1개를 운영한다.** API는 HTTP와 SSE를 담당한다. Worker는 Outbox Relay와 각 소비자 그룹의 읽기 루프를 함께 실행한다. 그룹마다 소비자를 하나씩 두고 실행 이력, 미확인 메시지, ACK와 실패 격리를 독립적으로 관리한다.
+**API 1개와 Worker 1개를 유지하고, 같은 파일의 바이러스 검사와 메타데이터 추출을 동시에 실행한다.** Worker 안에서 `file-analysis`가 분석을 계획하고 `malware-scan`과 `metadata`가 각각 자기 작업을 실행한다. 그룹마다 소비자를 하나씩 두고 실행 이력, 미확인 메시지, ACK와 실패 격리를 독립적으로 관리한다.
 
-이 문서는 [Outbox와 Worker 설계](outbox-worker.md)의 [그룹별 실행 상태](outbox-worker.md#그룹별-실행-상태), [장애별 동작](outbox-worker.md#장애별-동작), [DLQ 기록](outbox-worker.md#dlq-기록과-수동-재시도)을 구현 단위로 구체화한다. [Worker Job 도메인](../../.llm/domains/worker-job.md)의 Core 계약은 현재 코드 구조에 맞게 조정한다. 스키마는 [worker_job_executions 설계](../../.llm/database/integration-operations.md#worker_job_executions)를 그대로 쓴다.
+이 문서는 [Outbox와 Worker 설계](outbox-worker.md)의 [그룹별 실행 상태](outbox-worker.md#그룹별-실행-상태), [장애별 동작](outbox-worker.md#장애별-동작), [DLQ 기록](outbox-worker.md#dlq-기록과-수동-재시도)을 구현 단위로 구체화한다. [기존 실행 이력](../../.llm/database/integration-operations.md#worker_job_executions)에 점유 만료 시각을 추가한다. Outbox의 발행 상태 전이는 유지한다.
 
-[운영 구성](#운영-구성) · [현재 코드 변경 범위](#현재-코드-변경-범위) · [구성 요소](#1-구성-요소) · [처리기 등록](#2-처리기-등록) · [실행 방식](#3-실행-방식과-실행-이력) · [실패 분류](#4-처리-결과와-실패-분류) · [DLQ](#5-dlq-기록-절차) · [Redis](#6-redis-소비-규칙) · [전달 상태 조회](#7-업무-복구의-전달-상태-조회) · [설정](#8-그룹별-설정) · [검증](#11-구현-순서와-검증) · [정할 것](#정할-것)
+[운영 구성](#운영-구성) · [파일 한 건의 병렬 분석](#파일-한-건의-병렬-분석) · [분석 유형별 라우팅](#분석-유형별-라우팅) · [처리기 등록](#2-처리기-등록) · [실행 방식](#3-실행-방식과-실행-이력) · [실패 분류](#4-처리-결과와-실패-분류) · [DLQ](#5-dlq-기록-절차) · [Redis](#6-redis-소비-규칙) · [전달 상태 조회](#7-업무-복구의-전달-상태-조회) · [설정](#8-그룹별-설정) · [검증](#11-구현-순서와-검증)
+
+## 설계 결정
+
+| 번호 | 항목 | 결정 |
+|---|---|---|
+| 1 | [처리 실패 오류 코드](#처리-실패-오류-코드) | 처리기가 반환한 유효한 오류 코드를 우선한다. 분류할 수 없으면 `JOB_PROCESSING_FAILED`를 쓴다. |
+| 2 | [카탈로그에 없는 이벤트](#카탈로그에-없는-이벤트) | 해당 메시지의 ACK를 보류하고 경보한다. 새 종류는 소비자 지원 후 발행하는 두 단계로 배포한다. |
+| 3 | [TR-06 점유자](#도메인-점유와의-관계) | `WorkerId`는 `{JobId:N}:{attempt}`로 정하고 인스턴스 이름은 `consumer_name`에 기록한다. |
+| 4 | [점유 만료](#점유-후-실행-leased) | `worker_job_executions.lease_expires_at`에 만료 시각을 저장하고 PostgreSQL 시각과 비교한다. |
+| 5 | [전달 유실 의심](#7-업무-복구의-전달-상태-조회) | v1의 `Suspected`는 원본을 보존하고 경보만 보낸다. 자동 대조와 재발행은 하지 않는다. |
+| 6 | [Core 계약 범위](#1-구성-요소) | 실행 이력 저장소는 Infrastructure 내부의 `JobExecutionStore`로 둔다. Core의 업무 복구에는 `IJobDeliveryStatusReader`를 제공한다. |
 
 ## 운영 구성
 
@@ -15,7 +26,7 @@
 | 프로세스 | 시작 모드 | 현재 (1단계) | 업무 포트 연결 후 |
 |---|---|---|---|
 | API × 1 | 기본 실행 | HTTP, `RealtimeHub`, SSE | 동일 |
-| Worker × 1 | `--worker` | Relay와 `notification` 소비자 | 같은 프로세스에 `trash`와 `file-analysis` 소비자 추가 |
+| Worker × 1 | `--worker` | Relay와 `notification` 소비자 | 같은 프로세스에 `trash`, `file-analysis`, `malware-scan`, `metadata` 소비자 추가 |
 
 ```mermaid
 flowchart LR
@@ -27,7 +38,9 @@ flowchart LR
         Relay["Outbox Relay"]
         N["notification"]
         T["trash · 후속"]
-        F["file-analysis · 후속"]
+        F["file-analysis · 계획과 스캔 중지"]
+        V["malware-scan · 바이러스 검사"]
+        M["metadata · 메타데이터와 썸네일"]
     end
     Web -->|업무 변경과 이벤트 커밋| DB[(PostgreSQL)]
     DB -->|Outbox 선점| Relay
@@ -35,12 +48,28 @@ flowchart LR
     Stream -->|XREADGROUP| N
     Stream -->|XREADGROUP| T
     Stream -->|XREADGROUP| F
+    F -->|분석별 실행과 Outbox 저장| DB
+    Stream -->|XREADGROUP| V
+    Stream -->|XREADGROUP| M
     Stream -->|XREAD| RT
     N -->|영속 알림 저장| DB
     DB -->|사용자별 알림 조회| RT
 ```
 
-업로드와 분석이 연결되면 업로드 완료 시 파일과 `FileCreated` 한 건을 함께 커밋한다. Relay가 공용 Stream에 발행하면 `file-analysis`가 FA-01로 분석을 계획하고, API는 접근 권한이 있는 연결에 `contents.changed`를 보낸다. SSE는 분석 완료를 기다리지 않는다. API는 그룹에 가입하지 않으며 이 이벤트로 개인 알림을 만들지 않는다. [파일 이벤트 계약](../events/file-events.md)
+### 파일 한 건의 병렬 분석
+
+스캔이 켜져 있고 검사 상태가 `PENDING`인 새 파일 `photo.jpg`를 예로 든다. 아래 EventId는 설명용이다. 각 행은 업무 변경과 같은 트랜잭션에서 Outbox에 기록되고 Relay를 거쳐 같은 Stream에 발행된다.
+
+| EventId | 이벤트 | 담당 그룹 | 처리 결과 |
+|---|---|---|---|
+| E1 | `FileCreated` | `file-analysis` | FA-01이 파일 하나에 대해 검사와 메타데이터 실행을 각각 만들고 E2와 E3를 함께 커밋한다. |
+| E2 | `FileAnalysisPlanned` · `MALWARE_SCAN` | `malware-scan` | FA-02가 원문을 검사하고 FL-04로 파일에 판정을 기록한다. |
+| E3 | `FileAnalysisPlanned` · `METADATA` | `metadata` | FA-02가 파일 유형을 판별하고 자동 태그를 적용한다. 썸네일이 필요하면 E4를 만든다. |
+| E4 | `FileAnalysisPlanned` · `THUMBNAIL` | `metadata` | 메타데이터 결과를 바탕으로 썸네일을 생성한다. |
+
+E2와 E3는 같은 파일을 가리키지만 `analysisPublicId`, EventId, JobId가 각각 다르다. **두 그룹은 각자 메시지를 받는 즉시 실행할 수 있고 시작·완료 순서는 정해져 있지 않다.** E4만 E3의 결과에 의존한다. [스캔 정책](../decisions/virus-scan-policy.md)에 따라 검사를 생략하면 E2 없이 E3부터 진행한다.
+
+API는 E1을 그룹 없이 `XREAD`로 읽고 권한이 있는 연결에 `contents.changed`를 보낸다. 분석을 기다리거나 개인 알림을 만들지 않는다. 이후 검사 판정과 분석 종료에 따라 [기존 SSE 계약](../events/consumer-groups.md#realtime-소비자)의 `file.scan.changed`와 `file.analysis.changed`로 화면을 갱신한다.
 
 ## 현재 코드 변경 범위
 
@@ -48,7 +77,7 @@ flowchart LR
 
 통합 호스트는 `IClock`, PostgreSQL, Redis를 한 번씩 등록하고 [AddOutboxRelay와 AddEventConsumers](../../src/CloudSharp.Infrastructure/Messaging/MessagingServiceCollectionExtensions.cs)를 함께 호출한다. [OutboxRelayWorker](../../src/CloudSharp.Api/Workers/OutboxRelayWorker.cs)와 [NotificationWorker](../../src/CloudSharp.Api/Workers/NotificationWorker.cs)는 각각 `BackgroundService`로 실행한다. 두 루프는 독립적으로 대기하고 재시도하며 호스트가 종료될 때 함께 중지 요청을 받는다.
 
-이 단계에서는 `EventCatalog`, Outbox와 실행 이력 스키마, Redis 그룹 이름, SSE 계약을 유지한다. `trash`와 `file-analysis`는 현재 소비 루프와 업무 포트 연결이 남아 있어 호스트를 합치는 것만으로 실행되지 않는다.
+1단계에서는 `EventCatalog`, Outbox와 실행 이력 스키마, Redis 그룹 이름, SSE 계약을 유지했다. 휴지통과 파일 분석 소비자는 아직 호스트에 연결하지 않았다. 아래 라우팅과 공통 실행기 변경은 후속 구현에 적용한다.
 
 ## 현재 소비자 구현과 한계
 
@@ -63,34 +92,64 @@ flowchart LR
 | 카탈로그에 없는 이벤트 종류는 담당 밖으로 보고 ACK한다. | 새 종류를 모르는 이전 버전 Worker가 먼저 받으면 그 그룹은 이벤트를 영영 처리하지 못한다. |
 | [TR-08](../../src/CloudSharp.Core/UseCases/Trash/Recoveries/RecoverTrashOperationsUseCase.cs)과 [FA-03](../../src/CloudSharp.Core/UseCases/FileAnalyses/Recoveries/RecoverFileAnalysesUseCase.cs)은 전달 상태를 확인하지 않고 새 EventId로 다시 요청한다. | DLQ에 격리된 작업이 새 이벤트로 자동 재실행된다. [업무 재시도와의 경계](outbox-worker.md#업무-재시도와의-경계)와 출시 게이트를 어긴다. |
 
-`.llm` 설계는 Core에 `IWorkerJobDispatcher`, `IJobExecutionRepository`, Stream·DLQ 포트를 두지만 코드에는 아직 없다.
+[Worker Job 도메인 초안](../../.llm/domains/worker-job.md#core-계약)에 나열된 포트의 역할은 [구성 요소](#1-구성-요소)의 경계에 맞춰 배분한다.
 
 ## 범위
 
-- **포함** — Worker 호스트 통합, 공통 실행기와 그룹별 처리기, 실행 이력, ACK와 DLQ, 업무 복구용 전달 상태 조회, 설정과 관측, 검증 기준
-- **제외** — 그룹별 프로세스 배포와 자동 확장, 운영 이벤트의 구독 대상 변경, DLQ 수동 재시도와 조회 API([후속 유즈케이스](../decisions/follow-up-use-cases.md#dlq-수동-재시도)), Redis 데이터 유실 대조([보존과 운영](outbox-worker.md#보존과-운영)), 실행 이력 보존 정리
-- 현재 [EventRoute.Group](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)은 이벤트 종류별 담당 그룹을 최대 하나 지정한다. 화면 갱신은 별도 필드인 `Screen`으로 결정한다. 호스트를 합쳐도 이 라우팅 규칙은 같다.
+- **포함** — Worker 호스트 통합, 분석 유형별 구독과 병렬 실행, 공통 실행기와 그룹별 처리기, 실행 이력, ACK와 DLQ, 업무 복구용 전달 상태 조회, 설정과 관측, 검증 기준
+- **제외** — 그룹별 프로세스 배포와 자동 확장, DLQ 수동 재시도와 조회 API([후속 유즈케이스](../decisions/follow-up-use-cases.md#dlq-수동-재시도)), Redis 데이터 유실 대조([보존과 운영](outbox-worker.md#보존과-운영)), 실행 이력 보존 정리
+
+## 분석 유형별 라우팅
+
+현재 [EventRoute.Group](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)은 이벤트 이름별로 그룹을 고정하므로 모든 `FileAnalysisPlanned`를 `file-analysis`에 배정한다. 제안에서는 `EventCatalog`에 아래 규칙을 한 번 정의하고 시작 검증, 메시지 소비, [FA-03 복구 조회](#7-업무-복구의-전달-상태-조회)에 함께 쓴다. 이벤트 이름과 v1 payload, 공용 Stream, Outbox 스키마는 유지한다.
+
+1. `FileCreated`와 `MalwareScanDisabled`는 기존대로 `file-analysis`가 맡는다. 이 그룹은 FA-01과 FA-04를 담당하므로 긴 검사나 썸네일 생성 중에도 다음 파일을 계획하거나 검사를 취소할 수 있다.
+2. `FileAnalysisPlanned` v1은 `payload.analysisType`으로 담당 그룹을 하나만 선택한다. `MALWARE_SCAN`은 `malware-scan`, `METADATA`와 `THUMBNAIL`은 `metadata`에 배정한다. 최초 계획과 재시도 모두 같은 규칙을 따른다.
+3. 각 그룹은 실행 이력을 만들기 **전에** 자기 담당인지 확인한다. 예를 들어 E2를 읽은 `metadata`는 자기 그룹의 ACK만 보낸다. E2의 실행 이력과 처리 결과는 `malware-scan`만 남긴다. `(source_event_id, consumer_group)` 유일 키는 서로 다른 그룹의 중복 실행을 막아 주지 않으므로 이 단계가 필요하다.
+4. 이름과 EventId는 유효하지만 버전·유형을 해석할 수 없는 `FileAnalysisPlanned`는 `file-analysis`가 [계약 위반으로 격리](#4-처리-결과와-실패-분류)한다. 이 경우에도 FA-02는 호출하지 않는다. 그 외 이벤트의 고정 그룹과 화면 갱신용 `Screen` 판정은 유지한다.
 
 ## 그룹별 처리 흐름
 
+**실행 순서 대기는 그룹의 동시 실행 수로 판단하고, ACK 보류는 이미 받은 메시지별로 판단한다.** 점유의 범위는 `(source_event_id, consumer_group)` 한 쌍이다. 같은 파일을 다루거나 같은 Worker 프로세스에서 실행한다는 이유로 다른 작업까지 보류하지 않는다.
+
 ```mermaid
 flowchart TD
-    R["XAUTOCLAIM 또는 XREADGROUP"] --> D{"이름과 EventId를 읽을 수 있나"}
-    D -->|아니오| H1["보류: ACK 안 함, 경보"]
+    C{"이 그룹에 실행 여유가 있나"}
+    C -->|아니오| W["실행 순서 대기"]
+    W -->|진행 중인 작업이 끝나면| R
+    C -->|예| R["다음 항목 선택<br/>배치가 비면 XAUTOCLAIM 또는 XREADGROUP"]
+    R --> D{"이름과 EventId를 읽을 수 있나"}
+    D -->|아니오| H1["경보"]
     D -->|예| K{"카탈로그에 있는 종류인가"}
     K -->|아니오| H1
-    K -->|예| G{"이 그룹 담당인가"}
+    H1 --> H2["이 메시지만 ACK 보류<br/>다음 항목으로 진행"]
+    K -->|예| R1["담당 그룹 결정 · 분석 계획은 analysisType 확인"]
+    R1 --> G{"이 그룹 담당인가"}
     G -->|아니오| A["ACK"]
-    G -->|예| E["실행 이력 등록 또는 조회"]
+    G -->|예| E["EventId와 소비자 그룹으로<br/>실행 이력 등록 또는 조회"]
     E -->|SUCCEEDED, DEAD| A
     E -->|FAILED| Q["같은 FailureId로 DLQ 기록"]
-    E -->|다른 Worker가 점유 중| H2["보류"]
-    E -->|새 실행, 만료 점유 인계| X["처리기 실행"]
+    E -->|동일 작업의 점유가 유효함| L["처리기를 다시 호출하지 않음"]
+    L --> H2
+    E -->|새 실행, 만료 점유 인계| V{"버전과 계약이 유효한가"}
+    V -->|아니오| F["FAILED 확정"]
+    V -->|예| X["처리기 실행"]
     X -->|Succeeded| S["SUCCEEDED 확정"] --> A
-    X -->|확정 실패| F["FAILED 확정"] --> Q
+    X -->|확정 실패| F --> Q
     Q --> DD["DEAD 확정"] --> A
     X -->|일시 장애, Deferred, 점유 상실| H2
 ```
+
+### ACK 보류와 실행 순서 대기
+
+| 구분 | 판단 시점과 조건 | 다음 동작 |
+|---|---|---|
+| 실행 순서 대기 | 다음 항목을 처리하기 전, 해당 그룹이 동시 실행 한도에 도달했다. | 실행 여유가 생기면 다음 항목을 확인한다. 순서를 기다린다는 이유로 실행 이력을 만들거나 ACK 여부를 결정하지 않는다. |
+| 동일 작업의 점유로 인한 ACK 보류 | 수신한 메시지와 같은 EventId·그룹의 이력이 `PROCESSING`이고 점유가 만료되지 않았다. | 기존 실행과 회차를 유지한다. 중복 메시지만 미확인 상태로 남기고 같은 그룹의 다음 항목을 처리한다. 다시 전달되면 [실행 이력](#이미-실행-이력이-있을-때)을 재확인한다. |
+
+예를 들어 `malware-scan`이 A 파일을 검사하는 동안 B 파일 검사는 **실행 순서를 기다린다**. 그동안 `metadata`는 A 파일의 메타데이터를 추출할 수 있다. 반면 Worker 재시작 직후 A의 검사 이벤트가 중복 발행되어 이전 회차의 점유가 유효한 상태에서 다시 수신되면 **A의 중복 메시지만 ACK를 보류한다**. B 검사는 A의 점유 만료까지 기다릴 필요가 없다.
+
+두 표현 모두 DB에 저장하는 실행 상태가 아니다. `Deferred`는 호출된 처리기가 업무 사정으로 처리를 미룬다는 결과이며, 이때도 해당 메시지의 ACK를 보류한다.
 
 ## 1. 구성 요소
 
@@ -98,6 +157,7 @@ flowchart TD
 |---|---|---|
 | Core / Abstractions/Messaging | `IJobHandler`, `JobContext`, `JobOutcome`, `JobMode` | 그룹, 이벤트 종류, 지원 버전, 실행 방식을 선언한다. 처리 결과는 `Succeeded`·`Failed(code)`·`Deferred` 중 하나다. |
 | Core / UseCases/Workers | 그룹별 처리기 | 이벤트를 유즈케이스 명령으로 바꾸고, 유즈케이스 결과를 `JobOutcome`으로 바꾼다. 업무 판단은 유즈케이스에 남긴다. |
+| Core / Messaging | `EventCatalog` | 고정 그룹과 분석 유형별 담당 그룹을 선언한다. 메시지와 발행 당시의 구독 규칙으로 담당 그룹을 결정한다. |
 | Core / Messaging | `JobFailurePolicy` | `Result` 오류를 일시 장애와 확정 실패로 나눈다. 단위 테스트로 고정한다. |
 | Core / Abstractions/Messaging | `IConsumerGroupRunner` | `INotificationConsumer`를 대체한다. 지정한 그룹의 배치 하나를 처리한다. |
 | Core / Abstractions/Messaging | `IJobDeliveryStatusReader` | TR-08·FA-03이 다시 요청하기 전에 전달 상태를 읽는다. [7절](#7-업무-복구의-전달-상태-조회) |
@@ -112,11 +172,12 @@ flowchart TD
 - 공통 실행기로 전환할 때 `NotificationWorker`를 `notification`용 `ConsumerGroupWorker`로 교체한다. 같은 그룹을 읽는 기존 서비스와 새 서비스를 중복 등록하지 않는다.
 - 활성 그룹마다 `IHostedService` 팩터리로 `ConsumerGroupWorker` 인스턴스를 하나씩 등록한다. 실행기 코드는 공통으로 쓰고 consumer 이름, 인계 커서, 재시도 대기 시간은 그룹별로 둔다. Relay와 그룹들을 한 루프에서 순서대로 기다리지 않는다.
 - Redis 연결은 프로세스 안에서 공유한다. Relay는 배치마다, 소비자는 처리 항목마다 DI scope를 열어 `AppDbContext`와 트랜잭션을 분리한다. 오래 걸리는 파일 분석 중에도 Relay와 다른 그룹은 계속 처리할 수 있다.
+- `malware-scan`과 `metadata`는 각각 실행 자리를 하나씩 갖는다. 두 실행기는 같은 파일의 원문을 각자 읽기 전용으로 열고 외부 처리는 DB 트랜잭션 밖에서 수행한다. 파일 단위 잠금이나 전체 그룹에 걸친 동시 실행 제한으로 두 작업을 직렬화하지 않는다.
 - 일시 장애는 해당 루프에서 대기 후 재시도한다. 처리 실패는 해당 그룹의 [DLQ 절차](#5-dlq-기록-절차)를 따른다. 호스트 자체가 종료되면 발행과 모든 그룹의 소비가 함께 멈춘다. API는 계속 요청을 받을 수 있으나 새 이벤트는 Relay가 복귀할 때까지 Outbox에 쌓이고 그에 따른 SSE도 늦어진다.
 
-실행기 알고리즘은 [PostgresOutboxRelay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/PostgresOutboxRelay.cs)처럼 Infrastructure에 둔다. pending 인계, 유휴 시간 갱신, ACK 순서가 Redis의 동작 방식과 분리되지 않기 때문이다. 그래서 `.llm`의 `IJobExecutionRepository`는 Core 포트가 아니라 Infrastructure 내부 구성 요소로 둔다(제안). 대신 실패 분류처럼 판단만 하는 부분은 Core에 둔다.
+Core는 `IJobHandler`와 실패 분류 정책을 정의하고, TR-08·FA-03은 `IJobDeliveryStatusReader`로 전달 상태만 조회한다. 실행 이력을 갱신하는 `IJobExecutionRepository`는 Core에 추가하지 않는다.
 
-`.llm`의 나머지 계약은 다음과 같이 옮긴다. `IWorkerJobDispatcher`의 역할은 `IJobHandler` 등록과 실행기의 처리기 선택이 맡는다. Stream 소비 포트는 `IConsumerGroupRunner`로, DLQ 포트는 Infrastructure 내부의 `DeadLetterWriter`로 바뀐다.
+Infrastructure의 `ConsumerGroupRunner`가 처리기를 선택하고 Redis 인계와 ACK를 조율한다. 실행 이력의 조건부 쓰기는 내부 `JobExecutionStore`가, DLQ 저장은 내부 `DeadLetterWriter`가 맡는다. 호스트는 `IConsumerGroupRunner`를 통해 배치를 실행한다.
 
 ## 2. 처리기 등록
 
@@ -156,11 +217,14 @@ public interface IJobHandler
 |---|---|---|---|---|
 | `notification` | [알림 수신자](../events/consumer-groups.md#알림-수신자)의 10종 | `NotificationProjection.Plan` 후 `INotificationStore.StageAsync` | 한 트랜잭션 | 알림과 실행 이력을 같은 트랜잭션에 저장한다. `(recipient_user_id, source_event_id, type)`가 유일하다. |
 | `file-analysis` | `FileCreated` | [FA-01](../use-cases/file-analysis-use-cases.md#분석-계획-fa-01) `PlanFileAnalysesCommand(aggregatePublicId)` | 점유 | 파일·유형별 실행이 이미 있으면 만들지 않는다. `ux_file_analyses_execution`이 중복을 막는다. |
-| `file-analysis` | `FileAnalysisPlanned` | [FA-02](../use-cases/file-analysis-use-cases.md#분석-실행-fa-02) `ExecuteFileAnalysisCommand(analysisPublicId, JobId)` | 점유 | 실행 상태와 JobId를 대조한다. 두 곳에서 실행돼도 [먼저 커밋한 결과만 남는다](../use-cases/file-analysis-use-cases.md#동시성). |
-| `file-analysis` | `MalwareScanDisabled` | [FA-04](../use-cases/file-analysis-use-cases.md#스캔-중지-처리-fa-04) `CancelPendingMalwareScansCommand(occurredAt)` | 점유 | 끈 시각 이전에 계획된 `PENDING` 검사만 취소한다. 다시 실행하면 대상이 없다. |
+| `file-analysis` | `MalwareScanDisabled` | [FA-04](../use-cases/file-analysis-use-cases.md#스캔-중지-처리-fa-04) `CancelPendingMalwareScansCommand(occurredAt)` | 점유 | 끈 시각 전에 계획된 대기·진행 중 검사만 취소한다. 취소된 검사의 늦은 결과는 버린다. |
+| `malware-scan` | `FileAnalysisPlanned` · `MALWARE_SCAN` | [FA-02](../use-cases/file-analysis-use-cases.md#분석-실행-fa-02) 검사와 FL-04 판정 반영 | 점유 | 검사 실행의 상태와 JobId를 대조한다. |
+| `metadata` | `FileAnalysisPlanned` · `METADATA`, `THUMBNAIL` | FA-02 메타데이터 추출·자동 태그 또는 썸네일 생성 | 점유 | 유형별 실행 상태와 JobId를 확인하고 최신 결과만 반영한다. |
 | `trash` | `TrashOperationRequested` | [TR-06](../use-cases/trash-use-cases.md#작업-처리-tr-06) `ProcessTrashOperationCommand(aggregatePublicId, LeaseOwner)` | 점유 | 작업 상태, 도메인 lease, cursor로 이미 처리한 batch를 건너뛴다. |
 
-- `(그룹, 이벤트 종류)`마다 처리기는 하나다. Worker를 시작할 때 활성 그룹의 등록을 [EventCatalog](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)와 대조한다. 담당 종류의 처리기가 누락되거나 중복된 경우, 담당 밖의 처리기가 있는 경우에는 어떤 루프도 시작하지 않는다. 실행 중 `JOB_HANDLER_NOT_FOUND`는 안전장치로 남긴다.
+- `(그룹, 이벤트 종류)`마다 처리기는 하나다. 두 실행 그룹은 각각 FA-02 처리기를 등록하고 `metadata`의 한 처리기가 두 유형을 맡는다. `file-analysis`에는 FA-02 처리기를 등록하지 않는다. 라우팅할 수 없는 메시지의 격리는 실행기가 맡는다.
+- 시작할 때 활성 그룹의 등록을 [EventCatalog](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)와 대조한다. 처리기 누락·중복·담당 밖 등록, 지원하는 분석 유형의 누락·중복 배정을 거부한다. 실행 중 `JOB_HANDLER_NOT_FOUND`는 안전장치로 남긴다.
+- FA-02는 [실행 명령](../../src/CloudSharp.Core/UseCases/FileAnalyses/Execution/ExecuteFileAnalysisCommand.cs)에 메시지의 분석 유형을 추가로 받아 점유 전에 저장된 실행의 유형과 대조한다. 잘못 배정된 메시지가 다른 유형의 실행기를 호출하는 일을 막는다.
 - 처리기는 payload의 공개 ID만 쓴다. 내부 숫자 ID를 얻으려고 Outbox를 조회하지 않는다.
 - 한 트랜잭션 처리기는 자체 트랜잭션을 열지 않고, 실행기의 트랜잭션에 변경을 등록한다. `Deferred`를 돌려줄 수 없다.
 - 점유 처리기는 자체 트랜잭션을 여는 유즈케이스를 부른다. 같은 JobId로 다시 불려도 도메인 상태를 보고 이미 끝낸 일을 건너뛰어야 한다.
@@ -181,20 +245,26 @@ public interface IJobHandler
 
 ### 점유 후 실행 (Leased)
 
-| 단계 | 조건부 SQL의 요지 | 결과 |
-|---|---|---|
-| 등록 | `INSERT … (status 'PROCESSING', attempt 1, heartbeat_at now()) ON CONFLICT (source_event_id, consumer_group) DO NOTHING` | 삽입되면 점유자다. |
-| 인계 | `UPDATE … SET attempt = attempt + 1, consumer_name, source_stream_id, heartbeat_at = now() WHERE job_id = :id AND status = 'PROCESSING' AND attempt = :관찰 AND heartbeat_at + :lease <= now()` | 1행이면 점유자다. 0행이면 다시 읽어 판단한다. |
-| heartbeat | `UPDATE … SET heartbeat_at = now() WHERE job_id = :id AND status = 'PROCESSING' AND attempt = :내 회차`, 그리고 자기 pending 항목에 `XCLAIM … JUSTID` | 0행이면 점유를 잃은 것이다. 처리기를 취소한다. |
-| 성공 | `UPDATE … SET status = 'SUCCEEDED', completed_at = now(), result_json WHERE … attempt = :내 회차` | 1행이면 ACK한다. 0행이면 ACK하지 않는다. |
-| 실패 | `UPDATE … SET status = 'FAILED', failure_id, last_error_code, completed_at = now() WHERE … attempt = :내 회차` | [DLQ 절차](#5-dlq-기록-절차)로 넘어간다. |
-| 대기 | 갱신하지 않고 heartbeat를 멈춘다. | 점유가 만료된 뒤 다음 전달이 인계한다. |
+실행 이력에 `lease_expires_at TIMESTAMPTZ NULL`을 추가한다. `PROCESSING`일 때만 만료 시각이 있고, `SUCCEEDED`·`FAILED`·`DEAD`에서는 NULL이다. 한 트랜잭션 방식은 처리 중인 행을 만들지 않으므로 기존 알림 이력도 NULL로 유지한다. `heartbeat_at`은 마지막 점유 등록·갱신 시각으로 보존한다.
 
-- 점유 판단에는 Relay처럼 PostgreSQL 시각을 쓴다. 만료 시각은 `heartbeat_at`에 그룹 lease를 더해 계산하므로 스키마는 바꾸지 않는다(제안).
+아래 `t`는 각 조건부 쓰기에서 사용하는 PostgreSQL 시각이다. 등록·인계 시 해당 그룹의 점유 기간을 정하고 그 회차의 갱신에도 같은 기간을 쓴다. 설정을 바꿔도 진행 중인 회차의 만료 시각은 소급해서 바뀌지 않는다.
+
+4단계에서 점유 그룹을 켜기 전에 열을 추가하고 기존 `PROCESSING` 행이 없는지 확인한다. 남아 있는 행은 기존 점유가 끝났는지 확인한 뒤 전환한다. 만료 시각이 NULL이라는 이유로 인계하지 않는다. `CHECK ((status = 'PROCESSING') = (lease_expires_at IS NOT NULL))`을 적용하고, 만료 조회용 인덱스는 `(status, heartbeat_at, id)`에서 `(lease_expires_at, id) WHERE status = 'PROCESSING'`으로 교체한다.
+
+| 단계 | 조건과 갱신 | 결과 |
+|---|---|---|
+| 등록 | `PROCESSING`, `attempt = 1`, `heartbeat_at = t`, `lease_expires_at = t + 점유 기간`으로 삽입한다. | `(source_event_id, consumer_group)` 충돌 시 기존 이력을 읽는다. |
+| 인계 | 같은 JobId의 `PROCESSING` 행에서 관찰한 회차와 만료 시각이 그대로이고 `lease_expires_at <= t`일 때만 회차를 1 올린다. 소비자 이름·메시지 ID와 두 시각을 함께 갱신한다. | 1행이면 새 점유자다. 0행이면 다시 읽어 판단한다. |
+| heartbeat | 유효한 점유에서 `heartbeat_at = t`, `lease_expires_at = t + 점유 기간`을 함께 저장한다. | 갱신에 성공한 뒤에만 자기 pending 항목의 유휴 시간을 `XCLAIM … JUSTID`로 초기화한다. |
+| 성공 | 유효한 점유에서 `SUCCEEDED`, `completed_at = t`, `result_json`을 저장하고 만료 시각을 비운다. | 커밋 후 ACK한다. |
+| 실패 | 유효한 점유에서 `FAILED`, `failure_id`, `last_error_code`, `completed_at = t`를 저장하고 만료 시각을 비운다. | 커밋 후 [DLQ 절차](#5-dlq-기록-절차)로 넘어간다. |
+| 처리기가 `Deferred` 반환 | 갱신하지 않고 heartbeat를 멈춘다. | ACK를 보류하고 점유가 만료된 뒤 다음 전달이 인계한다. |
+
+- heartbeat와 성공·실패 확정은 한 SQL 문에서 `job_id = :id AND status = 'PROCESSING' AND attempt = :attempt AND lease_expires_at > t`를 검사한다. 만료된 회차는 새 점유자가 없어도 갱신할 수 없다. 갱신이 0행이면 `JOB_LEASE_LOST`로 처리하고 진행 중인 처리기를 취소한다. 해당 회차에서는 DLQ 기록과 ACK를 모두 중단한다.
 - heartbeat는 처리기와 다른 DI scope와 연결에서 실행한다. `AppDbContext`는 동시에 쓸 수 없고, 처리기의 트랜잭션 중에 같은 컨텍스트로 갱신하면 실행기가 중첩으로 거부한다.
 - `attempt`는 점유 회차다. `TrashOperation.Attempt`·`FileAnalysis.Attempt` 같은 업무 재시도 수와는 별개다.
 - 업무를 커밋한 뒤 `SUCCEEDED`를 기록하기 전에 중단되면, 다음 회차가 처리기를 다시 부른다. 이 틈은 [Worker Job 설계](../../.llm/domains/worker-job.md#장애-복구)가 허용한 범위이고, 앞 표의 재실행 근거로 막는다.
-- 작은 결과 요약(예: TR-06의 작업 상태와 원인 코드)은 `result_json`에 둘 수 있다. payload와 개인정보는 넣지 않는다.
+- `result_json`은 TR-06의 작업 상태처럼 작은 업무 결과를 요약할 때만 쓴다. 처리 실패 코드는 `last_error_code`에 남긴다. 원본 payload, 개인정보, 예외 메시지는 결과에 넣지 않는다.
 
 ### 이미 실행 이력이 있을 때
 
@@ -203,22 +273,25 @@ public interface IJobHandler
 | `SUCCEEDED` | 처리기를 건너뛴다(`JOB_DUPLICATE`). | 같다. | 즉시 |
 | `DEAD` | 처리기를 건너뛴다. | 같다. | 즉시 |
 | `FAILED` | 같은 FailureId로 DLQ 기록부터 이어간다. | 같다. | `DEAD` 확정 뒤 |
-| `PROCESSING`, 점유 유효 | 해당 없음 | 처리하지 않고 보류한다. | 하지 않음 |
+| `PROCESSING`, 점유 유효 | 해당 없음 | 동일 작업의 처리기를 다시 호출하지 않고 다음 항목으로 진행한다. | 이 메시지만 보류 |
 | `PROCESSING`, 점유 만료 | 해당 없음 | 회차를 올려 인계한다. | 결과 확정 뒤 |
 
 ### 도메인 점유와의 관계
 
 TR-06은 `TrashOperation`의 `WorkerId`·`LeaseExpiresAt`으로, FA-02는 `FileAnalysis`의 `JobId`로 업무 점유를 따로 확인한다. 실행 이력의 점유는 누가 실행 결과를 확정하고 ACK할지를 정한다. 업무 데이터를 지키는 것은 도메인 점유다.
 
-- **휴지통 (제안).** TR-06의 `WorkerId`에 `LeaseOwner`(`{JobId}:{attempt}`, 최대 43자)를 넘긴다. 인계 뒤 이전 회차가 batch를 저장하려 하면 [TrashOperationWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)의 점유 조건에서 거절된다. 실행 이력 lease와 TR-06 lease는 같은 길이로 둔다. 이전 회차의 도메인 lease가 아직 유효하면 TR-06이 `PROCESSING`을 돌려주고, 처리기는 `Deferred`로 끝내 lease가 만료된 뒤 다시 시도한다.
+- **휴지통.** TR-06의 `WorkerId`에는 `JobContext.LeaseOwner`를 넘긴다. 형식은 하이픈 없는 JobId와 실행 이력 회차를 합친 `{JobId:N}:{attempt}`(최대 43자)다. 동일 인스턴스가 인계해도 회차가 바뀐다. 인스턴스 이름은 `consumer_name`에만 기록한다. 새 회차가 도메인 점유를 얻은 뒤에는 [TrashOperationWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)가 이전 회차의 저장을 거절한다. 두 점유 기간은 같은 길이로 두되 만료 시각은 각각 관리한다. 이전 도메인 점유가 남아 있으면 TR-06은 `PROCESSING`을 반환하고 처리기는 `Deferred`로 끝낸다.
 - **파일 분석.** FA-02에는 실행 이력의 JobId를 넘긴다. JobId는 회차가 바뀌어도 같으므로 인계 전후의 두 회차가 같은 실행을 처리할 수 있다. [FA 동시성](../use-cases/file-analysis-use-cases.md#동시성)대로 먼저 커밋한 결과만 남고 결과도 같으므로 회차를 따로 구분하지 않는다.
+- **같은 파일의 서로 다른 분석.** 검사 판정과 메타데이터는 각각 자기 분석 행에 결과를 저장한다. 파일 판정과 자동 태그가 같은 파일 버전에서 충돌하면 [FA-02](../use-cases/file-analysis-use-cases.md#분석-실행-fa-02)가 최신 상태를 읽고 결과 반영 트랜잭션만 다시 시도한다. 먼저 끝난 메타데이터가 검사 상태나 [파일 접근 정책](../decisions/virus-scan-policy.md)을 바꾸지 않는다.
 
 ## 4. 처리 결과와 실패 분류
 
 | 관측 | 분류 | 실행 이력 | ACK |
 |---|---|---|---|
-| 담당 그룹이 다른 종류 | 범위 밖 | 없음 | 즉시 |
-| 카탈로그에 없는 종류 | 보류 (제안, 지금은 ACK) | 없음 | 하지 않음. 경보 |
+| 다른 그룹이 맡은 이벤트 또는 분석 유형 | 범위 밖 | 없음 | 해당 그룹에서 즉시 |
+| `FileAnalysisPlanned`의 미지원 버전, 누락·미등록 `analysisType` | `file-analysis`만 `JOB_SCHEMA_UNSUPPORTED`로 격리 | `FAILED` → `DEAD` | 격리 그룹은 `DEAD` 뒤, 나머지는 범위 밖 |
+| 지원하는 유형이지만 메시지와 저장된 분석 유형이 다름 | 메시지를 배정받은 그룹에서 `JOB_SCHEMA_UNSUPPORTED`로 격리 | `FAILED` → `DEAD` | `DEAD` 뒤 |
+| 카탈로그에 없는 종류 | 해당 메시지 보류 | 없음 | 하지 않음. 최초 경보 후 다른 항목 계속 처리 |
 | 이름이나 EventId를 읽을 수 없음 | 보류 | 없음 | 하지 않음. 경보. 같은 배치의 다른 항목은 계속 처리 |
 | 지원하지 않는 버전, `EventCatalog.IsValid` 실패 | 확정 실패 `JOB_SCHEMA_UNSUPPORTED` | `FAILED` → `DEAD` | `DEAD` 뒤 |
 | 처리기 없음 | 확정 실패 `JOB_HANDLER_NOT_FOUND` | `FAILED` → `DEAD` | `DEAD` 뒤 |
@@ -226,13 +299,25 @@ TR-06은 `TrashOperation`의 `WorkerId`·`LeaseExpiresAt`으로, FA-02는 `FileA
 | `Failed(code)`, 일시 장애가 아닌 `Result.Fail` | 확정 실패, 오류 코드는 아래 참고 | `FAILED` → `DEAD` | `DEAD` 뒤 |
 | 처리되지 않은 예외 | 확정 실패 `JOB_PROCESSING_FAILED` | `FAILED` → `DEAD` | `DEAD` 뒤 |
 | `DEPENDENCY_UNAVAILABLE`, DB·Redis 가용성 예외, 시간 초과, 종료에 따른 취소 | 일시 장애 | 그대로 | 하지 않음 |
-| `Deferred` | 대기 | 그대로 | 하지 않음 |
-| heartbeat나 확정 시 회차 불일치 | 점유 상실 `JOB_LEASE_LOST` | 그대로 (새 점유자 소유) | 하지 않음 |
+| 동일 작업의 유효한 점유 확인 | 처리기 호출 전 중복 수신 | 기존 회차 유지 | 이 메시지만 보류 |
+| `Deferred` | 처리기 호출 후 업무 처리 연기 | 그대로 | 이 메시지만 보류 |
+| heartbeat나 확정 시 점유 만료, 상태·회차 불일치 | 점유 상실 `JOB_LEASE_LOST` | 그대로 | 하지 않음 |
 
 - 일시 장애와 점유 상실은 실패로 세지 않고 DLQ에도 보내지 않는다. [장애별 동작](outbox-worker.md#장애별-동작)대로 인프라 복구 횟수만으로는 격리하지 않는다.
 - 예상할 수 있는 경합(다른 회차가 먼저 끝냄, 선행 작업 대기)은 처리기가 `Succeeded`나 `Deferred`로 바꿔 돌려준다. 실행기가 일시 장애로 보는 `Result` 오류는 `DEPENDENCY_UNAVAILABLE` 하나뿐이다.
-- **오류 코드 (제안).** 처리기가 돌려준 `Result.Fail`의 첫 `ErrorCode`를 `last_error_code`와 DLQ의 `errorCode`에 쓴다(예: `RESOURCE_NOT_FOUND`). 코드가 없으면 `JOB_PROCESSING_FAILED`다. 지금 알림은 모든 처리 실패를 `JOB_PROCESSING_FAILED`로 남긴다.
-- **카탈로그에 없는 종류 (제안).** 보류하고 경보한다. 새 이벤트 종류는 2단계로 배포한다. 먼저 Worker와 API에 새 종류를 읽을 수 있는 버전을 배포하고, 그다음에 해당 이벤트를 발생시킨다.
+
+### 처리 실패 오류 코드
+
+확정 실패로 분류한 뒤 `Failed(code)`의 코드 또는 `Result.Fail`의 첫 유효한 `ErrorCode`를 선택한다. 사전에 정의된 100자 이내의 코드만 허용한다. 유효한 코드가 없거나 예외를 분류할 수 없으면 `JOB_PROCESSING_FAILED`를 쓴다. 실행기에서 판정한 계약 위반과 처리기 누락은 위 표의 전용 코드를 유지한다.
+
+실행 이력의 `last_error_code`와 DLQ의 `errorCode`는 같은 값이다. DLQ 쓰기를 재개할 때도 저장한 코드를 그대로 쓴다. 처리기가 업무 실패를 정상 커밋하고 `Succeeded`를 반환하면 Job은 성공이며 `last_error_code`는 비워 둔다.
+
+### 카탈로그에 없는 이벤트
+
+이름과 EventId를 읽었지만 카탈로그에 없는 종류는 해당 그룹의 pending에 남긴다. 실행 이력과 DLQ 항목은 만들지 않는다. 최초 발견 시 경보하고 같은 그룹·종류의 반복 경보는 제한한다. 즉시 반복 조회하지 않고 [인계 최소 유휴 시간](#8-그룹별-설정)이 지난 뒤 다시 확인한다. 같은 배치의 다른 항목과 신규 메시지 처리를 계속한다.
+
+1. 먼저 모든 소비자에 새 종류와 담당 그룹을 인식하는 버전을 배포한다. 필요한 처리기 등록을 검증한다.
+2. 그다음 생산자에서 발행을 시작한다. 이미 보류한 항목은 새 카탈로그로 다시 판정한다. 담당 그룹은 처리하고 나머지 그룹은 ACK한다.
 
 ### 처리기별 결과 대응
 
@@ -262,22 +347,23 @@ TR-06은 `TrashOperation`의 `WorkerId`·`LeaseExpiresAt`으로, FA-02는 `FileA
 
 ## 6. Redis 소비 규칙
 
-- 공용 Stream에 `notification`, `trash`, `file-analysis` 그룹을 둔다. 활성 그룹의 이름은 재시작해도 유지하고, consumer 이름은 시작할 때마다 `{group}-{인스턴스 ID}`로 새로 만든다. 그룹이 없을 때만 `0-0`에서 만들고 `NOGROUP`이면 다시 만든다.
-- 매번 `XAUTOCLAIM`으로 인계할 pending을 먼저 확인하고, 없으면 `XREADGROUP >`로 새 항목을 읽는다. 각 그룹은 한 번에 한 항목만 실행한다. 그룹 간에는 서로의 완료를 기다리지 않는다.
-- 점유 그룹은 `XAUTOCLAIM` 최소 유휴 시간을 lease보다 길게 둔다. 실행 중인 처리기는 heartbeat 때마다 자기 pending 항목을 `XCLAIM … JUSTID`로 다시 가져와 유휴 시간을 0으로 되돌린다. 그래서 다른 Worker가 살아 있는 작업을 가져가지 않는다.
+- 공용 Stream에 `notification`, `trash`, `file-analysis`, `malware-scan`, `metadata` 그룹을 둔다. 활성 그룹의 이름은 재시작해도 유지하고, consumer 이름은 시작할 때마다 `{group}-{인스턴스 ID}`로 새로 만든다. 그룹이 없을 때만 `0-0`에서 만들고 `NOGROUP`이면 다시 만든다.
+- 새 배치를 가져올 때 `XAUTOCLAIM`으로 인계할 pending을 먼저 확인한다. 인계 배치를 한 번 처리한 뒤에는 `XREADGROUP >`로 신규 항목에도 처리 기회를 준다. 각 그룹은 한 번에 한 항목만 실행한다. 그룹 간에는 서로의 완료를 기다리지 않는다.
+- 아직 읽지 않은 항목은 해당 그룹의 pending에 포함되지 않는다. 배치로 미리 받은 항목은 [실행 순서 대기](#ack-보류와-실행-순서-대기) 중에도 pending에 포함된다. 따라서 `XPENDING` 건수만으로 ACK 보류 건수를 판단할 수 없다.
+- 점유 그룹은 `XAUTOCLAIM` 최소 유휴 시간을 lease보다 길게 둔다. DB에서 heartbeat 갱신에 성공한 뒤에만 `XCLAIM … JUSTID`로 자기 pending 항목의 유휴 시간을 초기화한다. Redis에서 인계받았어도 실행 권한은 [DB의 만료 시각과 회차](#점유-후-실행-leased)로 판단한다.
 - 항목은 하나씩 독립적으로 실행한다. 한 항목의 예외가 다른 항목의 처리나 ACK를 막지 않는다.
 - ACK는 범위 밖으로 판단했을 때, `SUCCEEDED`·`DEAD`를 확정한 뒤, 또는 이미 끝난 실행을 확인했을 때만 한다.
-- pending 중에 Stream에서 지워진 항목(`XAUTOCLAIM`의 삭제 ID)은 Error 로그와 지표로 남긴다. 복구는 Redis 유실 대조에서 한다.
+- pending 중에 Stream에서 지워진 항목(`XAUTOCLAIM`의 삭제 ID)은 그룹과 메시지 ID를 Error 로그에 남기고 경보한다. v1에서는 자동 대조나 재발행을 시작하지 않는다.
 
 ### 종료와 재시작
 
 1. 종료 신호를 받으면 Relay의 신규 선점과 모든 그룹의 신규 읽기를 함께 중단한다. 공통 실행기는 진행 중인 작업을 그룹별 유예 시간 안에 마무리하고 남은 작업을 취소한다. 유예 시간은 동시에 계산하며 호스트 종료 제한은 가장 긴 유예보다 길게 둔다.
 2. 결과를 확정하지 못한 메시지는 ACK하지 않는다. 재시작한 Relay는 발행 대기 행과 점유가 만료된 행을 같은 EventId로 발행한다. 이미 발행한 이벤트도 응답 유실로 다시 전달될 수 있다.
-3. 재시작한 소비자는 같은 그룹의 pending을 인계받고 `(source_event_id, consumer_group)`로 실행 상태를 확인한다. 유효한 점유는 기다리고 완료된 업무는 반복하지 않는다. Worker가 한 개여도 이 복구 절차가 필요하다.
+3. 재시작한 소비자는 같은 그룹의 pending을 인계받고 `(source_event_id, consumer_group)`로 실행 상태를 확인한다. 점유가 유효하면 해당 메시지의 ACK만 보류하고 다음 항목으로 진행한다. 완료된 업무는 반복하지 않는다.
 
 ## 7. 업무 복구의 전달 상태 조회
 
-TR-08과 FA-03이 새 EventId로 다시 요청하기 전에 확인할 Core 포트를 둔다(제안).
+TR-08과 FA-03은 새 요청이나 업무 상태 변경을 결정하기 전에 Core의 `IJobDeliveryStatusReader`로 전달 상태를 확인한다.
 
 ```csharp
 // (제안) Core/Abstractions/Messaging
@@ -298,47 +384,62 @@ public interface IJobDeliveryStatusReader
 | `InFlight` | `PUBLISHED`이고 담당 그룹 실행이 `PROCESSING`이거나, 아직 실행 이력이 없지만 발행 후 유예 시간 이내다. | 건너뛴다. |
 | `Succeeded` | 담당 그룹이 `SUCCEEDED`다. | 도메인 상태가 여전히 멈춰 있으면 새로 요청할 수 있다. |
 | `Quarantined` | 실행이 `FAILED`·`DEAD`이거나 Outbox 행이 `DEAD`다. | 건너뛴다. 수동 재시도 대상이다. |
-| `Suspected` | `PUBLISHED`인데 유예 시간이 지나도 실행 이력이 없다. | 건너뛰고 경보한다. v1에서는 Redis 유실 대조로 처리한다. |
+| `Suspected` | `PUBLISHED`이고 `published_at`부터 유예 시간이 지났지만 담당 그룹의 실행 이력이 없다. | 원본을 보존하고 [경보만 보낸다](#suspected-경보). |
 
 - 조회는 기존 인덱스로 충분하다. Outbox의 `idx_outbox_recovery`(`event_type, aggregate_public_id, occurred_at`)와 실행 이력의 `(source_event_id, consumer_group)` 유일 인덱스를 쓴다.
-- 담당 그룹은 `EventCatalog`의 경로로 정한다.
+- FA-03이 계획 누락을 확인할 때는 파일 PublicId로 `FileCreated`를 찾아 `file-analysis`의 이력을 확인한다. 전달 누락·시간 초과는 **분석 실행 PublicId**로 `FileAnalysisPlanned`를 찾고, 저장된 이벤트의 버전과 `payload.analysisType`에 [같은 라우팅 규칙](#분석-유형별-라우팅)을 적용한다. 따라서 `ReadLatestAsync`에 그룹 이름을 따로 넘길 필요가 없다.
+- E2가 격리되고 E3가 성공하면 검사만 `Quarantined`이고 메타데이터는 `Succeeded`다. 다른 그룹의 범위 밖 ACK는 성공 이력이 아니다. 같은 EventId에 계약 오류로 격리된 이력이 있으면 담당 그룹 추론이 달라도 새 이벤트로 우회하지 않는다.
+- 인프라 재전달은 기존 EventId와 담당 그룹의 JobId를 유지한다. 도메인 재시도는 새 실행과 새 `FileAnalysisPlanned`를 만들고 같은 유형의 그룹으로 보낸다. 후속 DLQ 수동 재시도는 기록된 실패 그룹만 대상으로 한다.
 - 재전달 트랜잭션에서 작업·분석 행을 잠근 뒤 호출한다. 그래야 두 복구 Worker가 같은 대상을 동시에 요청하지 않는다.
 - 예를 들어 TR-06이 업무 실패를 저장하고 끝난 작업은 `Succeeded`이므로 TR-08이 `Retry`할 수 있다. 처리 중 예외로 격리된 작업은 `Quarantined`이므로 건너뛴다.
-- `Suspected`를 원래 EventId로 다시 발행하는 방법(Outbox 행을 `PENDING`으로 되돌리는 등)은 Outbox 상태 전이를 바꾸므로 여기서 정하지 않는다.
-- 적용하려면 두 복구 유즈케이스의 재전달 분기와 `ITrashMaintenanceReader`·`IFileAnalysisMaintenanceReader` 계약을 고쳐야 한다. [TR-08](../use-cases/trash-use-cases.md#작업-재시도복구-tr-08)·[FA-03](../use-cases/file-analysis-use-cases.md#실행-복구-fa-03) 문서와 Core 테스트 명세를 먼저 고친다.
+- 구현할 때 [TR-08](../use-cases/trash-use-cases.md#작업-재시도복구-tr-08)·[FA-03](../use-cases/file-analysis-use-cases.md#실행-복구-fa-03)의 재전달 분기와 `ITrashMaintenanceReader`·`IFileAnalysisMaintenanceReader` 계약에 위 판정을 적용한다.
+
+### Suspected 경보
+
+**v1은 경보만 보낸다.** 실행 순서를 기다리는 메시지도 아직 실행 이력이 없을 수 있다. `Suspected`는 전달 상태를 조회할 때 계산하며, Outbox와 실행 이력에 새 상태를 저장하지 않는다.
+
+- 경보에 EventId, 담당 그룹, 발행 후 경과 시간을 남긴다. 같은 EventId·그룹에 대한 반복 경보는 제한한다. 미해결 원본은 보존 기간이 지나도 정리하지 않는다.
+- 원본은 `PUBLISHED`로 둔다. TR-08·FA-03은 이 건을 건너뛴다. Redis와 자동 대조하거나 같은 EventId로 재발행하지 않고, 새 EventId로 요청하거나 DLQ에 넣지도 않는다.
+- 늦게 도착한 이벤트는 평소처럼 처리한다. 이후 조회에서는 생긴 실행 이력으로 다시 판정한다. Relay의 발행 응답 유실 시 재시도, pending 인계, ACK 유실 복구는 그대로 동작한다.
 
 ## 8. 그룹별 설정
 
-활성 그룹은 `WorkerHost`에 명시적으로 등록한다. 첫 배포에서는 `notification`만 등록한다. `trash`와 `file-analysis`는 각 그룹의 처리기와 업무 포트가 준비되면 같은 호스트에 추가한다. 그룹을 지정하는 실행 옵션은 두지 않는다.
+활성 그룹은 `WorkerHost`에 명시적으로 등록한다. 현재는 `notification`만 실행한다. `trash`는 업무 포트가 준비되면 연결한다. 분석 기능은 계획·검사·메타데이터 세 그룹의 처리기와 포트를 함께 검증한 뒤 같은 호스트에서 활성화한다. 스캔 사용 여부는 FA-01이 계획할 때 적용한다. 스캔을 꺼도 기존 메시지 처리를 위해 그룹을 유지한다.
+
+현재 분석 소비자는 가동 전이므로 처음부터 분리된 그룹으로 시작한다. 기존 시험 환경에 `file-analysis`의 FA-02 실행 이력이 있다면 새 그룹을 `0-0`에서 시작하기 전에 이전 구독 구간과 미처리·격리 이력을 확인한다. 과거 이벤트는 [발행 당시 담당 그룹](../../contracts/events/README.md)에 귀속하고 새 그룹에서 중복 실행하지 않는다.
 
 공통 실행기는 활성 그룹의 `Workers:ConsumerGroups:{group}` 설정을 시작할 때 검증한다. 아래 시간은 제안값이며 P2-09·P3 시험 뒤 확정한다.
 
-| 설정 | `notification` | `trash` | `file-analysis` | 검증 |
-|---|---|---|---|---|
-| 실행 방식 | 한 트랜잭션 | 점유 | 점유 | 처리기 선언과 같아야 한다. |
-| lease | 없음 | 60초 | 60초 | heartbeat 간격의 3배 이상 |
-| heartbeat 간격 | 없음 | 20초 | 20초 | |
-| `XAUTOCLAIM` 최소 유휴 시간 | 30초 | 90초 | 90초 | 점유 그룹은 lease보다 길어야 한다. |
-| 그룹 내 동시 실행 수 | 1 | 1 | 1 | 초기 운영은 그룹당 한 건씩 처리한다. |
-| 종료 유예 | 10초 | 30초 | 30초 | Host 종료 제한보다 짧아야 한다. |
+| 그룹 | 실행 방식 | 동시 실행 수 | lease | heartbeat 간격 | 인계 최소 유휴 시간 | 종료 유예 |
+|---|---|---|---|---|---|---|
+| `notification` | 한 트랜잭션 | 1 | 없음 | 없음 | 30초 | 10초 |
+| `trash` | 점유 | 1 | 60초 | 20초 | 90초 | 30초 |
+| `file-analysis` | 점유 | 1 | 60초 | 20초 | 90초 | 30초 |
+| `malware-scan` | 점유 | 1 | 60초 | 20초 | 90초 | 30초 |
+| `metadata` | 점유 | 1 | 60초 | 20초 | 90초 | 30초 |
+
+실행 방식은 처리기 선언과 일치해야 한다. 점유 그룹의 lease는 heartbeat 간격의 3배 이상이고 `XAUTOCLAIM` 최소 유휴 시간보다 짧아야 한다. 각 그룹의 종료 유예는 호스트 종료 제한보다 짧게 둔다.
 
 [Trash 유즈케이스](../use-cases/trash-use-cases.md#추가로-정할-항목)가 Worker 설계로 넘긴 설정 중 lease 길이는 이 표로 정한다. TR-06의 도메인 lease도 60초로 둔다. batch 하나가 lease보다 충분히 짧게 끝나도록 batch 크기를 P2-09 시험에서 정한다. 최대 시도 수, 재시도 간격, TR-07·TR-08·TR-09의 주기는 이 문서의 범위가 아니다.
 
 ## 9. 관측
 
-로그 필드는 EventId, EventType, ConsumerGroup, JobId, Attempt, Stream 메시지 ID, CorrelationId(헤더), 결과, ErrorCode, FailureId다. 결과는 성공, 확정 실패, 일시 장애, 대기, 점유 상실, 중복, 범위 밖 중 하나다.
+로그 필드는 EventId, EventType, ConsumerGroup, JobId, Attempt, Stream 메시지 ID, CorrelationId(헤더), 결과, ErrorCode, FailureId다. 결과는 성공, 확정 실패, 일시 장애, `Deferred`, 점유 상실, 중복, 범위 밖 중 하나다. 중복 수신 시 유효한 점유로 ACK를 보류한 경우와 완료 이력을 보고 ACK한 경우를 구분한다. 실행 순서 대기는 처리 결과로 집계하지 않는다.
 
 | 지표 | 출처 |
 |---|---|
 | Worker 실행 여부, 재시작 횟수 | 프로세스 관리자 |
 | 발행 대기 건수, 가장 오래된 발행 가능 행의 지연 | [Relay 점검 SQL](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md#점검-sql) |
 | 그룹별 처리 결과 수, 처리 시간 | 실행기 |
+| 분석 유형별 대기 시간과 실행 시간 | `FileAnalysisPlanned`의 담당 그룹과 `analysisType`별 집계. 다른 그룹의 범위 밖 ACK는 제외 |
 | 그룹별 미확인 건수, 가장 오래된 유휴 시간 | `XPENDING` 요약 |
 | 그룹 지연(아직 읽지 않은 항목) | `XINFO GROUPS` |
-| 점유가 만료된 실행 수, 기준을 넘은 회차 | `worker_job_executions`의 `(status, heartbeat_at, id)` 인덱스 |
+| 점유가 만료된 실행 수 | `PROCESSING` 중 `lease_expires_at`이 PostgreSQL 현재 시각 이하인 행 |
+| 기준을 넘은 점유 회차 | 인계 시 `attempt` |
 | DLQ 기록 대기 건수와 최장 대기 시간 | `FAILED` 행, `(consumer_group, completed_at, id)` 인덱스 |
 | 미해결 격리 수 | `DEAD` 행 |
 | 식별 불가 항목, 카탈로그 밖 항목 | 실행기 |
+| 그룹별 `Suspected` 건수와 발행 후 최장 경과 시간 | TR-08·FA-03의 전달 상태 조회 결과 |
 
 Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별도로 경보한다. 그룹별로는 최초 격리, DLQ 기록 대기 정체, 점유 만료 증가, 기준을 넘은 회차(반복된 `Deferred`나 인계), 식별 불가 항목을 감시한다. 지표 이름과 대시보드는 P1-09·P4-03에서 정한다.
 
@@ -348,24 +449,27 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 |---|---|---|
 | 실행 구성 | API 1개와 `--worker` 1개. Worker에서 Relay와 알림 소비자를 함께 실행 | 같은 호스트에 그룹별 소비자 추가 |
 | Redis 소비 | `notification`만 실행 | 준비된 그룹마다 소비자 1개. API는 계속 그룹 없이 `XREAD` 사용 |
+| 파일 분석 | 카탈로그에 `file-analysis`만 지정, 소비자 미연결 | `file-analysis`가 계획과 스캔 중지를 처리하고 `malware-scan`과 `metadata`가 병렬 실행 |
 | 호스트 중단 영향 | Relay와 알림이 함께 중단되고 재시작 후 각자 복구 | 추가 그룹도 같은 방식으로 복구 |
 | 카탈로그에 없는 종류 | ACK | 보류와 경보, 2단계 배포 |
-| 처리 실패의 오류 코드 | 항상 `JOB_PROCESSING_FAILED` | 처리기 오류 코드 우선 |
+| 처리기 실패의 오류 코드 | `JOB_PROCESSING_FAILED` | 처리기 오류 코드 우선, 분류 불가 시 `JOB_PROCESSING_FAILED` |
 | 배치 중 예외 | 남은 항목 중단 | 항목별로 격리 |
-| 소비 포트 | `INotificationConsumer` | `IConsumerGroupRunner` |
+| 소비 포트 | `INotificationConsumer` | `IConsumerGroupRunner`. 실행 이력 쓰기는 Infrastructure 내부에서 처리 |
 | 알림 실행 이력 | 한 트랜잭션 방식 | 변경 없음 |
-| 스키마 | 현재 `worker_job_executions` | 변경 없음 |
+| 실행 이력 스키마 | `heartbeat_at`만 있고 점유 그룹 미가동 | `lease_expires_at`, 상태 제약과 만료 조회용 인덱스 추가 |
+| TR-06 점유자 | 그룹 미연결 | `{JobId:N}:{attempt}` |
+| 발행 후 실행 이력 부재 | 공통 전달 상태 조회 미연결 | 유예가 지나면 `Suspected`로 판단해 경보만 전송. 원본 보존 |
 
 ## 11. 구현 순서와 검증
 
 | 단계 | 내용 | 검증 |
 |---|---|---|
 | 1 (완료) | `--worker`와 `WorkerHost`에 기존 Relay와 알림 서비스를 함께 등록했다. | [실행 모드 단위 테스트](../../tests/CloudSharp.Api.Tests/Hosting/WorkerHostTests.cs)와 [두 프로세스 통합 테스트](../../tests/CloudSharp.Api.IntegrationTests/Realtime/EventStreamEndpointTests.Worker.cs) |
-| 2 | Core 계약(`IJobHandler`, `JobContext`, `JobOutcome`)과 `JobFailurePolicy` | Core 단위 테스트로 실패 분류를 검증한다. |
-| 3 | 공통 실행기, 실행 이력 저장소, DLQ 쓰기, 그룹 설정과 시작 검증. 알림을 한 트랜잭션 처리기로 옮긴다. | 기존 알림·SSE 통합 테스트를 통과한다. 설정 오류, 처리기 누락·중복이 있으면 시작하지 않는다. |
-| 4 | 점유 방식, heartbeat, 유휴 시간 갱신, 종료 처리. 같은 호스트에 테스트용 두 번째 그룹을 등록한다. | 아래 그룹별 독립 처리와 복구 검증을 통과한다. |
-| 5 | `IJobDeliveryStatusReader`, TR-08·FA-03 수정 | 상태별 재요청 여부 |
-| 6 | `trash`·`file-analysis` 처리기와 업무 포트를 연결한다. | P2-09·P3에서 활성 그룹이 늘어도 Worker가 하나이고 그룹별 결과가 독립적인지 확인한다. |
+| 2 | Core 계약(`IJobHandler`, `JobContext`, `JobOutcome`, `IConsumerGroupRunner`), `JobFailurePolicy`, `EventCatalog`의 유형별 라우팅 | Core 단위 테스트로 분석 유형별 단일 배정과 오류 코드 선택·실패 분류를 검증한다. |
+| 3 | 공통 실행기, Infrastructure 내부 `JobExecutionStore`, DLQ 쓰기, 그룹 설정과 시작 검증. 알림을 한 트랜잭션 처리기로 옮긴다. | 기존 알림·SSE 통합 테스트를 통과한다. 설정 오류, 처리기 누락·중복이 있으면 시작하지 않는다. 미등록 이벤트는 보류한다. |
+| 4 | 실행 이력에 만료 열·제약·인덱스를 적용한 뒤 점유, heartbeat, 유휴 시간 갱신과 종료 처리를 구현한다. 같은 호스트에 테스트용 두 번째 그룹을 등록한다. | 기존 알림 이력과 호환되고, 아래 점유 만료·인계 검증을 통과한다. |
+| 5 | `IJobDeliveryStatusReader`, TR-08·FA-03의 전달 상태 조회와 경보 | 담당 그룹별로 판정한다. 격리 건을 우회하지 않고 `Suspected`는 원본 보존과 경보만 확인한다. |
+| 6 | `trash`와 분석 세 그룹의 처리기·업무 포트를 연결하고 FA-02의 유형 대조를 적용한다. | Worker 한 개에서 [같은 파일의 병렬 실행](#같은-파일의-병렬-실행-검증)을 확인한다. |
 
 ### 두 프로세스 검증
 
@@ -375,35 +479,41 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 
 ### 그룹별 독립 처리와 복구
 
-4단계에서는 테스트용 구독 정보로 두 그룹에 같은 이벤트를 배정해 [ADR 6단계](outbox-worker.md#구현-순서와-검증-기준)를 검증한다. 운영 `EventCatalog`의 단일 그룹 매핑은 유지한다.
+4단계에서는 테스트용 구독 정보로 두 그룹에 같은 이벤트를 배정해 [ADR 6단계](outbox-worker.md#구현-순서와-검증-기준)를 검증한다. 실제 분석에서는 유형별로 서로 다른 이벤트를 처리하므로 아래 병렬 실행 검증을 별도로 수행한다.
 
 [Worker 통합 테스트](../../tests/CloudSharp.Worker.IntegrationTests/)에서 PostgreSQL과 Redis로 다음을 확인한다.
 
 - 같은 호스트의 두 그룹이 독립적으로 실행된다. 한 그룹에서 장시간 작업하거나 실패를 격리하는 동안 다른 그룹은 다음 메시지까지 처리하고 ACK한다.
+- 동시 실행 한도가 1인 그룹에서 A 실행 중 B는 순서를 기다린다. B의 실행 이력은 아직 없고, A가 끝나면 B를 실행한다.
+- 이전 회차의 점유가 유효한 A의 중복 메시지와 별도 작업 B를 차례로 받으면 A의 처리기 호출과 회차 증가 없이 B가 먼저 완료·ACK된다. A의 중복 메시지만 pending에 남는다.
 - 종료 요청 직후 신규 선점과 읽기가 멈춘다. 유예 시간 안에 완료하지 못한 항목은 재시작한 단일 Worker가 인계한다.
 - 같은 EventId가 두 번 발행돼도 그룹별 실행 이력은 하나이고, 처리기는 동시에 한 곳에서만 실행된다.
 - 업무를 커밋한 뒤 `SUCCEEDED` 기록 전에 중단하면 다음 회차가 인계하고, 업무 결과는 한 번만 반영된다.
-- lease보다 오래 걸리는 처리기의 메시지를 다른 Worker가 가져가지 않는다.
-- 점유를 잃은 회차의 성공·실패 확정과 도메인 쓰기가 거절된다.
+- 한 트랜잭션 방식의 알림 이력과 완료된 실행의 `lease_expires_at`은 NULL이다. 점유 중에는 heartbeat와 만료 시각이 함께 갱신되며 그룹 설정 변경이 기존 회차의 점유 기간을 바꾸지 않는다.
+- PostgreSQL 시각이 만료 시각에 도달하면 이전 회차의 갱신과 성공·실패 확정은 거절되고 ACK하지 않는다. 동시에 인계를 시도해도 하나만 회차를 올린다.
+- 같은 인스턴스가 인계해도 TR-06의 `WorkerId`가 달라진다. 새 회차가 도메인 점유를 얻은 뒤 이전 회차의 저장은 거절된다.
+- 확정 실패 시 실행 이력과 DLQ에 같은 처리기 오류 코드가 남는다. 코드가 없거나 허용되지 않으면 `JOB_PROCESSING_FAILED`로 기록한다. 일시 장애는 격리하지 않는다.
 - `FAILED` 커밋 뒤 DLQ 쓰기 전, 또는 DLQ 쓰기 뒤 `DEAD` 확정 전에 중단해도 같은 FailureId로 끝나고 처리기를 다시 부르지 않는다.
-- 식별 불가 항목과 카탈로그 밖 항목은 ACK하지 않고, 같은 배치의 다른 항목은 처리된다.
+- 식별 불가 항목과 카탈로그 밖 항목만 ACK를 보류하고 같은 배치의 다른 항목과 신규 항목을 처리한다. 카탈로그 갱신 후 재수신하면 담당 그룹은 처리하고 나머지는 ACK한다.
 - `Deferred`는 ACK하지 않고, lease가 만료된 뒤 인계되어 끝난다.
 - 복구 유즈케이스는 `Unpublished`·`InFlight`·`Quarantined`·`Suspected`에서 새 이벤트를 만들지 않는다.
+- 발행 후 실행 이력이 없으면 유예 시간 이내에는 `InFlight`, 이후에는 `Suspected`다. 후자는 경보만 발생하고 원본은 `PUBLISHED`로 보존된다. Redis 자동 대조·재발행과 업무 상태 변경이 없고, 이후 처리가 완료되면 `Succeeded`로 조회된다.
 
-## 정할 것
+### 같은 파일의 병렬 실행 검증
 
-1. **처리 실패의 오류 코드:** 처리기 오류 코드 우선(제안) / `JOB_PROCESSING_FAILED`를 유지하고 원인은 `result_json`에 둔다.
-2. **카탈로그에 없는 종류:** 보류와 2단계 배포(제안) / 지금처럼 ACK한다.
-3. **TR-06 `WorkerId`:** `{JobId}:{attempt}`(제안) / Worker 인스턴스 이름
-4. **점유 만료 계산:** `heartbeat_at`에 그룹 lease를 더한다(제안, 스키마 변경 없음) / Relay의 `locked_until`처럼 `lease_expires_at` 열을 추가한다.
-5. **`Suspected` 전달의 복구:** v1은 경보만 한다(제안) / 같은 EventId로 재발행하는 경로를 Outbox 상태 전이에 더한다.
-6. **Core 계약 범위:** 실행 이력 저장소를 Infrastructure 내부에 둔다(제안) / `.llm`대로 `IJobExecutionRepository`를 Core 포트로 둔다.
+PostgreSQL과 Redis를 사용하고 `--worker` 프로세스는 하나만 띄운다. 검사기와 메타데이터 추출기에는 테스트가 시작을 관찰하고 완료를 허용할 수 있는 대역을 연결한다.
 
-## 확정 후 반영할 문서
+1. `FileCreated`를 중복 전달해도 검사와 메타데이터 실행은 한 건씩만 생긴다. 두 작업의 분석 PublicId와 EventId가 다르고, 각 이벤트의 실행 이력은 담당 그룹에만 한 건 있어야 한다.
+2. **두 실행기가 모두 시작될 때까지 어느 쪽도 완료시키지 않는다.** 제한 시간 안에 두 시작 신호를 받아야 한다. 검사부터 끝내는 경우와 추출부터 끝내는 경우 모두 먼저 끝낸 쪽이 독립적으로 커밋하고 ACK하는지 확인한다. 두 결과와 파일 판정·태그가 모두 남아야 한다.
+3. 검사 작업을 DLQ에 격리해도 메타데이터와 필요한 썸네일은 완료된다. 반대 방향도 검증한다. Worker 재시작과 중복 발행 후에도 성공한 작업은 반복되지 않으며 FA-03은 격리를 우회하지 않는다.
+4. 스캔이 꺼져 있으면 메타데이터만 계획된다. 검사 도중 스캔을 끄면 FA-04가 해당 검사를 취소하고 늦은 검사 결과는 버린다. 메타데이터 작업은 계속된다.
+5. 분석 유형 누락·미지원, 저장된 유형과의 불일치는 실행기 호출 없이 한 그룹만 격리한다. 잘못된 유형 매핑이나 처리기 중복 등록은 시작 검증에서 거부한다.
 
-- [Outbox와 Worker 설계](outbox-worker.md)의 운영 구성, 그룹별 실행 상태, 장애별 동작과 업무 복구 시 전달 상태 조회
-- [Worker Job 도메인](../../.llm/domains/worker-job.md): Core 계약과 실행 방식
-- [소비자 그룹](../events/consumer-groups.md)의 단일 Worker 구성과 그룹별 실행 방식
-- [이벤트 계약](../../contracts/events/README.md): 카탈로그 밖 종류의 처리, DLQ `errorCode`
-- [Trash 유즈케이스](../use-cases/trash-use-cases.md)의 TR-06 Worker 설정과 TR-08, [FileAnalysis 유즈케이스](../use-cases/file-analysis-use-cases.md)의 FA-03
+## 구현 단계에서 맞출 문서
+
+- [Worker Job 도메인](../../.llm/domains/worker-job.md)의 Core 계약과 Infrastructure 내부 실행 이력 저장소의 역할
+- [실행 이력 스키마](../../.llm/database/integration-operations.md#worker_job_executions)의 만료 시각·상태 제약·인덱스와 마이그레이션
+- [소비자 그룹](../events/consumer-groups.md)과 [파일 분석 이벤트](../events/file-analysis-events.md)의 검사·메타데이터 구독 배정
+- [이벤트 계약](../../contracts/events/README.md)의 `FileAnalysisPlanned` 소비자, DLQ 예시의 실패 그룹, 카탈로그 밖 종류의 처리와 오류 코드
+- [Trash 유즈케이스](../use-cases/trash-use-cases.md)와 [FileAnalysis 유즈케이스](../use-cases/file-analysis-use-cases.md)의 복구 주기와 유예 시간 등 Worker 설정
 - [Worker 실행](../../src/CloudSharp.Api/Workers/README.md)의 전환 절차와 [Redis 소비 규칙](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/README.md), [Compose](../../deploy/compose/README.md)와 [systemd](../../deploy/systemd/README.md)의 실행 명령
