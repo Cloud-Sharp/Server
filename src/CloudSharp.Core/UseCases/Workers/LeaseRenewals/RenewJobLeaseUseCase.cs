@@ -1,3 +1,5 @@
+using CloudSharp.Core.Abstractions.Persistence.Workers;
+using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Workers.Dtos;
 using FluentResults;
@@ -6,6 +8,19 @@ namespace CloudSharp.Core.UseCases.Workers.LeaseRenewals;
 
 public sealed class RenewJobLeaseUseCase : IUseCase<RenewJobLeaseCommand, RenewJobLeaseResultDto>
 {
+    private IJobExecutionRepository JobExecutions { get; } = null!;
+    private ITransactionExecutor TransactionExecutor { get; } = null!;
+
+    public RenewJobLeaseUseCase() { }
+
+    internal RenewJobLeaseUseCase(
+        IJobExecutionRepository jobExecutions,
+        ITransactionExecutor transactionExecutor)
+    {
+        JobExecutions = jobExecutions;
+        TransactionExecutor = transactionExecutor;
+    }
+
     public Task<Result<RenewJobLeaseResultDto>> ExecuteAsync(
         RenewJobLeaseCommand command, CancellationToken cancellationToken = default)
     {

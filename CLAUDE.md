@@ -8,6 +8,17 @@ This is the **CloudSharp Production v1 backend** — a fresh rebuild (`apps/back
 
 Do **not** copy from any prior `apps/backend` demo. The design docs explicitly forbid it; that code is reference-only for failure patterns.
 
+## Tool Usage Preferences
+
+- Prefer dedicated tools (Read, Edit, Grep, Glob) over
+  shell commands when practical.
+- Avoid unnecessary `cd` commands. Prefer relative paths
+  from the current working directory.
+- Avoid chaining `cd` with other commands using `&&`
+  unless necessary.
+- Use shell commands freely when they are more efficient
+  or appropriate for the task.
+
 ## Build & run
 
 ```bash

@@ -47,46 +47,71 @@ public sealed class WorkerJobCommandTests
     [Test]
     public async Task ExecuteAsync_ShouldRejectInvalidDeliveryReferences()
     {
+        var harness = new WorkerJobTestHarness();
         var command = new ExecuteWorkerJobCommand(" ", new string('x', 101), "", null, null, null);
 
-        AssertFields(await new ExecuteWorkerJobUseCase().ExecuteAsync(command),
+        AssertFields(await harness.ExecuteWorkerJob.ExecuteAsync(command),
             "ConsumerGroup", "ConsumerName", "SourceMessageId");
+        harness.AssertNoDependencyCalls();
     }
 
     [Test]
     public async Task ExecuteAsync_ShouldRejectInvalidNotificationSources()
     {
-        var useCase = new ProjectNotificationsUseCase();
-        AssertFields(await useCase.ExecuteAsync(new ProjectNotificationsCommand(null!)), "Source");
-        AssertFields(await useCase.ExecuteAsync(new ProjectNotificationsCommand(Source with { EventVersion = 2 })), "Source");
-        AssertFields(await useCase.ExecuteAsync(new ProjectNotificationsCommand(Source with { EventType = "FileCreated" })),
-            "Source");
+        var harness = new WorkerJobTestHarness();
+        AssertFields(await harness.ProjectNotifications.ExecuteAsync(new ProjectNotificationsCommand(null!)), "Source");
+        AssertFields(await harness.ProjectNotifications.ExecuteAsync(
+            new ProjectNotificationsCommand(Source with { EventVersion = 2 })), "Source");
+        AssertFields(await harness.ProjectNotifications.ExecuteAsync(
+            new ProjectNotificationsCommand(Source with { EventType = "FileCreated" })), "Source");
+        harness.AssertNoDependencyCalls();
     }
 
     [Test]
     public async Task ExecuteAsync_ShouldRejectInvalidLease()
     {
-        AssertFields(await new RenewJobLeaseUseCase().ExecuteAsync(new RenewJobLeaseCommand(default)),
+        var harness = new WorkerJobTestHarness();
+        AssertFields(await harness.RenewJobLease.ExecuteAsync(new RenewJobLeaseCommand(default)),
             "Lease.JobId", "Lease.Attempt", "Lease.Duration");
+        harness.AssertNoDependencyCalls();
     }
 
     [Test]
     public async Task ExecuteAsync_ShouldRejectInvalidDeadLetterReceipt()
     {
+        var harness = new WorkerJobTestHarness();
         var command = new ConfirmJobDeadLetterCommand(default, Guid.Empty, 0, Guid.Empty, " ");
 
-        AssertFields(await new ConfirmJobDeadLetterUseCase().ExecuteAsync(command),
+        AssertFields(await harness.ConfirmJobDeadLetter.ExecuteAsync(command),
             "Key.SourceEventId", "Key.ConsumerGroup", "JobId", "Attempt", "FailureId", "DlqMessageId");
+        harness.AssertNoDependencyCalls();
     }
 
     [Test]
     public void ExecuteAsync_ShouldGuardNullAndCancellationBeforeValidation()
     {
-        var useCase = new ExecuteWorkerJobUseCase();
-        Assert.That(async () => await useCase.ExecuteAsync(null!), Throws.ArgumentNullException);
-        Assert.That(async () => await useCase.ExecuteAsync(
-            new ExecuteWorkerJobCommand("", "", "", null, null, null), new CancellationToken(true)),
+        var harness = new WorkerJobTestHarness();
+        Assert.That(async () => await harness.ExecuteWorkerJob.ExecuteAsync(null!), Throws.ArgumentNullException);
+        Assert.That(async () => await harness.ProjectNotifications.ExecuteAsync(null!), Throws.ArgumentNullException);
+        Assert.That(async () => await harness.RenewJobLease.ExecuteAsync(null!), Throws.ArgumentNullException);
+        Assert.That(async () => await harness.ConfirmJobDeadLetter.ExecuteAsync(null!), Throws.ArgumentNullException);
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.That(async () => await harness.ExecuteWorkerJob.ExecuteAsync(
+            new ExecuteWorkerJobCommand("", "", "", null, null, null), cancelled.Token),
             Throws.InstanceOf<OperationCanceledException>());
+        Assert.That(async () => await harness.ProjectNotifications.ExecuteAsync(
+            new ProjectNotificationsCommand(null!), cancelled.Token),
+            Throws.InstanceOf<OperationCanceledException>());
+        Assert.That(async () => await harness.RenewJobLease.ExecuteAsync(
+            new RenewJobLeaseCommand(default), cancelled.Token),
+            Throws.InstanceOf<OperationCanceledException>());
+        Assert.That(async () => await harness.ConfirmJobDeadLetter.ExecuteAsync(
+            new ConfirmJobDeadLetterCommand(default, Guid.Empty, 0, Guid.Empty, " "), cancelled.Token),
+            Throws.InstanceOf<OperationCanceledException>());
+
+        harness.AssertNoDependencyCalls();
     }
 
     private static void AssertFields<T>(Result<T> result, params string[] fields)
