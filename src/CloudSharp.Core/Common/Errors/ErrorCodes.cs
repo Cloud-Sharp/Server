@@ -16,6 +16,15 @@ public static class ErrorCodes
         public const string ResourceNotFound = "RESOURCE_NOT_FOUND";
     }
 
+    public static class Job
+    {
+        public const string SchemaUnsupported = "JOB_SCHEMA_UNSUPPORTED";
+        public const string HandlerNotFound = "JOB_HANDLER_NOT_FOUND";
+        public const string ProcessingFailed = "JOB_PROCESSING_FAILED";
+        public const string LeaseLost = "JOB_LEASE_LOST";
+        public const string Duplicate = "JOB_DUPLICATE";
+    }
+
     public static class ShareLink
     {
         public const string PublicIdInvalid = "SHARE_PUBLIC_ID_INVALID";

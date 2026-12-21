@@ -4,14 +4,16 @@
 
 ## 유즈케이스 목록
 
+**현재 구현 범위** — WK-01~04는 명령 검증, 결과 DTO와 [DI 등록](../../src/CloudSharp.Api/DependencyInjection/WorkerJobServiceCollectionExtensions.cs)까지 작성했다. 유효한 입력은 `NotImplementedException`에 도달한다. 아래 처리 절차는 후속 구현 기준이다. 기존 알림 소비자가 이 골격을 호출하지 않는다.
+
 행위자는 시스템이다. HTTP 엔드포인트는 없다. 네 작업 모두 Core의 [IUseCase](../../src/CloudSharp.Core/UseCases/IUseCase.cs)를 구현한다. 아래 결과 DTO는 `Task<Result<T>>`의 성공 값이다. 입력과 검증기는 기능별 폴더에, 결과는 해당 `Dtos`에 둔다.
 
-| ID | 작업과 진입점 | 명령 | 결과 |
-|---|---|---|---|
-| WK-01 | [담당 작업 실행](#담당-작업-실행-wk-01) · `ExecuteWorkerJobUseCase` | `ExecuteWorkerJobCommand` — 수신한 항목 한 건 | `ExecuteWorkerJobResultDto` — `Ack`, `Hold`, `WriteDeadLetter` |
-| WK-02 | [영속 알림 등록](#영속-알림-등록-wk-02) · `ProjectNotificationsUseCase` | `ProjectNotificationsCommand(StreamEvent Source)` | `ProjectNotificationsResultDto` — 등록할 알림이 없어도 성공 |
-| WK-03 | [점유 갱신](#점유-갱신-wk-03) · `RenewJobLeaseUseCase` | `RenewJobLeaseCommand(JobLease Lease)` | `RenewJobLeaseResultDto` — `Renewed` 또는 `LeaseLost` |
-| WK-04 | [격리 완료](#격리-완료-wk-04) · `ConfirmJobDeadLetterUseCase` | `ConfirmJobDeadLetterCommand` — 실행 키, JobId·회차·FailureId, 전송이 확인된 DLQ ID | `ConfirmJobDeadLetterResultDto` — `Ack` 또는 `Hold` |
+| ID    | 작업과 진입점                                                     | 명령                                                                       | 결과                                                             |
+| ----- | ----------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| WK-01 | [담당 작업 실행](#담당-작업-실행-wk-01) · `ExecuteWorkerJobUseCase`     | `ExecuteWorkerJobCommand` — 수신한 항목 한 건                                   | `ExecuteWorkerJobResultDto` — `Ack`, `Hold`, `WriteDeadLetter` |
+| WK-02 | [영속 알림 등록](#영속-알림-등록-wk-02) · `ProjectNotificationsUseCase` | `ProjectNotificationsCommand(StreamEvent Source)`                        | `ProjectNotificationsResultDto` — 등록할 알림이 없어도 성공               |
+| WK-03 | [점유 갱신](#점유-갱신-wk-03) · `RenewJobLeaseUseCase`              | `RenewJobLeaseCommand(JobLease Lease)`                                   | `RenewJobLeaseResultDto` — `Renewed` 또는 `LeaseLost`            |
+| WK-04 | [격리 완료](#격리-완료-wk-04) · `ConfirmJobDeadLetterUseCase`       | `ConfirmJobDeadLetterCommand` — 실행 키, JobId·회차·FailureId, 전송이 확인된 DLQ ID | `ConfirmJobDeadLetterResultDto` — `Ack` 또는 `Hold`              |
 
 WK-01·03·04는 Core의 `IJobExecutionRepository`와 `ITransactionExecutor`를 사용한다. WK-01은 알림 저장 시 `IUnitOfWork`도 쓴다. 업무 호출은 [TR-06·FA-01·02·04](#업무별-호출), 주기 복구는 [TR-08·FA-03](#업무-복구-tr-08fa-03)이 맡는다.
 
@@ -33,7 +35,7 @@ public sealed record ExecuteWorkerJobCommand(
 | `Hold(reason)` | 해당 항목을 미확인 상태로 둔다. 식별 불가·미등록은 경보한다. 가용성 장애는 해당 그룹이 대기 후 재시도한다. |
 | `WriteDeadLetter(failure)` | 저장된 실패 정보와 해당 이벤트 원문을 [DLQ](../../contracts/events/README.md#dlq-메시지)에 쓴 뒤 WK-04를 호출한다. WK-04가 `Ack`를 반환할 때만 ACK한다. |
 
-`Result.Fail`, 취소, 커밋 결과 불명 또는 DLQ 전송 미확인 시에도 ACK를 보류한다. 어댑터는 이력을 직접 읽거나 업무 처리기를 호출하지 않는다.
+WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류로 `Result.Fail`을 반환하고 `Hold`나 처리기 실패로 바꾸지 않는다. 실행기는 `Result.Fail`, 취소, 커밋 결과 불명 또는 DLQ 전송 미확인 시에도 ACK를 보류한다. 오류가 `DEPENDENCY_UNAVAILABLE`이면 `Hold(DependencyUnavailable)`처럼 해당 그룹이 대기 후 재시도한다. 어댑터는 이력을 직접 읽거나 업무 처리기를 호출하지 않는다.
 
 ## 담당 작업 실행 (WK-01)
 
@@ -42,7 +44,7 @@ public sealed record ExecuteWorkerJobCommand(
 3. 신규 또는 인계 가능한 건은 아래 실행 방식에 맞춰 실행권을 확보한다. `JobContext`는 확보한 JobId·회차·그룹·소비자 이름·원본 EventId로 만든다.
 4. 격리 담당으로 배정된 메시지는 처리기 없이 `JOB_SCHEMA_UNSUPPORTED`로 확정한다. 나머지는 `(그룹, 이벤트 종류)`로 처리기를 찾고 계약을 검사한다. 처리기 누락은 `JOB_HANDLER_NOT_FOUND`, 본문·버전·이름·EventId·payload 불일치는 `JOB_SCHEMA_UNSUPPORTED`다.
 5. 계약을 통과한 경우에만 `IJobHandler.HandleAsync(context, message, ct)`를 호출한다. [실패 정책](../policies/worker-job-policies.md#실패와-연기)이 처리기의 `Result<JobOutcome>`과 예외를 분류한다. `Succeeded`·`Failed`·`Transient`·`Deferred`는 저장 전의 내부 판단이다.
-6. `WorkerJobExecution`으로 허용된 상태 전이를 만들고, 성공 또는 확정 실패를 저장한다. **커밋을 확인한 뒤에만** `Ack` 또는 `WriteDeadLetter`를 반환한다. 이력 저장 오류는 처리기 실패로 바꾸지 않는다.
+6. `WorkerJobExecution`으로 허용된 상태 전이를 만들고, 성공 또는 확정 실패를 저장한다. **커밋을 확인한 뒤에만** `Ack` 또는 `WriteDeadLetter`를 반환한다. 이력 조회·저장 오류와 커밋 실패는 처리기 실패나 `Hold`로 바꾸지 않고 같은 오류로 반환한다.
 
 ### 알림 트랜잭션
 
@@ -55,7 +57,7 @@ public sealed record ExecuteWorkerJobCommand(
 - 짧은 트랜잭션에서 RP-58 `ReadAsync` → 정책 판정 → RP-60 `TryAcquireAsync` 순서로 실행한다. 등록·인계 경쟁으로 `null`이면 다시 읽어 2단계를 적용한다. 다시 점유가 필요하면 이번 수신은 `Hold`로 끝내고 다음 전달에서 시도한다. **자신이 점유를 커밋한 경우에만** 업무를 시작한다.
 - WK-01은 `IJobHeartbeat`로 갱신을 시작하고 점유 상실과 호스트 종료를 반영하는 취소 토큰을 처리기에 전달한다. TR-06·FA-01·02·04는 자체 트랜잭션을 연다. 업무 전체를 감싸는 트랜잭션은 없다.
 - 처리 종료 시 새 갱신을 중지하고 진행 중인 WK-03이 끝날 때까지 기다린다. 점유 상실·갱신 결과 불명·일시 장애·`Deferred`이면 RP-62를 호출하지 않고 `Hold`로 끝낸다.
-- 그 외에는 새 트랜잭션에서 RP-62를 호출한다. 갱신 0행이면 늦은 결과를 버리고 `Hold`를 반환한다. 업무 커밋 직후 중단됐다면 다음 회차가 같은 JobId로 업무 상태를 다시 확인한다.
+- 그 외에는 새 트랜잭션에서 RP-58로 최신 이력과 DB 시각을 다시 읽는다. 별도 scope에서 WK-03이 연장한 만료 시각을 반영하되 **최초에 확보한 JobId·회차**로 성공·실패 전이를 검사한다. 다른 회차이거나 점유가 만료됐으면 결과를 버린다. RP-62도 같은 조건으로 갱신하고 0행이면 `Hold`를 반환한다. 업무 커밋 직후 중단됐다면 다음 회차가 같은 JobId로 업무 상태를 다시 확인한다.
 
 ## 영속 알림 등록 (WK-02)
 
@@ -75,7 +77,7 @@ public sealed record ExecuteWorkerJobCommand(
 
 1. WK-01은 커밋된 실패의 실행 키·JobId·회차·FailureId·실패 시각·코드·최초 실패 수신 ID를 반환한다. `DeadLetterWriter`는 DB 트랜잭션 밖에서 원문과 함께 전송한다. 전송을 확인한 경우에만 실행기가 DLQ ID를 더해 WK-04를 호출한다.
 2. WK-04는 RP-58로 읽은 JobId·회차·FailureId를 명령과 비교한다. 동일 실패가 이미 `DEAD`이면 `Ack`다. 같은 `FAILED`라면 `WorkerJobExecution`의 전이 검사를 거쳐 RP-63을 호출하고 커밋한 뒤 `Ack`를 반환한다.
-3. RP-63이 0행이면 RP-58로 재조회한다. 같은 실패가 `DEAD`인 경우에만 `Ack`다. 이력이 없거나 다른 회차·실패라면 `Hold`와 경보로 끝낸다. 기존 DLQ ID를 덮어쓰지 않는다.
+3. RP-63이 0행이면 RP-58로 재조회한다. 같은 실패가 `DEAD`인 경우에만 `Ack`다. 이력이 없거나 다른 회차·실패라면 `Hold`와 경보로 끝낸다. 기존 DLQ ID를 덮어쓰지 않는다. RP-58·63의 오류와 커밋 실패는 0행이나 `Hold`로 바꾸지 않고 같은 오류로 반환한다.
 
 전송과 `DEAD` 커밋 사이에 중단되면 같은 FailureId의 DLQ 항목이 여러 개 생길 수 있다. 재수신한 WK-01은 `FAILED`에서 격리만 이어가고 `DEAD`에서는 ACK만 지시한다.
 
@@ -109,9 +111,9 @@ public sealed record ExecuteWorkerJobCommand(
 
 Core에서는 저장소·트랜잭션·처리기·heartbeat 대역으로 호출 순서와 결과를 확인한다. 실제 잠금·저장 경합은 [저장소 검증](../repositories/worker-job-repositories.md#검증-기준)에서, Redis 전송·ACK는 [Worker 통합 테스트](../adr/consumer-group-execution.md#그룹별-독립-처리와-복구)에서 확인한다.
 
-- WK-01은 범위 밖에서 이력 조회 0회, 기존 완료·격리 대기·유효한 점유·점유 경쟁 패배·계약 위반에서 업무 호출 0회다. 신규·인계 성공 때만 확정된 회차로 업무를 호출한다.
+- WK-01은 범위 밖에서 이력 조회 0회, 기존 완료·격리 대기·유효한 점유·점유 경쟁 패배·계약 위반에서 업무 호출 0회다. 신규·인계 성공 때만 확정된 회차로 업무를 호출한다. 이력 저장 오류는 같은 오류로 반환하고 `FAILED`로 확정하지 않는다.
 - WK-02는 수신자 없음, 등록 성공, 등록 실패를 구분한다. 롤백과 실패 재등록 사이 다른 실행이 성공하면 해당 성공 이력을 보존한다.
 - WK-03이 점유 상실을 통지한 직후 처리기가 성공을 반환해도 RP-62와 DLQ·ACK를 모두 생략한다. RP-62 자체가 0행인 경우도 같다.
-- WK-04는 같은 실패의 중복 확인, 다른 FailureId, 조건부 쓰기 0행, 커밋 결과 불명을 구분한다. 확인되지 않은 실패에는 ACK를 허용하지 않는다.
+- WK-04는 같은 실패의 중복 확인, 다른 FailureId, 조건부 쓰기 0행, 저장 오류·커밋 실패를 구분한다. 저장 오류와 커밋 실패는 같은 오류로 반환하고, 확인되지 않은 실패에는 ACK를 허용하지 않는다.
 - 업무 실패를 저장한 TR-06과 처리가 중단된 TR-06을 구분한다. 전자는 ACK 후 업무 복구 대상이고, 후자는 ACK를 보류한다.
 - TR-08·FA-03은 전달 상태 여섯 가지와 조회 실패를 각각 검증한다. 격리·유실 의심 건에는 새 이벤트, 시간 초과 전이, 재계획이 모두 없어야 한다.

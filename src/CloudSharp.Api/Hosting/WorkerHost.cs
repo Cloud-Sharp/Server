@@ -1,3 +1,4 @@
+using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Workers;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Infrastructure.Auth.Sessions;
@@ -40,6 +41,7 @@ internal static class WorkerHost
         if (mode is Combined or NotificationOnly)
         {
             builder.Services.AddEventConsumers();
+            builder.Services.AddWorkerJobServices();
             builder.Services.AddHostedService<NotificationWorker>();
         }
 

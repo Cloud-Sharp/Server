@@ -1,10 +1,10 @@
 # Worker Job 처리 정책
 
-**설계안.** [Worker 유즈케이스](../use-cases/worker-job-use-cases.md)가 호출할 판단 규칙이다. Core가 입력값으로 결과를 정하고, [저장소](../repositories/worker-job-repositories.md)가 갱신 시점의 점유 조건을 검사한다. Redis 명령, DB 조회, 운영 경보 전송은 실행기와 어댑터가 맡는다.
+**설계안.** [WK-01·03·04](../use-cases/worker-job-use-cases.md)는 [저장소](../repositories/worker-job-repositories.md)에서 읽은 상태와 DB 시각을 Core 정책에 전달한다. 정책은 다음 행동을 고르고, `WorkerJobExecution`이 전이 조건을 검사한다. PostgreSQL은 쓰기 시점에 같은 행과 점유 조건을 다시 검사한다.
 
 ## 담당 그룹
 
-`EventCatalog.AssignJob(eventType, message)`는 이벤트 이름, 발행 버전과 `payload.analysisType`으로 담당을 결정한다. 모든 그룹과 RP-64가 같은 규칙을 쓴다. 그룹의 활성 여부나 현재 스캔 설정은 배정에 영향을 주지 않는다.
+`EventCatalog.AssignJob(eventType, message)`는 이벤트 이름, 발행 버전과 `payload.analysisType`으로 담당을 결정한다. WK-01과 RP-64 조회 결과를 사용하는 복구 정책이 같은 규칙을 쓴다. 그룹의 활성 여부나 현재 스캔 설정은 배정에 영향을 주지 않는다.
 
 | 입력 | 판정 | 수신한 그룹의 행동 |
 |---|---|---|
@@ -22,17 +22,26 @@
 
 ## 실행과 중복
 
-| 상황 | 처리 | ACK |
-|---|---|---|
-| 그룹의 실행 자리 1개가 사용 중 | 다음 항목은 실행 순서를 기다린다. 아직 이력을 만들지 않는다. | 아직 판정하지 않음 |
-| 같은 EventId·그룹의 이력 없음 | 알림은 잠금 안에서, 점유 그룹은 신규 등록 후 실행한다. | 결과 확정 뒤 |
-| `PROCESSING`이며 `lease_expires_at > DB 시각` | 이번 중복 메시지만 건너뛰고 회차를 유지한다. | 보류 |
-| `PROCESSING`이며 `lease_expires_at <= DB 시각` | RP-60에서 인계에 성공한 한 호출만 같은 JobId, 다음 회차로 실행한다. | 결과 확정 뒤 |
-| `SUCCEEDED`·`DEAD` | 업무·DLQ 전송을 반복하지 않는다. | 즉시 |
-| `FAILED` | 기존 FailureId로 DLQ 기록부터 재개한다. | `DEAD` 확인 뒤 |
-| 갱신·확정 시 점유 상실 | `JOB_LEASE_LOST`로 기록하고 처리기를 취소한다. 늦은 결과는 폐기한다. | 보류 |
+`JobExecutionPolicy`는 WK-01이 조회한 `WorkerJobExecution?`, 조회 시각과 실행 방식을 입력으로 받는다. 그룹의 동시 실행 한도는 수신 루프가 관리한다.
 
-점유 상실은 처리기 예외 분류보다 우선한다. 같은 파일이라도 분석 이벤트가 다르면 각자 처리한다. 다른 작업의 유효한 점유를 이유로 그룹 전체를 멈추지 않는다.
+| 조회 결과 | WK-01의 결정 | 메시지 처리 |
+|---|---|---|
+| 알림 이력 없음 | RP-58 잠금을 유지하고 WK-02 호출 | 알림과 RP-59 커밋 후 `Ack` |
+| 점유 방식 이력 없음 | RP-60 신규 등록 시도 | 등록 커밋에 성공한 호출만 업무 실행 |
+| `PROCESSING`이고 만료 시각 > 조회 시각 | 회차 유지, 중복 메시지의 업무 호출 생략 | 해당 건만 `Hold` |
+| `PROCESSING`이고 만료 시각 ≤ 조회 시각 | 관찰한 JobId·회차·만료 시각으로 RP-60 인계 시도 | 인계 커밋에 성공한 호출만 다음 회차로 실행 |
+| `SUCCEEDED`·`DEAD` | 업무·DLQ 전송 생략 | `Ack` |
+| `FAILED` | 기존 실패 기록으로 격리만 재개 | `WriteDeadLetter` 후 WK-04 확인 |
+| 조회·저장 실패, 커밋 결과 불명 | 새 결과를 추정하지 않고 같은 오류로 `Result.Fail`을 반환한다. | ACK 보류 |
+
+**점유 허용과 실행권 확보는 별개다.** RP-60이 0행이면 WK-01은 최신 이력으로 재판정한다. RP-61·62가 0행이면 이미 보유하던 점유를 잃은 것이다. 만료 시각과 같은 순간에는 인계만 허용한다. 점유 상실은 예외 분류보다 우선하며, 처리기를 취소하고 늦은 결과와 ACK·DLQ 전송을 모두 차단한다.
+
+### 도메인 전이
+
+- 짧은 알림 처리는 잠금 안에서 회차 1의 `SUCCEEDED` 또는 `FAILED`를 바로 등록한다. 처리 중간 상태를 DB에 남기지 않는다.
+- 장기 작업은 `PROCESSING`에서만 인계·갱신·성공·실패 전이가 가능하다. 최초 회차는 1이다. 인계할 때만 회차를 올리며 JobId와 원본 이벤트 키를 유지한다. 갱신 시 해당 회차에서 정한 기간을 유지한다.
+- 성공·실패는 완료 시각을 남기고 점유 만료 시각을 비운다. 실패에는 FailureId와 오류 코드가 필요하다. WK-04는 `FAILED`에서 JobId·회차·FailureId가 일치해야 `DEAD`로 바꿀 수 있다. 같은 실패의 `DEAD` 재확인은 멱등 성공이며 다른 실패의 확인은 거부한다.
+- `SUCCEEDED`와 `DEAD`는 자동 처리의 종료 상태다. `Deferred`·점유 상실·업무 복구용 전달 상태는 실행 이력에 저장하지 않는다.
 
 ## 실패와 연기
 
@@ -75,7 +84,7 @@ FA-02의 [업무 실패 경보](../use-cases/file-analysis-use-cases.md#실패�
 
 ## 업무 복구
 
-`JobDeliveryPolicy`는 RP-64가 읽은 최신 Outbox와 담당 실행 이력으로 상태를 정한다. TR-08·FA-03은 **`None`과 `Succeeded`에서만** 업무 조건을 다시 검사해 복구한다.
+TR-08·FA-03은 `JobDeliveryPolicy`에 RP-64의 `JobDeliverySnapshot?`과 유예 시간을 넘긴다. 성공 값 `null`만 `None`이다. Core가 발행 당시의 담당 그룹을 찾고, 같은 EventId의 계약 위반 격리도 확인한다. **`None`과 `Succeeded`에서만** 업무 조건을 다시 검사해 복구한다. 조회 장애는 상태로 변환하지 않는다.
 
 | 관찰값 | 전달 상태 | 후속 동작 |
 |---|---|---|

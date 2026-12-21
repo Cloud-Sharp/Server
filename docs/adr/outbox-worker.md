@@ -55,8 +55,9 @@ flowchart TD
 | Infrastructure / Persistence | Repository 공통 저장 헬퍼, `DomainEventCollector` | 저장에 수락된 변경의 이벤트만 현재 트랜잭션 시도에 수집한다. |
 | Core / Messaging, Infrastructure / Persistence / Outbox | `EventCatalog.Map`, 직렬화기, `OutboxEventEntity` | 공개 계약과 버전을 적용하고 허용된 필드만 저장한다. |
 | Infrastructure / Persistence / Transactions | `EfCoreUnitOfWork`, `EfCoreTransactionExecutor` | 저장 배치, 커밋·롤백, 실행 시도별 상태 정리를 맡는다. |
-| Core / Worker 및 Infrastructure / Messaging | Relay·소비 유즈케이스, PostgreSQL과 Redis 어댑터 | 선점, 발행, 그룹별 처리 결과, 장애 복구와 DLQ 보관을 담당한다. |
-| API / Workers | Worker 실행 모드와 DI | 작업별 scope를 열고 처리기를 호출한다. 종료 요청을 전달하고 지표를 수집한다. |
+| Core / Workers | `WorkerJobExecution`, WK-01~04와 `IJobExecutionRepository` | 중복 판정, 실행 이력 상태 전이, 업무 호출과 트랜잭션 순서를 결정한다. |
+| Infrastructure / Persistence·Messaging | `JobExecutionRepository`, Relay와 Redis 어댑터 | 조건부 SQL과 잠금, 발행·수신·ACK, heartbeat 타이머와 DLQ 전송을 구현한다. |
+| API / Workers | Worker 실행 모드와 DI | 배치 소비를 요청하고 종료 신호를 전달한다. |
 | API / Realtime | SSE 엔드포인트와 연결 관리 | API 실행 모드에서 사용자별 연결을 관리하고 클라이언트에 이벤트를 전송한다. |
 
 이름은 목표 설계 기준이다. Core 도메인은 EF, Redis, Outbox 테이블, JSON 스키마에 의존하지 않는다. 업무별 이벤트가 늘어날 때 추가하는 항목은 도메인 이벤트 타입, 외부 매핑과 검증 사례다. 저장 포트에 이벤트별 메서드를 추가하지 않는다.
@@ -265,7 +266,7 @@ EF Writer는 변경을 수락한 직후 `dbContext.Events.Capture(aggregate)`를
 | `FAILED` | 기존 FailureId로 DLQ 보관을 마친다. 처리기를 다시 호출하지 않는다. | `DEAD` 커밋 후 ACK |
 | `DEAD` | 격리 상태를 유지한다. 같은 실패의 수동 재시도만 허용한다. | 해당 메시지를 즉시 ACK |
 
-[점유 방식](consumer-group-execution.md#점유-후-실행-leased)은 `heartbeat_at`과 `lease_expires_at`을 함께 갱신한다. PostgreSQL 시각을 기준으로 `PROCESSING`의 해당 회차가 만료되기 전까지 갱신과 성공·실패 확정을 허용한다. 만료 시각부터는 관찰한 상태·회차·만료 시각이 그대로일 때만 인계한다. Redis에서 pending 메시지를 가져온 뒤에도 이 조건을 확인한다. 실행 이력 쓰기는 Infrastructure 내부 `JobExecutionStore`가 담당한다.
+[점유 방식](consumer-group-execution.md#점유-후-실행-leased)은 `heartbeat_at`과 `lease_expires_at`을 함께 갱신한다. PostgreSQL 시각을 기준으로 `PROCESSING`의 해당 회차가 만료되기 전까지 갱신과 성공·실패 확정을 허용한다. 만료 시각부터는 관찰한 상태·회차·만료 시각이 그대로일 때만 인계한다. Redis에서 pending 메시지를 가져온 뒤에도 이 조건을 확인한다. [결정 6](consumer-group-execution.md#설계-결정)에 따라 Core 유즈케이스가 `IJobExecutionRepository`를 호출한다. Infrastructure의 `JobExecutionRepository`가 잠금과 원자적 SQL을 구현한다.
 
 ## 장애별 동작
 
@@ -298,7 +299,7 @@ EF Writer는 변경을 수락한 직후 `dbContext.Events.Capture(aggregate)`를
 - [파일 분석](../use-cases/file-analysis-use-cases.md#실행-복구-fa-03)에서 FA-02가 분석 실패를 저장하고 다음 실행을 예약하면 기존 Job은 완료된다. 새 `FileAnalysisPlanned` 이벤트의 `available_at`까지 기다린다.
 - TR-08과 FA-03은 복구 후보를 조회하고 실제로 다시 요청하기 전에 해당 그룹의 작업 상태를 확인한다. 이벤트 종류와 대상 PublicId로 관련 Outbox를 찾고 EventId와 그룹으로 실행 이력을 대조한다. 미발행·처리 중·격리 대기·미해결 DLQ 항목을 새 이벤트로 우회하지 않는다. 다른 그룹의 실패나 같은 대상에 대한 별개의 새 업무는 분리한다.
 
-재전달 트랜잭션에서 작업 또는 분석 행을 잠근 뒤 `IJobDeliveryStatusReader`로 [전달 상태](consumer-group-execution.md#7-업무-복구의-전달-상태-조회)를 다시 확인한다. `None` 또는 `Succeeded`일 때만 업무 규칙에 따라 새 요청을 만들 수 있다. `PUBLISHED`이고 담당 그룹의 실행 이력이 없으면 유예 시간까지 `InFlight`, 그 뒤에는 `Suspected`로 판단한다. v1의 TR-08과 FA-03은 `Suspected`에 경보만 보내고 해당 업무를 건너뛴다.
+재전달 트랜잭션에서 작업·분석·파일 중 해당 행을 잠근 뒤 `IJobDeliveryStatusReader`로 읽은 기록에 Core의 `JobDeliveryPolicy`를 적용해 [전달 상태](consumer-group-execution.md#7-업무-복구의-전달-상태-조회)를 다시 확인한다. `None` 또는 `Succeeded`일 때만 업무 규칙에 따라 새 요청을 만들 수 있다. `PUBLISHED`이고 담당 그룹의 실행 이력이 없으면 유예 시간까지 `InFlight`, 그 뒤에는 `Suspected`로 판단한다. v1의 TR-08과 FA-03은 `Suspected`에 경보만 보내고 해당 업무를 건너뛴다.
 
 ## 보존과 운영
 

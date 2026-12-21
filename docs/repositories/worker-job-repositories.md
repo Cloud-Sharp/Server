@@ -11,14 +11,14 @@
 
 두 구현체는 `internal sealed`로 두고 scoped 수명으로 등록한다. 복구 대상 잠금(RP-65~67)은 기존 업무 조회 포트를 확장한다. WK-02는 기존 [INotificationStore.StageAsync](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)를 사용한다. `ConsumerGroupRunner`는 Core 유즈케이스만 호출한다.
 
-현재 [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)에 RP-58·59·63에 해당하는 알림 전용 코드가 있다. 공통 저장소, 점유 만료 열, 복구용 조회는 구현 전이다.
+현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체, 점유 만료 열, 복구용 조회는 구현 전이다.
 
 ## 유즈케이스별 호출 순서
 
 | 호출 경로 | 트랜잭션과 저장 순서 |
 |---|---|
 | WK-01 → WK-02 알림 | 한 트랜잭션에서 RP-58 잠금 조회 → 이력이 없으면 WK-02가 알림 등록 → RP-59 성공 등록 → UnitOfWork 저장 → 커밋. 확정 실패는 롤백 후 새 트랜잭션에서 RP-58 재검사 → 이력이 없을 때만 RP-59 실패 등록·저장 |
-| WK-01 → TR-06·FA-01·02·04 | RP-58 조회 → 정책이 신규 등록·인계를 허용하면 RP-60 커밋 → 처리기 호출 → 점유 갱신 종료 확인 → RP-62 커밋. 업무는 자체 트랜잭션을 사용한다. |
+| WK-01 → TR-06·FA-01·02·04 | RP-58 조회 → 정책이 신규 등록·인계를 허용하면 RP-60 커밋 → 처리기 호출 → 갱신 종료 확인 → RP-58로 이력 갱신 → RP-62 커밋. 업무는 자체 트랜잭션을 사용한다. |
 | WK-03 점유 갱신 | 처리기와 다른 scope의 짧은 트랜잭션에서 RP-61. 커밋 확인 뒤에만 Redis 유휴 시간을 갱신한다. |
 | WK-04 격리 완료 | WK-01이 반환한 실패를 Redis에 전송한 뒤 RP-58 → RP-63. 경쟁으로 0행이면 RP-58 재확인. |
 | TR-08·FA-03 | 후보마다 별도 트랜잭션에서 RP-65·66·67 중 하나 → 현재 업무 상태 재검사 → RP-64 → Core의 복구 판정 → 허용된 업무 변경·이벤트 저장 |
@@ -31,18 +31,7 @@
 
 `WorkerJobExecution`은 Core 도메인이다. `JobExecutionKey`는 위의 두 식별자를 묶는다. `JobExecutionRead`는 독립적으로 복원한 `WorkerJobExecution?`과 같은 조회에서 얻은 `ObservedAt`(DB 시각)을 담는다. EF 엔티티와 Redis 타입은 이 계약에 노출하지 않는다.
 
-```csharp
-public interface IJobExecutionRepository
-{
-    Task<Result<JobExecutionRead>> ReadAsync(JobExecutionKey key, CancellationToken ct);
-    Task<Result<JobExecutionRead>> LockAndReadAsync(JobExecutionKey key, CancellationToken ct);
-    Task<Result> StageOutcomeAsync(WorkerJobExecution execution, CancellationToken ct);
-    Task<Result<WorkerJobExecution?>> TryAcquireAsync(JobClaim claim, CancellationToken ct);
-    Task<Result<bool>> TryRenewAsync(JobLease lease, CancellationToken ct);
-    Task<Result<WorkerJobExecution?>> TryFinishAsync(JobCompletion completion, CancellationToken ct);
-    Task<Result<bool>> TryConfirmDeadAsync(JobDeadConfirmation confirmation, CancellationToken ct);
-}
-```
+[IJobExecutionRepository](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)의 모든 호출은 `CancellationToken`을 받는다. 표의 반환값은 `Task<Result<T>>`의 성공 값이며 변경을 등록하는 RP-59는 `Task<Result>`다.
 
 | ID | 메서드 | 입력과 성공 결과 |
 |---|---|---|
@@ -65,7 +54,7 @@ public interface IJobExecutionRepository
 - RP-60 인계는 `PROCESSING`이고 관찰한 JobId·회차·만료 시각이 그대로이며 `lease_expires_at <= t`일 때만 한다. 회차를 1 올리고 소비자 이름·Stream ID·heartbeat·만료 시각을 함께 바꾼다. 두 경로 모두 0행이면 WK-01이 RP-58로 최신 상태를 확인한다.
 - RP-61·62는 **한 SQL 문**에서 `job_id`, `attempt`, `status = 'PROCESSING'`, `lease_expires_at > t`를 검사한다. 갱신은 `heartbeat_at = t`와 `lease_expires_at = t + leaseDuration`을 함께 기록한다. 확정은 `completed_at = t`로 설정하고 만료 시각을 비운다. 0행이면 Core가 점유 상실로 판단한다.
 - 성공 시 필요한 경우 작은 `result_json`을 남긴다. 실패는 실패 당시의 `source_stream_id`, UUIDv7 `failure_id`, `last_error_code`와 `completed_at`을 보존한다. RP-63은 이 값을 유지한다. 0행일 때 WK-04는 RP-58로 같은 실패의 `DEAD`를 확인한 경우에만 ACK를 허용한다.
-- RP-60~63은 호출한 유즈케이스가 연 트랜잭션에서 조건부 SQL을 즉시 실행한다. 커밋·롤백은 `ITransactionExecutor`가 맡는다. DB 오류는 0행과 구분한다. 커밋 결과가 불확실하면 ACK를 보류하고 재수신 때 이력을 확인한다. 이력 변경 자체로 Outbox 이벤트를 발행하지 않는다.
+- RP-60~63은 호출한 유즈케이스가 연 트랜잭션에서 조건부 SQL을 즉시 실행한다. 커밋·롤백은 `ITransactionExecutor`가 맡는다. DB 오류는 0행과 구분하며 WK-01·04는 같은 오류로 반환한다. 커밋 결과가 불확실하면 ACK를 보류하고 재수신 때 이력을 확인한다. 이력 변경 자체로 Outbox 이벤트를 발행하지 않는다.
 
 [현재 EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)에 `lease_expires_at`이 없다. 점유 그룹 가동 전에 [ADR의 전환 절차](../adr/consumer-group-execution.md#점유-후-실행-leased)에 따라 기존 행 확인, `PROCESSING`에만 만료 시각을 허용하는 제약과 만료 조회용 부분 인덱스를 적용한다.
 

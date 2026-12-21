@@ -20,6 +20,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddAuthServices(configuration);
         services.AddPostgreSqlPersistence(configuration);
         services.AddEventConsumers();
+        services.AddWorkerJobServices();
         services.AddScoped<RealtimePolicy>();
         services.AddIdempotencyServices();
         services.AddUserServices();

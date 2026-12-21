@@ -1,6 +1,6 @@
 # 단일 Worker 프로세스와 소비자 그룹 설계 (제안)
 
-> **1단계 호스트 통합 구현 완료.** 아래 [여섯 가지 결정](#설계-결정)은 2~6단계의 구현 기준이다. 공통 실행기, 추가 그룹과 실행 이력 스키마 변경은 아직 구현 전이다.
+> **1단계 호스트 통합 완료, 2단계 진행 중.** [실행 이력 도메인, 저장소 계약과 WK-01~04 골격](consumer-group-core-contracts.md)을 작성했다. 아래 [여섯 가지 결정](#설계-결정)은 후속 구현 기준이다. 현재 알림 소비 경로와 DB 스키마는 그대로다.
 
 **API 1개와 Worker 1개를 유지하고, 같은 파일의 바이러스 검사와 메타데이터 추출을 동시에 실행한다.** Worker 안에서 `file-analysis`가 분석을 계획하고 `malware-scan`과 `metadata`가 각각 자기 작업을 실행한다. 그룹마다 소비자를 하나씩 두고 실행 이력, 미확인 메시지, ACK와 실패 격리를 독립적으로 관리한다.
 
@@ -185,40 +185,7 @@ WK-01·03·04는 `ITransactionExecutor`로 필요한 구간만 트랜잭션으�
 
 ## 2. 처리기 등록
 
-```csharp
-// (제안) Core/Abstractions/Messaging
-public enum JobMode { Transactional, Leased }
-
-public sealed record JobContext(
-    Guid JobId, int Attempt, string ConsumerGroup, string ConsumerName, Guid SourceEventId)
-{
-    /// <summary>도메인 점유에 넘기는 회차별 소유자. 인계받으면 바뀐다.</summary>
-    public string LeaseOwner => $"{JobId:N}:{Attempt}";
-}
-
-public enum JobNoticeLevel { Information, Warning, Error }
-public sealed record JobNotice(JobNoticeLevel Level, string Code, string? Cause = null);
-
-public abstract record JobOutcome
-{
-    public sealed record Succeeded(string? ResultJson = null, JobNotice? Notice = null) : JobOutcome;
-    public sealed record Failed(string ErrorCode) : JobOutcome;
-    public sealed record Deferred : JobOutcome;
-}
-
-public interface IJobHandler
-{
-    string ConsumerGroup { get; }
-    string EventType { get; }
-    IReadOnlySet<int> SupportedVersions { get; }
-    JobMode Mode { get; }
-    int ContractVersion { get; }
-
-    /// <summary>점유를 잃거나 종료를 요청받으면 토큰이 취소된다.</summary>
-    Task<Result<JobOutcome>> HandleAsync(
-        JobContext context, StreamEvent message, CancellationToken cancellationToken);
-}
-```
+Core의 [IJobHandler와 처리 결과](../../src/CloudSharp.Core/Abstractions/Messaging/IJobHandler.cs)가 그룹·이벤트 종류·지원 버전·실행 방식·계약 버전을 선언한다. WK-01은 실행권을 확보한 뒤 `JobContext`와 검증한 메시지, 점유 상실 또는 종료 유예 만료 시 취소되는 토큰을 넘긴다. 아래 표는 각 그룹을 연결할 때의 등록 기준이다.
 
 | 그룹 | 이벤트 (v1) | 호출 | 방식 | 다시 실행해도 안전한 근거 |
 |---|---|---|---|---|
@@ -237,7 +204,7 @@ public interface IJobHandler
 - 처리기가 [업무 실패를 저장한 경우](../policies/worker-job-policies.md#업무-결과) `Succeeded`에 경보 수준과 원인 코드를 담을 수 있다. WK-01은 `SUCCEEDED` 커밋 뒤에만 경보 내용을 반환한다.
 - 점유 처리기는 자체 트랜잭션을 여는 유즈케이스를 부른다. 같은 JobId로 다시 불려도 도메인 상태를 보고 이미 끝낸 일을 건너뛰어야 한다.
 - `ContractVersion`은 `job_version`에 저장한다. 처리 계약이 호환되지 않게 바뀌면 올린다.
-- 아직 연결하지 않은 유즈케이스는 공개 기본 생성자로 만들어져 `DEPENDENCY_UNAVAILABLE`을 돌려준다. WK-01은 이를 일시 장애로 분류해 보류하므로 메시지가 계속 쌓인다. 포트가 준비되지 않은 그룹은 실행하지 않는다.
+- 저장 포트가 연결되지 않은 TR-06·FA-01·02·04의 `DEPENDENCY_UNAVAILABLE`은 일시 장애다. WK-01~04는 현재 입력 검증까지만 구현했으므로 기존 소비자를 유지한다. 공통 실행기와 필요한 업무 포트가 준비된 그룹부터 연결한다.
 
 ## 3. 실행 방식과 실행 이력
 
@@ -274,7 +241,7 @@ WK-01은 RP-58에서 읽은 상태와 DB 시각으로 신규 등록 또는 인�
 - WK-01이 `IJobHeartbeat`로 갱신을 시작하면 Infrastructure가 주기마다 별도 DI scope에서 WK-03을 호출한다. WK-03의 RP-61 커밋이 확인된 뒤에만 Redis 유휴 시간을 갱신한다. 업무 트랜잭션의 `AppDbContext`를 공유하지 않는다.
 - `attempt`는 점유 회차다. `TrashOperation.Attempt`·`FileAnalysis.Attempt` 같은 업무 재시도 수와는 별개다.
 - 업무를 커밋한 뒤 `SUCCEEDED`를 기록하기 전에 중단되면, 다음 회차가 처리기를 다시 부른다. 이 틈은 [Worker Job 설계](../../.llm/domains/worker-job.md#장애-복구)가 허용한 범위이고, 앞 표의 재실행 근거로 막는다.
-- `result_json`은 TR-06의 작업 상태처럼 작은 업무 결과를 요약할 때만 쓴다. 처리 실패 코드는 `last_error_code`에 남긴다. 원본 payload, 개인정보, 예외 메시지는 결과에 넣지 않는다.
+- `result_json`은 TR-06의 작업 상태처럼 작은 업무 결과를 담은 JSON 객체 또는 NULL이다. 처리 실패 코드는 `last_error_code`에 남긴다. 원본 payload, 개인정보, 예외 메시지는 결과에 넣지 않는다.
 
 ### 이미 실행 이력이 있을 때
 
