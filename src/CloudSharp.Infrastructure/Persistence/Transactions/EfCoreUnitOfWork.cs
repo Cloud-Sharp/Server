@@ -49,6 +49,13 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
 
     private IError TranslateConstraintError(IError error) => error switch
     {
+        DbConstraintViolationError { Kind: DbConstraintKind.Check, ConstraintName: "chk_share_links_limit" }
+            => ShareLinkError.DownloadLimitTooSmall(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_file_analyses_execution" }
+            => new AnalysisExecutionConflictError(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique } constraint
+            when TrashOperationConflictError.IsActiveConstraint(constraint.ConstraintName)
+            => new TrashOperationConflictError(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_users_normalized_email" }
             => UserError.EmailConflict(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_users_normalized_user_name" }
@@ -115,6 +122,10 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
                 || (isUserConflict && entry.Entity is MountUserGrantEntity userGrant
                     && updatedMountIds.Contains(userGrant.MountId))));
     }
+
+    private sealed class AnalysisExecutionConflictError()
+        : CloudSharpError(new ErrorDefinition(ErrorCodes.FileAnalysis.InvalidState),
+            "This analysis execution sequence already exists.");
 
     private sealed class ContentNameConflictError()
         : CloudSharpError(

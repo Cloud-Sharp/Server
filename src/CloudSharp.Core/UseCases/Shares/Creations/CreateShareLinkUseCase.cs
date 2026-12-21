@@ -1,5 +1,4 @@
 using CloudSharp.Core.Abstractions.Auth;
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
@@ -34,7 +33,6 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
     private ITokenIssuer TokenIssuer { get; } = null!;
     private IPasswordHasher PasswordHasher { get; } = null!;
     private IShareLinkWriter Writer { get; } = null!;
-    private IShareLinkEventWriter Events { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; }
@@ -52,7 +50,6 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
         ITokenIssuer tokenIssuer,
         IPasswordHasher passwordHasher,
         IShareLinkWriter writer,
-        IShareLinkEventWriter events,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock)
@@ -67,7 +64,6 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
         TokenIssuer = tokenIssuer;
         PasswordHasher = passwordHasher;
         Writer = writer;
-        Events = events;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -87,7 +83,7 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
 
         if (TreeLock is null || SpaceReader is null || UserRepository is null || FolderReader is null
             || AncestryReader is null || FileReader is null || ScanPolicyReader is null || TokenIssuer is null
-            || PasswordHasher is null || Writer is null || Events is null || UnitOfWork is null
+            || PasswordHasher is null || Writer is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<CreateShareLinkResultDto>(CommonError.DependencyUnavailable());
@@ -169,12 +165,6 @@ public sealed class CreateShareLinkUseCase : IUseCase<CreateShareLinkCommand, Cr
         if (addResult.IsFailed)
         {
             return Result.Fail<CreateShareLinkResultDto>(addResult.Errors);
-        }
-
-        var eventResult = await Events!.AddAsync(ShareLinkEventKind.ShareLinkCreated, link.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return Result.Fail<CreateShareLinkResultDto>(eventResult.Errors);
         }
 
         var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);

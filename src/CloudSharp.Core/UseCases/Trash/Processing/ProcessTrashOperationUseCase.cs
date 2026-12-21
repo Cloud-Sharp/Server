@@ -45,7 +45,6 @@ public sealed class ProcessTrashOperationUseCase
     private IFileWriter FileWriter { get; } = null!;
     private ITrashFileStorageDeleter StorageDeleter { get; } = null!;
     private ISpaceRepository SpaceRepository { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
     private IEventCollector Collector { get; } = null!;
     private IShareLinkRevoker ShareLinkRevoker { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
@@ -66,7 +65,6 @@ public sealed class ProcessTrashOperationUseCase
         IFileWriter fileWriter,
         ITrashFileStorageDeleter storageDeleter,
         ISpaceRepository spaceRepository,
-        ITrashOperationEventWriter eventWriter,
         IEventCollector collector,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -86,7 +84,6 @@ public sealed class ProcessTrashOperationUseCase
         FileWriter = fileWriter;
         StorageDeleter = storageDeleter;
         SpaceRepository = spaceRepository;
-        EventWriter = eventWriter;
         Collector = collector;
         ShareLinkRevoker = shareLinkRevoker;
         UnitOfWork = unitOfWork;
@@ -110,7 +107,7 @@ public sealed class ProcessTrashOperationUseCase
 
         if (OperationReader is null || OperationWriter is null || TreeReader is null || FolderReader is null
             || FileReader is null || FolderWriter is null || FileWriter is null || StorageDeleter is null
-            || SpaceRepository is null || EventWriter is null || Collector is null || ShareLinkRevoker is null || UnitOfWork is null
+            || SpaceRepository is null || Collector is null || ShareLinkRevoker is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(CommonError.DependencyUnavailable());
@@ -208,7 +205,7 @@ public sealed class ProcessTrashOperationUseCase
         }
 
         var change = TrashOperationSnapshot.FromDomain(domain);
-        var accepted = await OperationWriter!.TryUpdateAsync(change, observed, cancellationToken);
+        var accepted = await OperationWriter!.TryUpdateAsync(domain, observed, cancellationToken);
         if (accepted.IsFailed)
         {
             return Result.Fail<TrashOperationSnapshot?>(accepted.Errors);
@@ -633,8 +630,7 @@ public sealed class ProcessTrashOperationUseCase
             return Result.Fail<ProcessTrashOperationResultDto>(TrashUseCaseSupport.LeaseLost);
         }
 
-        var change = TrashOperationSnapshot.FromDomain(domain);
-        var guardedResult = await GuardedUpdateAsync(change, current, cancellationToken);
+        var guardedResult = await GuardedUpdateAsync(domain, current, cancellationToken);
         if (guardedResult.IsFailed)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(guardedResult.Errors);
@@ -676,19 +672,7 @@ public sealed class ProcessTrashOperationUseCase
             }
         }
 
-        var completion = current.OperationType switch
-        {
-            TrashOperationType.Trash => TrashOperationEventKind.TreeTrashed,
-            TrashOperationType.Restore => TrashOperationEventKind.TreeRestored,
-            _ => TrashOperationEventKind.TreePurged,
-        };
-        var eventResult = await EventWriter!.AddAsync(completion, change.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return Result.Fail<ProcessTrashOperationResultDto>(eventResult.Errors);
-        }
-
-        var waitingResult = await OperationReader!.ReadWaitingOnAsync(change, cancellationToken);
+        var waitingResult = await OperationReader!.ReadWaitingOnAsync(guardedResult.Value, cancellationToken);
         if (waitingResult.IsFailed)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(waitingResult.Errors);
@@ -737,18 +721,10 @@ public sealed class ProcessTrashOperationUseCase
             return Result.Fail<ProcessTrashOperationResultDto>(TrashUseCaseSupport.LeaseLost);
         }
 
-        var change = TrashOperationSnapshot.FromDomain(domain);
-        var guardedResult = await GuardedUpdateAsync(change, claimed, cancellationToken);
+        var guardedResult = await GuardedUpdateAsync(domain, claimed, cancellationToken);
         if (guardedResult.IsFailed)
         {
             return Result.Fail<ProcessTrashOperationResultDto>(guardedResult.Errors);
-        }
-
-        var eventResult = await EventWriter!.AddAsync(
-            TrashOperationEventKind.TrashOperationFailed, change.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return Result.Fail<ProcessTrashOperationResultDto>(eventResult.Errors);
         }
 
         var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);
@@ -795,12 +771,12 @@ public sealed class ProcessTrashOperationUseCase
             return Result.Fail<TrashOperationSnapshot>(TrashUseCaseSupport.LeaseLost);
         }
 
-        return await GuardedUpdateAsync(TrashOperationSnapshot.FromDomain(domain), current, cancellationToken);
+        return await GuardedUpdateAsync(domain, current, cancellationToken);
     }
 
     /// <summary>관찰한 lease 소유자와 상태가 여전히 일치할 때만 변경을 등록한다. 다른 처리자가 먼저 변경했으면 lease를 잃었다.</summary>
     private async Task<Result<TrashOperationSnapshot>> GuardedUpdateAsync(
-        TrashOperationSnapshot change,
+        TrashOperation change,
         TrashOperationSnapshot observed,
         CancellationToken cancellationToken)
     {
@@ -811,7 +787,7 @@ public sealed class ProcessTrashOperationUseCase
         }
 
         return accepted.Value
-            ? Result.Ok(change)
+            ? Result.Ok(TrashOperationSnapshot.FromDomain(change))
             : Result.Fail<TrashOperationSnapshot>(TrashUseCaseSupport.LeaseLost);
     }
 

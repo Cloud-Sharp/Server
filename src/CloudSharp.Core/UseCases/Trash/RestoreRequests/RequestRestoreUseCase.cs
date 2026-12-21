@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
@@ -30,7 +29,6 @@ public sealed class RequestRestoreUseCase : IUseCase<RequestRestoreCommand, Tras
     private ITrashOperationWriter OperationWriter { get; } = null!;
     private IFolderWriter FolderWriter { get; } = null!;
     private IFileWriter FileWriter { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -49,7 +47,6 @@ public sealed class RequestRestoreUseCase : IUseCase<RequestRestoreCommand, Tras
         ITrashOperationWriter operationWriter,
         IFolderWriter folderWriter,
         IFileWriter fileWriter,
-        ITrashOperationEventWriter eventWriter,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock)
@@ -65,7 +62,6 @@ public sealed class RequestRestoreUseCase : IUseCase<RequestRestoreCommand, Tras
         OperationWriter = operationWriter;
         FolderWriter = folderWriter;
         FileWriter = fileWriter;
-        EventWriter = eventWriter;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -86,7 +82,7 @@ public sealed class RequestRestoreUseCase : IUseCase<RequestRestoreCommand, Tras
         if (TreeLock is null || SpaceReader is null || FolderReader is null || FileReader is null
             || AncestryReader is null || HeightReader is null || NameConflictReader is null
             || OperationReader is null || OperationWriter is null || FolderWriter is null || FileWriter is null
-            || EventWriter is null || UnitOfWork is null || TransactionExecutor is null || Clock is null)
+            || UnitOfWork is null || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<TrashOperationDto>(CommonError.DependencyUnavailable());
         }
@@ -215,7 +211,7 @@ public sealed class RequestRestoreUseCase : IUseCase<RequestRestoreCommand, Tras
         }
 
         var commitResult = await TrashRequestSupport.CommitRequestAsync(
-            operation, EventWriter!, null, UnitOfWork!, isRestore: true, cancellationToken);
+            operation, null, UnitOfWork!, isRestore: true, cancellationToken);
         if (commitResult.IsFailed)
         {
             return Result.Fail<TrashOperationDto>(commitResult.Errors);

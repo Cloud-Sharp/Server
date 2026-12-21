@@ -57,7 +57,7 @@ public sealed record TrashOperationFailed(
 
 영구 삭제가 완료되거나 실패 코드가 `TRASH_RETRY_EXHAUSTED`로 확정된 경우에만 요청자에게 개인 알림을 저장한다. 요청자가 없는 보존 기간 만료 작업과 재시도 중인 실패에는 개인 알림을 만들지 않는다. [알림 수신자](consumer-groups.md#알림-수신자)
 
-## 구현할 때 바꿀 코드
+## 저장 경로
 
-- [ADR](../adr/outbox-worker.md#스냅샷과-예약-작업)에 따라 [쓰기 포트](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationWriter.cs)가 도메인을 받도록 `AddAsync(TrashOperation operation, …)`와 `TryUpdateAsync(TrashOperation change, TrashOperationSnapshot observed, …)`로 바꾼다. 완료·실패 이벤트는 점유 조건을 통과한 갱신에서만 수집한다.
-- 대기 해제와 TR-08의 순수 재전달은 `IEventCollector`로 전환했다. 생성·재시도·재시작·완료·실패를 수집하는 저장소를 연결할 때 `ITrashOperationEventWriter`를 제거한다.
+- [TrashOperationWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)는 생성과 변경에 `TrashOperation`을 받고 동시성 비교에는 `TrashOperationSnapshot`을 쓴다. [점유와 진행 조건](../adr/outbox-worker.md#스냅샷과-예약-작업)을 통과한 행의 이벤트만 수집한다.
+- 생성·재시도·재시작은 `TrashOperationRequested`를 남긴다. TR-06 대기 해제와 TR-08에서 상태 변경 없이 다시 전달할 때만 `IEventCollector`를 쓴다.

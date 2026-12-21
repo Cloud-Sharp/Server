@@ -71,7 +71,7 @@ stateDiagram-v2
 | SH-13 | 대상 영구 삭제에 따른 폐기 (내부) | 없음. TR-06의 PURGE batch가 호출 | 시스템 | 대상 링크의 `REVOKED` 전이 |
 | SH-14 | 끝난 링크 정리 (내부) | 없음. 주기 cleanup job과 TR-09 | 시스템 | 링크 행 hard delete |
 
-구현은 기획서 로드맵의 share link(P2-07, P0)에 맞추며, 선행 작업인 download grant·stream(P2-06)과 Folder·File metadata(P2-02) 뒤에 진행한다. Outbox 이벤트(P1-07)와 감사 기록(P3-10)은 각각 구현한 뒤 같은 트랜잭션에 연결한다. SH-13은 TR-06의 PURGE가, 영구 삭제 대상 링크의 정리는 TR-09가 부르므로 trash·purge(P2-09)와 함께 연결한다.
+구현은 기획서 로드맵의 share link(P2-07, P0)에 맞추며, 선행 작업인 download grant·stream(P2-06)과 Folder·File metadata(P2-02) 뒤에 진행한다. [공유 링크 저장소](../events/share-link-events.md#저장-경로)가 업무 변경과 Outbox 이벤트를 같은 트랜잭션에서 저장한다. TR-06에서 SH-13의 대상별 폐기까지 연결했다. 감사 저장과 TR-09의 영구 삭제 대상 링크 정리는 별도 작업이다.
 
 ## 관리 응답
 
@@ -454,12 +454,12 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 
 - **도메인.** [ShareLink 도메인 설계](../../.llm/domains/share-link.md)대로 `ShareLink`, 대상 값 객체(FILE·FOLDER 중 정확히 하나의 항목 내부 ID), `ShareLinkStatus`를 만든다. Mount 내부 ID와 제목(기본값 3·8), 유효 상태 계산(기본값 5), 한도 판정(기본값 6), 같은 상태로의 전이와 끝난 링크 폐기의 멱등(기본값 7)을 넣고, 다운로드 수와 접근 시각은 읽기 전용 snapshot으로만 둔다. 상태 전이표, 대상 불변 조건, 만료, 비밀번호 유무, 한도 판정을 단위 테스트로 고정한다.
 - **오류 코드.** `SHARE_NOT_FOUND`·`SHARE_ITEM_NOT_FOUND`(404), `SHARE_PASSWORD_REQUIRED`·`SHARE_PASSWORD_INVALID`(401), `SHARE_DOWNLOAD_DISABLED`·`SHARE_PREVIEW_DISABLED`·`SHARE_LIMIT_EXCEEDED`(403), `SHARE_INVALID_TARGET`·`SHARE_REVOKED`·`SHARE_EXPIRED`·`SHARE_DOWNLOAD_LIMIT_TOO_SMALL`(409)를 추가하고 HTTP 카탈로그에 등록한다. `SHARE_BROWSE_OUT_OF_SCOPE`는 만들지 않는다(기본값 10). 입력 검증용 코드는 400 필드 오류로 나가므로 카탈로그에 등록하지 않는다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
-- **스키마.** `share_links`의 EF 엔티티·구성과 migration, `share_link_status_t`를 만든다. `mount_id`, Mount·파일·폴더와의 복합 외래 키, Mount 기준 목록 인덱스를 둔다(기본값 3). `target_type_t`는 `trash_operations`와 함께 쓰며, `directory_entries`·`folders`·`files` 다음에 만든다. Infrastructure 엔티티의 `UpdateFrom`은 다운로드 수와 접근 시각을 덮어쓰지 않고, 저장 시 한도 CHECK 위반은 409로 바꾼다(기본값 6). [전송·공유 테이블](../../.llm/database/transfer-sharing.md#share_links)
+- **스키마(반영함).** `share_links`의 EF 구성과 [기존 DB용 SQL](../../ops/migrations/add_share_links_and_trash_operations.sql)에 Mount·파일·폴더와의 복합 외래 키와 목록 인덱스를 두었다. `target_type_t`는 `trash_operations`와 공유한다. 정책·상태 갱신은 다운로드 수와 접근 시각을 보존한다. 저장 중 한도 CHECK 위반은 `SHARE_DOWNLOAD_LIMIT_TOO_SMALL`로 반환한다(기본값 3·6).
 - **인가.** Tag 유즈케이스에서 정한 Mount 필터의 Space 범위 요구 권한을 공유 경로에 쓴다. SH-05·07의 허용 상태에 `ARCHIVED`를 넣고(기본값 4), SH-02·04·06에서 `AuthorizedMountContext`의 유효 권한으로 권한 상한을 확인한다(기본값 1).
 - **공개 경로.** `/public/v2/shares/{shareToken}` 그룹에 익명 정책, `no-store`·`no-referrer`, token 구간의 로그 가림을 적용한다. Invite의 capability 보호와 로그 가림을 공유 경로로 넓힌다. 공개 공유 요청 제한은 실패 기준과 성공 기준으로 나눠 만들고 수치는 typed options로 읽는다(기본값 14). [Invite capability 보호](../../src/CloudSharp.Api/Middleware/InviteCapabilityProtectionMiddleware.cs)
 - **목록 포트(반영함).** `IContentChildrenReader`에 조건을 더하지 않고, 같은 정렬·cursor 계약으로 `ACTIVE` 항목만 읽는 Core 포트 `IActiveContentChildrenReader`를 따로 두었다(기본값 9). PostgreSQL 구현(RP-46)을 scoped로 등록했다. SH-09 완료에는 ShareLink 접근·기록 저장소와 공개 endpoint 연결이 남아 있다. [Content Repository](../repositories/content-repositories.md#저장소-계약)
 - **Download.** subject가 `SHARE_LINK`인 grant의 용도·정책 버전·집계 표시, `IShareLinkDownloadCounter`, 스트림의 공유 쪽 검사는 Download 구현(P2-06)과 함께 만든다(기본값 6·12).
-- **Trash 연결.** TR-06의 PURGE batch에 `IShareLinkRevoker`(SH-13)를, TR-09의 메타데이터 정리 앞에 `IShareLinkCleaner`(SH-14)를 연결한다(기본값 17).
+- **Trash 연결.** TR-06의 PURGE batch에 `IShareLinkRevoker`(SH-13)를 연결했다. TR-09의 메타데이터 정리에는 `IShareLinkCleaner`(SH-14) 구현이 필요하다(기본값 17).
 - **설계 문서(반영함).** 이 문서의 결정을 다음 문서에 반영했다.
   - `.llm` 공유: [ShareLink 도메인](../../.llm/domains/share-link.md)(Mount·제목, 유효 상태, 한도의 의미와 집계, 권한 상한, 생성자와의 관계, 오류 코드), [공유·공개 API](../../.llm/api/sharing-public.md)(관리 응답과 목록 조건, 보관 상태 예외, 공개 항목, `purpose`, 오류 코드, 멱등 키, 요청 제한), [전송·공유 테이블](../../.llm/database/transfer-sharing.md#share_links)(`mount_id`와 복합 외래 키, 인덱스, 정리 순서).
   - `.llm` 전송·데이터: [DownloadGrant 도메인](../../.llm/domains/download-grant.md)과 [다운로드 파이프라인](../../.llm/pipeline/download.md)(용도, 정책 버전, 집계 시점), [공통 계약](../../.llm/api/common-contract.md#9-idempotency-key)(공개 grant의 멱등 키, 보관 상태 예외), [콘텐츠 테이블](../../.llm/database/content.md#관계-생성삭제-순서)(Mount 연결과 삭제 순서), [데이터베이스 개요](../../.llm/database/README.md)(관계와 보존 표), [계약 검증](../../.llm/api/validation.md)(공유 검증 항목).

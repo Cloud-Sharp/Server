@@ -22,7 +22,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
     private IFileAnalysisWriter AnalysisWriter { get; } = null!;
     private IFileWriter FileWriter { get; } = null!;
     private IFileAccessReader FileAccessReader { get; } = null!;
-    private IFileAnalysisEventWriter EventWriter { get; } = null!;
     private IEventCollector Collector { get; } = null!;
     private IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> Planner { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
@@ -37,7 +36,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
         IFileAccessReader fileAccessReader,
-        IFileAnalysisEventWriter eventWriter,
         IEventCollector collector,
         IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> planner,
         IUnitOfWork unitOfWork,
@@ -49,7 +47,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
         FileAccessReader = fileAccessReader;
-        EventWriter = eventWriter;
         Collector = collector;
         Planner = planner;
         UnitOfWork = unitOfWork;
@@ -70,7 +67,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         }
 
         if (MaintenanceReader is null || AnalysisWriter is null || FileWriter is null || FileAccessReader is null
-            || EventWriter is null || Collector is null || Planner is null || UnitOfWork is null
+            || Collector is null || Planner is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null || Settings is null)
         {
             return Result.Fail<RecoverFileAnalysesResultDto>(CommonError.DependencyUnavailable());
@@ -186,14 +183,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
             return updated;
         }
 
-        var outcome = await EventWriter.AddOutcomeAsync(
-            analysis.PublicId, analysis.AnalysisType, FileAnalysisStatus.Failed,
-            ErrorCodes.FileAnalysis.Timeout, cancellationToken);
-        if (outcome.IsFailed)
-        {
-            return outcome;
-        }
-
         var failureSaved = await UnitOfWork.SaveChangesAsync(cancellationToken);
         if (failureSaved.IsFailed)
         {
@@ -211,13 +200,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
                 if (added.IsFailed)
                 {
                     return added;
-                }
-
-                var planned = await EventWriter.AddPlannedAsync(
-                    retry.Value.PublicId, retry.Value.AnalysisType, availableAt, cancellationToken);
-                if (planned.IsFailed)
-                {
-                    return planned;
                 }
 
                 retryScheduled = true;

@@ -16,7 +16,6 @@ public sealed class RecoverTrashOperationsUseCase
 {
     private ITrashMaintenanceReader MaintenanceReader { get; } = null!;
     private ITrashOperationWriter OperationWriter { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
     private IEventCollector Collector { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -27,7 +26,6 @@ public sealed class RecoverTrashOperationsUseCase
     internal RecoverTrashOperationsUseCase(
         ITrashMaintenanceReader maintenanceReader,
         ITrashOperationWriter operationWriter,
-        ITrashOperationEventWriter eventWriter,
         IEventCollector collector,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -35,7 +33,6 @@ public sealed class RecoverTrashOperationsUseCase
     {
         MaintenanceReader = maintenanceReader;
         OperationWriter = operationWriter;
-        EventWriter = eventWriter;
         Collector = collector;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -54,7 +51,7 @@ public sealed class RecoverTrashOperationsUseCase
             return validation.ToFailureResult<RecoverTrashOperationsResultDto>();
         }
 
-        if (MaintenanceReader is null || OperationWriter is null || EventWriter is null || Collector is null || UnitOfWork is null
+        if (MaintenanceReader is null || OperationWriter is null || Collector is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<RecoverTrashOperationsResultDto>(CommonError.DependencyUnavailable());
@@ -117,8 +114,7 @@ public sealed class RecoverTrashOperationsUseCase
             return retryResult;
         }
 
-        var change = TrashOperationSnapshot.FromDomain(domain);
-        var accepted = await OperationWriter!.TryUpdateAsync(change, operation, cancellationToken);
+        var accepted = await OperationWriter!.TryUpdateAsync(domain, operation, cancellationToken);
         if (accepted.IsFailed)
         {
             return Result.Fail(accepted.Errors);
@@ -126,12 +122,6 @@ public sealed class RecoverTrashOperationsUseCase
 
         if (!accepted.Value) return Result.Ok();
 
-        var eventResult = await EventWriter!.AddAsync(
-            TrashOperationEventKind.TrashOperationRequested, change.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return eventResult;
-        }
         return await SaveAsync(cancellationToken);
     }
 

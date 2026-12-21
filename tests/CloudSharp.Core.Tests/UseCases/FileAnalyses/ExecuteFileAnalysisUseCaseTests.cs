@@ -901,8 +901,8 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(dto.Status, Is.EqualTo(FileAnalysisStatus.Completed));
     }
 
-    [TestCase(TestName = "FA-02-24 ExecuteAsync_ShouldRollbackAllResultWritesWhenOutcomeEventFails")]
-    public async Task ExecuteAsync_ShouldRollbackAllResultWritesWhenOutcomeEventFails()
+    [TestCase(TestName = "FA-02-24 ExecuteAsync_ShouldRollbackAllResultWritesWhenOutcomeEventSaveFails")]
+    public async Task ExecuteAsync_ShouldRollbackAllResultWritesWhenOutcomeEventSaveFails()
     {
         var harness = new FileAnalysisTestHarness();
         var file = FileAnalysisTestData.File();
@@ -912,7 +912,8 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         harness.PreviewKind = "IMAGE";
         harness.MetadataResults.Enqueue(Result.Ok(
             new MetadataExtractionResult("image", "png", "image/png", 0.9)));
-        harness.OutcomeEventFailure = FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable);
+        harness.SaveOutcomes.Enqueue(null);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
 
         var result = await harness.Execute.ExecuteAsync(Command(analysis));
 
@@ -924,7 +925,8 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(completion.Analysis.Status, Is.EqualTo(FileAnalysisStatus.Completed));
         Assert.That(harness.Transaction.CommittedTransactionIds, Is.EqualTo(new[] { claim.TransactionId }));
         Assert.That(harness.Transaction.RolledBackTransactionIds, Is.EqualTo(new[] { completion.TransactionId }));
-        Assert.That(harness.Saves.Single().TransactionId, Is.EqualTo(claim.TransactionId));
+        Assert.That(harness.Saves.Select(x => x.TransactionId),
+            Is.EqualTo(new[] { claim.TransactionId, completion.TransactionId }));
         Assert.That(harness.PointerAdvances.Single().TransactionId, Is.EqualTo(completion.TransactionId));
         Assert.That(harness.TagAdds.Single().TransactionId, Is.EqualTo(completion.TransactionId));
         Assert.That(harness.FileUpdates.Single().TransactionId, Is.EqualTo(completion.TransactionId));

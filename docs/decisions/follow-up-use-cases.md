@@ -17,7 +17,7 @@
 | US-02 내 프로필 수정 | `PATCH /api/v2/me` | User `If-Match`로 `displayName`만 바꾼다. 빈 PATCH는 400이다. | 없음 | [Auth 유즈케이스](../use-cases/auth-use-cases.md#2-내-계정) · [내 프로필 API](../../.llm/api/auth-users.md#4-내-프로필) |
 | MT-11 Mount 사용량 조회 | `GET M/usage` | `MOUNT_VIEW`로 `PURGED`가 아닌 파일 크기의 합(`usedBytes`)을 반환한다. Content 구현 뒤, 파일 크기를 집계하는 RP-28 `IMountUsageReader`와 함께 구현한다. | 없음 | [Mount API](../api/mount-api.md#후속-사용량-조회) · [Mount Repository](../repositories/mount-repositories.md) |
 | Space 삭제 완료 (내부) | 없음. `DELETING` Space를 찾는 주기 Worker. 이벤트와 소비자 그룹을 두지 않는다. [소비자 그룹](../events/consumer-groups.md#그룹이-아닌-작업) | `DELETING` Space의 종속 리소스를 정리하고, 사용량과 예약량이 모두 0이면 `DELETED`로 바꾼다. 두 값이 0이 되려면 파일 영구 삭제(P2-09)와 업로드 예약 정리(P2-05)가 있어야 한다. | P2-01 (P0) | [Space 유즈케이스](../use-cases/space-use-cases.md#1-space) · [SP-07](../api/space-api.md#sp-07-space-삭제-요청) · [Space 상태 전이](../../.llm/domains/space.md#상태-전이) |
-| FL-07 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | Core와 API DI에 유즈케이스가 있다. [공통 Outbox 적재](../adr/outbox-worker.md#기존-포트-전환)로 `File.ReleaseMalware`의 이벤트를 수집한다. 필수 감사는 `IFileMalwareReleaseAuditWriter`에 연결한다. 저장소 연동 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. | P3-04 (P0) | [File 유즈케이스](../use-cases/file-use-cases.md#관리자-조회와-격리-해제-fl-06fl-07) |
+| FL-07 격리 해제 (관리자) | `POST /api/v2/admin/files/{filePublicId}/malware-release` | Core와 API DI에 유즈케이스가 있다. [공통 Outbox 적재](../adr/outbox-worker.md#저장소별-수집-경로)로 `File.ReleaseMalware`의 이벤트를 수집한다. 필수 감사는 `IFileMalwareReleaseAuditWriter`에 연결한다. 저장소 연동 전에는 `DEPENDENCY_UNAVAILABLE`을 반환한다. | P3-04 (P0) | [File 유즈케이스](../use-cases/file-use-cases.md#관리자-조회와-격리-해제-fl-06fl-07) |
 
 ## 공통 기능
 
@@ -61,7 +61,7 @@ P1-07에서 공용 이벤트 Stream과 그룹별 처리 이력, 처리 실패의
 
 RP-38 `IFileAnnotationReader`는 모든 파일에 빈 결과를 반환한다. 그래서 이 포트를 쓰는 FL-01·02·06·07, CT-01~04, SH-08~10, TG-07의 파일 응답은 미리보기가 `PENDING`, `thumbnailAvailable`이 false, 태그가 빈 목록이다. 분석된 파일도 태그도 없는 지금 상태와 같은 값이어서, 이 값으로 FL-01·02를 먼저 연결했다. [File Repository](../repositories/file-repositories.md#조회)
 
-- **분석.** `file_analyses`의 EF 모델과 `METADATA` 결과의 `previewKind` 형식은 있다. 없는 것은 이 테이블과 `files.latest_*_analysis_id`를 채우는 FileAnalysis 저장 포트(`IFileAnalysisWriter`·`IFileAnalysisResultPointerWriter`)와 분석 Worker다. 그래서 지금 projection을 구현해도 결과는 비어 있다. 늦어도 분석 실행(FA-02)이 결과를 반영하기 시작할 때 함께 구현한다. 그 전에 반영을 연결하면 반영된 결과가 있어도 미리보기가 계속 `PENDING`이다. 로드맵은 P3-02·P3-03 (P1)이다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
+- **분석.** `IFileAnalysisWriter`가 `file_analyses`에 실행을 저장하고 계획·종료 이벤트를 수집한다. `files.latest_*_analysis_id`를 반영할 `IFileAnalysisResultPointerWriter`와 분석 Worker는 후속 작업이다. 미리보기에 결과를 노출하려면 FA-02의 결과 반영과 함께 연결한다. 로드맵은 P3-02·P3-03 (P1)이다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
 - **태그.** `tags`·`file_tags`의 EF 매핑은 완료했다. Tag 저장소는 모든 메서드가 `NotImplementedException`이고 DI에 등록되지 않았다. RP-38의 태그 projection은 늦어도 태그 교체(TG-07)와 자동 태그(TG-08)를 연결할 때 함께 구현한다. TG-07은 연결을 저장한 뒤 RP-38로 응답의 태그를 읽으므로, 빈 결과가 남아 있으면 저장한 태그가 응답과 FL-01에 나오지 않는다. 로드맵은 P2-08 (P1)이다. [Tag 테이블](../../.llm/database/content.md#tags) · [TG-07의 조회](../repositories/file-repositories.md#잠금과-트랜잭션)
 
 ### 바이러스 스캔 설정

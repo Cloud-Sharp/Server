@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.UseCases.Trash.AdminRetries;
@@ -43,7 +43,7 @@ public class RetryTrashOperationUseCaseTests
         Assert.That(update.Change.ProcessedCount, Is.EqualTo(failed.ProcessedCount));
         Assert.That(update.Change.Cursor, Is.EqualTo(failed.Cursor));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationRequested, failed.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationRequested), failed.PublicId) }));
         Assert.That(harness.Effects.Audits,
             Is.EqualTo(new[] { (failed.PublicId, (long?)command.Admin.Actor.UserId, command.Reason) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (0, 1, 0, 1, 1) }));

@@ -55,18 +55,18 @@ internal sealed class ShareWriteHarness : IContentTreeLock
     public List<(int Adds, int Updates, int Events)> WritesAtSave { get; } = [];
 
     public CreateShareLinkUseCase Create => new(this, SpaceReader, Users, Folders, Ancestry, Files, Scan, TokenIssuer,
-        PasswordHasher, Store, Store, UnitOfWork, Transaction, Clock);
+        PasswordHasher, Store, UnitOfWork, Transaction, Clock);
 
-    public UpdateShareLinkUseCase Update => new(this, SpaceReader, Store, PasswordHasher, Store, Store, UnitOfWork,
+    public UpdateShareLinkUseCase Update => new(this, SpaceReader, Store, PasswordHasher, Store, UnitOfWork,
         Transaction, Clock);
 
-    public DisableShareLinkUseCase Disable => new(Store, Store, Store, UnitOfWork, Transaction, Clock);
+    public DisableShareLinkUseCase Disable => new(Store, Store, UnitOfWork, Transaction, Clock);
 
-    public ActivateShareLinkUseCase Activate => new(this, SpaceReader, Store, Store, Store, UnitOfWork, Transaction, Clock);
+    public ActivateShareLinkUseCase Activate => new(this, SpaceReader, Store, Store, UnitOfWork, Transaction, Clock);
 
-    public RevokeShareLinkUseCase Revoke => new(Store, Store, Store, UnitOfWork, Transaction, Clock);
+    public RevokeShareLinkUseCase Revoke => new(Store, Store, UnitOfWork, Transaction, Clock);
 
-    public ExpireShareLinksUseCase Expire => new(Store, Store, Store, UnitOfWork, Transaction, Clock);
+    public ExpireShareLinksUseCase Expire => new(Store, Store, UnitOfWork, Transaction, Clock);
 
     public void SeedFolders(params FolderReadSnapshot[] chain)
     {

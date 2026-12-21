@@ -366,34 +366,50 @@ public sealed class EfCoreTransactionExecutorTests
     }
 
     [Test]
-    public async Task UpgradeSql_ShouldMatchTheNewDatabaseOutboxSchema()
+    public async Task UpgradeSql_ShouldMatchTheNewDatabaseOutboxSchemaAndEventSources()
     {
         var root = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
         while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, "cloudsharp.sln")))
             root = root.Parent;
-        var script = await System.IO.File.ReadAllTextAsync(Path.Combine(root!.FullName, "ops", "migrations", "add_outbox.sql"));
 
         await using var connection = new NpgsqlConnection(postgres!.GetConnectionString());
         await connection.OpenAsync();
-        await connection.ExecuteAsync("CREATE SCHEMA upgrade; SET search_path = upgrade, public");
-        await connection.ExecuteAsync(script);
+        await connection.ExecuteAsync("""
+            CREATE SCHEMA upgrade;
+            SET search_path = upgrade, public;
+            CREATE TABLE directory_entries (LIKE public.directory_entries);
+            """);
+        foreach (var file in new[] { "add_outbox.sql", "add_share_links_and_trash_operations.sql" })
+        {
+            var script = await System.IO.File.ReadAllTextAsync(Path.Combine(root!.FullName, "ops", "migrations", file));
+            await connection.ExecuteAsync(script);
+        }
 
         const string shape = """
             SELECT concat_ws('|', 'column', column_name, udt_name, character_maximum_length,
                 is_nullable, is_identity, replace(column_default, 'public.', ''))
             FROM information_schema.columns
-            WHERE table_schema = @schema AND table_name = 'outbox_events'
+            WHERE table_schema = @schema AND table_name = @table
             UNION ALL
             SELECT 'index|' || replace(replace(indexdef, ' ON ' || @schema || '.', ' ON '), 'public.', '')
             FROM pg_indexes
-            WHERE schemaname = @schema AND tablename = 'outbox_events'
+            WHERE schemaname = @schema AND tablename = @table
             UNION ALL
             SELECT 'constraint|' || conname || '|' || replace(pg_get_constraintdef(oid), 'public.', '')
-            FROM pg_constraint WHERE conrelid = to_regclass(@schema || '.outbox_events')
+            FROM pg_constraint WHERE conrelid = to_regclass(@schema || '.' || @table)
             """;
-        var fresh = await connection.QueryAsync<string>(shape, new { schema = "public" });
-        var upgraded = await connection.QueryAsync<string>(shape, new { schema = "upgrade" });
-        Assert.That(upgraded, Is.EquivalentTo(fresh));
+        foreach (var table in new[] { "outbox_events", "share_links", "trash_operations" })
+        {
+            var fresh = await connection.QueryAsync<string>(shape, new { schema = "public", table });
+            var upgraded = await connection.QueryAsync<string>(shape, new { schema = "upgrade", table });
+            Assert.That(upgraded, Is.EquivalentTo(fresh), table);
+        }
+        const string entryTable = "directory_entries";
+        var freshEntry = await connection.QueryAsync<string>(shape, new { schema = "public", table = entryTable });
+        var upgradedEntry = await connection.QueryAsync<string>(shape, new { schema = "upgrade", table = entryTable });
+        var foreignKeyAndIndex = freshEntry.Where(x => x.Contains("entries_trash_operation")).ToArray();
+        Assert.That(foreignKeyAndIndex, Has.Length.EqualTo(2));
+        Assert.That(upgradedEntry.Where(x => x.Contains("entries_trash_operation")), Is.EquivalentTo(foreignKeyAndIndex));
     }
 
     private sealed record Unregistered(DateTimeOffset OccurredAt) : DomainEvent(OccurredAt);

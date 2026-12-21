@@ -308,15 +308,15 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(harness.RolledBackCalls, Does.Contain("analysis.add"));
     }
 
-    [TestCase(TestName = "FA-06-11 ExecuteAsync_ShouldRollbackRescanWhenPlannedEventFails")]
-    public async Task ExecuteAsync_ShouldRollbackRescanWhenPlannedEventFails()
+    [TestCase(TestName = "FA-06-11 ExecuteAsync_ShouldRollbackRescanWhenPlannedEventSaveFails")]
+    public async Task ExecuteAsync_ShouldRollbackRescanWhenPlannedEventSaveFails()
     {
         var harness = new FileAnalysisTestHarness();
         var file = FileAnalysisTestData.File(scanStatus: FileScanStatus.Failed, version: 8);
         var previous = FileAnalysisTestData.Analysis(
             file: file, type: FileAnalysisType.MalwareScan, status: FileAnalysisStatus.Failed);
         harness.Seed(previous, file);
-        harness.PlannedEventFailure = FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
 
         var result = await harness.Retry.ExecuteAsync(
             new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), previous.PublicId));
@@ -325,7 +325,7 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(harness.FileUpdates, Has.Count.EqualTo(1));
         Assert.That(harness.AnalysisAdds, Has.Count.EqualTo(1));
         Assert.That(harness.PlannedEvents, Has.Count.EqualTo(1));
-        Assert.That(harness.Saves, Is.Empty);
+        Assert.That(harness.Saves, Has.Count.EqualTo(1));
         Assert.That(harness.Transaction.CommitCount, Is.Zero);
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
         Assert.That(harness.RolledBackCalls, Does.Contain("file.update"));

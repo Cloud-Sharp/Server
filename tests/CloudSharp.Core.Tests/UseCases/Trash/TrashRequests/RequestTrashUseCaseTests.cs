@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -56,7 +56,7 @@ public class RequestTrashUseCaseTests
         Assert.That(harness.FileUpdates, Is.Empty);
         Assert.That(harness.Operations.EarlierChecks, Is.Empty);
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationRequested, added.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationRequested), added.PublicId) }));
         Assert.That(harness.Effects.Audits,
             Is.EqualTo(new[] { (added.PublicId, (long?)harness.Context.Space.UserId, (string?)null) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (1, 0, 1, 1, 1) }));

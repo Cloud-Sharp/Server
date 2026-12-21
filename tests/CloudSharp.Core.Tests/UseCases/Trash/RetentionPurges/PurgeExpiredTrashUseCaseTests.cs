@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
@@ -53,7 +53,7 @@ public class PurgeExpiredTrashUseCaseTests
         Assert.That(update.Entry.TrashOperationId, Is.EqualTo(TrashTestData.NewOperationId));
         Assert.That(update.ExpectedVersion, Is.EqualTo(root.Folder.Version));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationRequested, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationRequested), operation.PublicId) }));
         Assert.That(harness.Effects.Audits, Is.EqualTo(new[] { (operation.PublicId, (long?)null, (string?)null) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (1, 0, 1, 1, 1) }));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
@@ -143,7 +143,7 @@ public class PurgeExpiredTrashUseCaseTests
         Assert.That(harness.Operations.Updates, Is.Empty);
         Assert.That(harness.UpdatedEntryIds, Is.EqualTo(new[] { expired.Folder.Id }));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationRequested, added.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationRequested), added.PublicId) }));
         Assert.That(harness.UnitOfWork.SaveChangesCallCount, Is.EqualTo(1));
     }
 
@@ -166,7 +166,7 @@ public class PurgeExpiredTrashUseCaseTests
     private static PurgeExpiredTrashUseCase UseCase(
         TrashWriteHarness harness, FakeSpaceRepository spaces, RetentionReader reader) => new(
             reader, spaces, harness, harness.Folders, harness.Files, harness.Ancestry,
-            harness.Operations, harness.Operations, harness, harness, harness.Effects, harness.Effects,
+            harness.Operations, harness.Operations, harness, harness, harness.Effects,
             harness.UnitOfWork, harness.Transaction, harness.Clock, Retention);
 
     private static FolderReadSnapshot ExpiredFolder(

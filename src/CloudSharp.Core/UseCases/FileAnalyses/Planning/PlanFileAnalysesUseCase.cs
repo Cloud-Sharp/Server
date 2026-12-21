@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -23,7 +22,6 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
     private IMalwareScanPolicyReader ScanPolicyReader { get; } = null!;
     private IFileAnalysisWriter AnalysisWriter { get; } = null!;
     private IFileWriter FileWriter { get; } = null!;
-    private IFileAnalysisEventWriter EventWriter { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -38,7 +36,6 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
         IMalwareScanPolicyReader scanPolicyReader,
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
-        IFileAnalysisEventWriter eventWriter,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
@@ -50,7 +47,6 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
         ScanPolicyReader = scanPolicyReader;
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
-        EventWriter = eventWriter;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -69,7 +65,7 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
         }
 
         if (AdminFileReader is null || FileAccessReader is null || AnalysisReader is null || ScanPolicyReader is null
-            || AnalysisWriter is null || FileWriter is null || EventWriter is null || UnitOfWork is null
+            || AnalysisWriter is null || FileWriter is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null || Settings is null)
         {
             return Result.Fail<PlanFileAnalysesResultDto>(CommonError.DependencyUnavailable());
@@ -166,12 +162,6 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
                     if (added.IsFailed)
                     {
                         return added;
-                    }
-
-                    var planned = await EventWriter.AddPlannedAsync(analysis.PublicId, analysis.AnalysisType, now, ct);
-                    if (planned.IsFailed)
-                    {
-                        return planned;
                     }
                 }
 

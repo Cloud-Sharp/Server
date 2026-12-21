@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
@@ -26,7 +25,6 @@ public sealed class RequestTrashUseCase : IUseCase<RequestTrashCommand, TrashOpe
     private ITrashOperationWriter OperationWriter { get; } = null!;
     private IFolderWriter FolderWriter { get; } = null!;
     private IFileWriter FileWriter { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
     private ITrashOperationAuditWriter AuditWriter { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -44,7 +42,6 @@ public sealed class RequestTrashUseCase : IUseCase<RequestTrashCommand, TrashOpe
         ITrashOperationWriter operationWriter,
         IFolderWriter folderWriter,
         IFileWriter fileWriter,
-        ITrashOperationEventWriter eventWriter,
         ITrashOperationAuditWriter auditWriter,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -59,7 +56,6 @@ public sealed class RequestTrashUseCase : IUseCase<RequestTrashCommand, TrashOpe
         OperationWriter = operationWriter;
         FolderWriter = folderWriter;
         FileWriter = fileWriter;
-        EventWriter = eventWriter;
         AuditWriter = auditWriter;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -80,7 +76,7 @@ public sealed class RequestTrashUseCase : IUseCase<RequestTrashCommand, TrashOpe
 
         if (TreeLock is null || SpaceReader is null || FolderReader is null || FileReader is null
             || AncestryReader is null || OperationReader is null || OperationWriter is null
-            || FolderWriter is null || FileWriter is null || EventWriter is null || AuditWriter is null
+            || FolderWriter is null || FileWriter is null || AuditWriter is null
             || UnitOfWork is null || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<TrashOperationDto>(CommonError.DependencyUnavailable());
@@ -185,7 +181,7 @@ public sealed class RequestTrashUseCase : IUseCase<RequestTrashCommand, TrashOpe
         }
 
         var commitResult = await TrashRequestSupport.CommitRequestAsync(
-            operation, EventWriter!, AuditWriter!, UnitOfWork!, isRestore: false, cancellationToken);
+            operation, AuditWriter!, UnitOfWork!, isRestore: false, cancellationToken);
         if (commitResult.IsFailed)
         {
             return Result.Fail<TrashOperationDto>(commitResult.Errors);

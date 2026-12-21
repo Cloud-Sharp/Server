@@ -2,7 +2,7 @@
 
 도메인이 새 Aggregate 생성과 실제 상태 전이를 기록하는 불변 record의 정의다. 수집과 Outbox 적재는 [Transactional Outbox와 Worker 설계](../adr/outbox-worker.md#도메인-이벤트의-발생)를, 외부로 보내는 이름과 payload는 [이벤트 목록과 메시지 계약](../../contracts/events/README.md#이벤트-목록)을 따른다. 이 문서는 그 사이에서 도메인이 무엇을 언제 기록하는지 정한다.
 
-도메인이 `Raise`로 기록한 변경을 저장소가 수집하고 [EventCatalog](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)가 공개 계약을 검증한다. 커밋이 확인된 이벤트만 원본에서 제거한다. [저장소 연결 현황](../adr/outbox-worker.md#기존-포트-전환)에 자동 적재 경로와 미완성 포트의 전환 조건을 정리했다.
+도메인이 `Raise`로 기록한 변경을 저장소가 수집하고 [EventCatalog](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)가 공개 계약을 검증한다. 커밋이 확인된 이벤트만 원본에서 제거한다. [저장소별 수집 경로](../adr/outbox-worker.md#저장소별-수집-경로)에서 조건부 갱신과 동시성 충돌 처리를 확인할 수 있다.
 
 ## 공통 규칙
 

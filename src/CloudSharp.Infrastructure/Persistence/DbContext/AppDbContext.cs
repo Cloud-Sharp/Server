@@ -40,6 +40,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<TagEntity> Tags => Set<TagEntity>();
     public DbSet<FileTagEntity> FileTags => Set<FileTagEntity>();
     public DbSet<FileAnalysisEntity> FileAnalyses => Set<FileAnalysisEntity>();
+    public DbSet<ShareLinkEntity> ShareLinks => Set<ShareLinkEntity>();
+    public DbSet<TrashOperationEntity> TrashOperations => Set<TrashOperationEntity>();
     public DbSet<NotificationEntity> Notifications => Set<NotificationEntity>();
     public DbSet<WorkerJobExecutionEntity> WorkerJobExecutions => Set<WorkerJobExecutionEntity>();
     public DbSet<OutboxEventEntity> OutboxEvents => Set<OutboxEventEntity>();

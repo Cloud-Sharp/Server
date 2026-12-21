@@ -4,4 +4,4 @@
 
 업무 변경은 Aggregate에 기록한다. 저장소가 수락한 변경을 수집하고 UnitOfWork가 커밋 전에 검증한다. 상태 변경 없이 새로 전달하는 경우에만 [IEventCollector.Add](IEventCollector.cs)를 트랜잭션 안에서 호출한다. [IOutboxRelay](IOutboxRelay.cs)는 별도 프로세스에서 커밋된 행을 읽는다.
 
-공유 링크·휴지통·파일 분석용 기존 이벤트 포트는 해당 쓰기 저장소가 수집을 시작할 때 함께 제거한다. [포트별 전환 조건](../../../../docs/adr/outbox-worker.md#기존-포트-전환)을 따른다.
+공유 링크·휴지통·파일 분석도 저장소에서 같은 수집기에 등록한다. [저장소별 수집 경로](../../../../docs/adr/outbox-worker.md#저장소별-수집-경로)에 동시성 검사와 수집 조건을 정리했다.

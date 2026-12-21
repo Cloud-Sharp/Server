@@ -91,7 +91,7 @@ Production v1은 기존 데모를 점진적으로 고치는 프로젝트가 아�
 | DB·Redis·Storage 어댑터 | 미착수 | EF entity, migration, repository, Redis와 Local FS 구현 없음 |
 | 인증·인가 | 미착수 | 세션 handler, 권한 policy, endpoint filter 없음 |
 | 제품 Endpoint | 미착수 | Auth, Space, File, Upload 등 실제 endpoint 없음 |
-| Worker·Outbox | 설계 | 도메인별 이벤트 포트는 존재한다. 공통 수집·적재, Relay와 Worker는 [전환 계획](adr/outbox-worker.md#기존-포트-전환)에 따라 구현한다. |
+| Worker·Outbox | 부분 구현 | [저장소별 이벤트 수집](adr/outbox-worker.md#저장소별-수집-경로), 트랜잭션 적재, 독립 Relay와 알림 Worker, API의 Realtime을 구현했다. 분석·휴지통 소비 Worker의 연결이 남아 있다. |
 | 자동화된 테스트 | 미착수 | 테스트 프로젝트와 폴더 골격만 존재 |
 | 계약·배포·운영 | 문서 골격 | `contracts`, `deploy`, `ops`, `scripts`는 대부분 README placeholder |
 

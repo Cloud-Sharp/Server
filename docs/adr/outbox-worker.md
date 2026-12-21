@@ -8,12 +8,12 @@
 
 | 구분 | 현재 저장소 | 목표 |
 |---|---|---|
-| 이벤트 발생 | Space·멤버십·초대·Mount·파일·폴더·태그의 구현된 변경과 공유 링크·휴지통·분석의 도메인 행위가 `Raise`를 호출한다. | [남은 세 포트](#기존-포트-전환)는 저장소를 연결할 때 전환한다. |
+| 이벤트 발생 | Space·멤버십·초대·Mount·파일·폴더·태그·공유 링크·휴지통·파일 분석의 도메인 행위가 `Raise`를 호출한다. | [저장소별 수집 경로](#저장소별-수집-경로)를 유지하고 새 행위도 같은 방식으로 연결한다. |
 | 적재 | EF 저장소와 조건부 Dapper 쓰기가 [수집기](../../src/CloudSharp.Infrastructure/Persistence/Transactions/DomainEventCollector.cs)를 공유한다. `SaveChangesAsync`가 같은 트랜잭션에서 업무 변경과 `outbox_events`를 저장한다. | 새 쓰기 경로에도 동일한 수집 절차를 적용한다. |
-| 전달 | [독립 Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md)가 공용 Redis Stream에 발행한다. API의 Realtime과 별도 알림 Worker가 각각 읽는다. | 분석·휴지통 Worker는 해당 저장 포트와 함께 연결한다. |
+| 전달 | [독립 Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md)가 공용 Redis Stream에 발행한다. API의 Realtime과 별도 알림 Worker가 각각 읽는다. | 분석·휴지통 Worker는 조회·실행 포트가 준비되면 연결한다. |
 | 복구 | 휴지통·파일 분석의 업무 복구 유즈케이스가 있다. | 인프라 장애는 자동 복구한다. 처리 실패는 해당 그룹의 작업만 DLQ에 보관한다. |
 
-[전체 흐름](#전체-흐름) · [적재 방식](#이벤트-수집과-적재) · [트랜잭션 수명](#저장과-트랜잭션-수명) · [장애별 동작](#장애별-동작) · [기존 포트 전환](#기존-포트-전환) · [단계별 검증](#구현-순서와-검증-기준)
+[전체 흐름](#전체-흐름) · [적재 방식](#이벤트-수집과-적재) · [트랜잭션 수명](#저장과-트랜잭션-수명) · [장애별 동작](#장애별-동작) · [저장소별 수집 경로](#저장소별-수집-경로) · [단계별 검증](#구현-순서와-검증-기준)
 
 관련 문서에는 [도메인별 이벤트 정의](../events/README.md), [소비자 그룹](../events/consumer-groups.md), [이벤트 목록과 메시지 계약](../../contracts/events/README.md)과 [저장소 공통 계약](../repositories/persistence-repositories.md)이 있다.
 
@@ -75,7 +75,7 @@ flowchart TD
 
 ### 공유 링크 폐기 예시
 
-[ShareLink](../../src/CloudSharp.Core/Domain/ShareLinks/ShareLink.cs)는 링크를 생성하거나 복원할 때 Space와 Mount의 공개 ID를 받는다. 아래는 저장소가 도메인 이벤트를 수집하도록 전환한 뒤의 폐기 예시다.
+[ShareLink](../../src/CloudSharp.Core/Domain/ShareLinks/ShareLink.cs)는 링크를 생성하거나 복원할 때 Space와 Mount의 공개 ID를 받는다. 위치가 비어 있으면 수집기가 저장 전에 공개 ID를 조회한다.
 
 ```csharp
 public interface IDomainEvent
@@ -162,7 +162,7 @@ EF Writer는 변경을 수락한 직후 `dbContext.Events.Capture(aggregate)`를
 
 ### 스냅샷과 예약 작업
 
-- **휴지통**의 [현재 쓰기 포트](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationWriter.cs)는 변경할 값도 스냅샷으로 받는다. 목표 계약은 `AddAsync(TrashOperation operation, …)`과 `TryUpdateAsync(TrashOperation change, TrashOperationSnapshot observed, …)`다. 변경할 도메인을 Writer까지 전달하고 읽기·동시성 비교에는 기존 스냅샷을 유지한다. 내부 ID가 필요하면 현재처럼 등록 결과로 반환한다. 작업 완료 이벤트는 점유 조건이 통과한 경우에만 수집한다.
+- **휴지통**의 [쓰기 포트](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationWriter.cs)는 생성과 갱신 시 `TrashOperation`을 받는다. `AddAsync`가 반환한 내부 ID로 대상 항목을 같은 트랜잭션에서 연결한다. `TryUpdateAsync`는 `TrashOperationSnapshot`에 있는 상태·시도 횟수·Worker·lease·진행 위치 등을 조건으로 갱신한다. 다른 작업자가 먼저 변경하면 `false`를 반환하고 해당 이벤트를 수집하지 않는다.
 - **파일 분석**은 실행을 만들 때 `FileAnalysisPlanned`를 한 번 기록한다. 즉시 실행은 `now`, 지연 실행은 호출자가 정책으로 계산한 UTC 시각을 생성·예약 행위에 전달한다. `ScheduleRetry(now, availableAt)` 내부에서 공용 생성 함수를 호출해도 계획은 한 건이다. 발생 시각과 전달 가능 시각은 분리해 후자를 `available_at`에 매핑한다.
 - **자동 태그**는 [ApplyAutoTagsStep](../../src/CloudSharp.Core/UseCases/FileAnalyses/MetadataCompletions/ApplyAutoTagsStep.cs)에서 새 Tag의 내부 ID를 얻기 위해 중간 저장을 한다. 이때 `TagCreated`를 저장하고, 파일 연결이 실제로 바뀐 다음 저장에서 `FileTagsChanged`를 추가한다. 이후 분석 결과 저장에 실패하면 앞의 두 기록도 취소한다.
 
@@ -304,21 +304,21 @@ EF Writer는 변경을 수락한 직후 `dbContext.Events.Capture(aggregate)`를
 - Redis 데이터 유실이 확인되면 보존된 Outbox와 발행 당시 담당 그룹의 실행 이력을 대조한다. 누락된 전달은 같은 EventId로 복원한다. 완료한 그룹은 처리를 건너뛰고, 격리한 실패는 같은 FailureId로 DLQ에 복원한다. 원본 보존 범위를 벗어나 복원할 수 없는 항목은 경보와 운영 조사 대상으로 남긴다.
 - 운영 지표는 발행 가능한 가장 오래된 이벤트의 지연, 만료된 점유 수, 그룹별 미처리 건수와 지연, DLQ 기록 대기 시간, 미해결 실패 수다. 최초 격리, 발행 중단, 복구 정체를 경보로 알린다. 로그에는 EventId, 그룹, JobId, FailureId, 오류 코드와 상관관계 ID를 사용한다. payload 원문과 비밀값은 기록하지 않는다.
 
-## 기존 포트 전환
+## 저장소별 수집 경로
 
-전환 단위는 같은 이벤트를 만드는 모든 경로다. 기존 발행 호출과 자동 수집을 동시에 켜면 각각 새 ID를 만들 수 있어 EventId 유일성으로 중복을 막을 수 없다. 각 단위에서 도메인과 매핑, Writer 수집, 기존 호출 제거, 테스트 전환을 함께 반영한다.
+업무 변경마다 해당 도메인이 이벤트를 만든다. 유즈케이스는 업무 저장 포트와 `IUnitOfWork`를 호출한다. [상태 변경 없는 재전달](#상태-변경-없는-재전달)만 `IEventCollector`를 직접 사용한다.
 
-| 기존 포트 | 도메인 발생 위치 | 구현 상태와 전환 조건 |
+| 저장소 | 도메인 행위 | 수집과 저장 조건 |
 |---|---|---|
-| `IShareLinkEventWriter` | `ShareLink` 생성, 정책·상태 변경 | **유지**. 생성·수정·활성·비활성·폐기·만료 경로가 사용한다. 링크 저장소와 대상 영구 삭제 처리가 공개 ID를 포함해 복원하고 링크별 성공을 수집할 때 함께 제거한다. |
-| `ITrashOperationEventWriter` | `TrashOperation` 생성·완료·실패·재시도·재시작 | **유지**. 요청·처리·복구·재시작에서 스냅샷을 쓴다. 변경 객체를 받는 저장소가 조건부 갱신 성공 시에만 수집할 때 제거한다. TR-06 대기 해제와 TR-08 순수 재전달은 `IEventCollector`로 전환했다. |
-| `IFileAnalysisEventWriter` | `FileAnalysis` 생성·예약·완료·부분 완료·실패 | **유지**. 계획·실행·시간 초과·취소·수동 재분석이 사용한다. 분석 저장소가 파일·Space·Mount 공개 ID를 제공하고 계획·종료를 수집할 때 제거한다. FA-03 순수 재전달은 `IEventCollector`로 전환했다. |
-| `IFileScanEventWriter` | `File` 검사 판정 | **제거**. `FileWriter`가 실제 판정 변경을 수집한다. |
-| `IFileMalwareReleasedEventWriter` | `File.ReleaseMalware` | **제거**. 이미 해제한 파일에는 이벤트가 없다. 필수 감사 포트 구현은 별도 작업이다. |
-| `ITagCreatedEventWriter` | `Tag.Create`와 `Tag.CreateForAutoTag` | **제거**. 사용자 생성과 자동 생성을 `TagWriter`에서 수집한다. |
-| `IFileTagsChangedEventWriter` | `File.MarkTagsChanged` | **제거**. 수동 교체와 자동 연결 모두 `FileWriter`를 거친다. |
+| [ShareLinkWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/ShareLinks/ShareLinkWriter.cs) | 생성·정책 변경·활성·비활성·폐기·만료 | 관찰한 버전으로 저장하며 접근 통계를 보존한다. 영구 삭제 시 [ShareLinkRevoker](../../src/CloudSharp.Infrastructure/Persistence/Repositories/ShareLinks/ShareLinkRevoker.cs)가 대상별로 `Revoke`를 호출해 실제 전이한 링크마다 `TARGET_PURGED`를 기록한다. |
+| [TrashOperationWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs) | 생성·완료·실패·재시도·재시작 | 생성은 EF로 등록하고, 갱신은 같은 트랜잭션에서 Dapper로 조건을 확인한다. 활성 작업이 같은 대상과 유형을 선점하면 `TRASH_OPERATION_CONFLICT`로 롤백한다. |
+| [FileAnalysisWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisWriter.cs) | 생성·재예약·완료·부분 완료·실패 | 상태와 할당된 JobId를 함께 대조한다. 실행 순번 충돌은 `ANALYSIS_INVALID_STATE`, 상태·JobId 충돌은 `PRECONDITION_FAILED`로 롤백한다. |
+| `FileWriter` | 검사 판정·격리 해제·태그 연결 변경 | 판정과 연결이 실제로 바뀐 경우에만 수집한다. 격리 해제의 필수 감사 저장은 별도 작업이다. |
+| `TagWriter` | 사용자 태그 및 자동 태그 생성 | 자동 태그의 중간 저장도 같은 트랜잭션에서 처리한다. |
 
-남겨 둔 업무별 포트에는 Outbox 어댑터를 등록하지 않는다. 위의 미완성 저장소를 연결하는 변경에서 기존 호출을 제거해 이중 적재를 방지한다. 업로드 완료 경로를 구현하면 `File.Create`가 남긴 `FileCreated` 한 건을 수집한다. 사용자 정의 역할의 권한 변경·삭제, 시스템 검사 설정 변경은 아직 원천 행위가 없다.
+공유 링크와 휴지통 작업은 등록 시 PostgreSQL 시퀀스에서 내부 ID를 먼저 얻어 관련 행과 Outbox에 사용한다. 공개 이벤트는 Aggregate의 공개 ID를 사용한다. 기존 DB의 [스키마 적용 순서](../../ops/migrations/README.md)와 [PostgreSQL 검증 항목](../tests/infrastructure/outbox-integration-test-cases.yaml)을 함께 확인한다.
+
+업로드 완료 경로를 구현하면 `File.Create`가 남긴 `FileCreated` 한 건을 수집한다. 사용자 정의 역할의 권한 변경·삭제, 시스템 검사 설정 변경은 아직 원천 행위가 없다.
 
 ## 구현 순서와 검증 기준
 

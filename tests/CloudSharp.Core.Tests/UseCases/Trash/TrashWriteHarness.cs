@@ -25,9 +25,12 @@ internal sealed class TrashWriteHarness
     public TrashWriteHarness(SpaceStatus latestSpaceStatus = SpaceStatus.Active)
     {
         SpaceReader = new FakeSpaceAuthorizationReader(Owner(Actor(), latestSpaceStatus));
-        Operations = new RecordingTrashOperations(Session);
         Effects = new RecordingTrashEffects(Session);
+        Operations = new RecordingTrashOperations(Session, Effects);
         Transaction = new FakeTransactionExecutor(Session);
+        var committedEvents = 0;
+        Transaction.OnCommitted = () => committedEvents = Effects.Events.Count;
+        Transaction.OnRolledBack = () => Effects.Events.RemoveRange(committedEvents, Effects.Events.Count - committedEvents);
         UnitOfWork = new FakeUnitOfWork(Session);
         UnitOfWork.BeforeSaveChanges = _ => WritesAtSave.Add((
             Operations.Adds.Count, Operations.Updates.Count, UpdatedEntryIds.Count,
@@ -58,18 +61,18 @@ internal sealed class TrashWriteHarness
 
     public RequestTrashUseCase RequestTrash => new(
         this, SpaceReader, Folders, Files, Ancestry, Operations, Operations, this, this,
-        Effects, Effects, UnitOfWork, Transaction, Clock);
+        Effects, UnitOfWork, Transaction, Clock);
 
     public RequestRestoreUseCase RequestRestore => new(
         this, SpaceReader, Folders, Files, Ancestry, this, this, Operations, Operations, this, this,
-        Effects, UnitOfWork, Transaction, Clock);
+        UnitOfWork, Transaction, Clock);
 
     public RequestPurgeUseCase RequestPurge => new(
         this, SpaceReader, Folders, Files, Ancestry, Operations, Operations, this, this,
-        Effects, Effects, UnitOfWork, Transaction, Clock);
+        Effects, UnitOfWork, Transaction, Clock);
 
     public RetryTrashOperationUseCase Retry => new(
-        Operations, Operations, Effects, Effects, UnitOfWork, Transaction, Clock);
+        Operations, Operations, Effects, UnitOfWork, Transaction, Clock);
 
     public void SeedFolders(params FolderReadSnapshot[] topToDeepest)
     {

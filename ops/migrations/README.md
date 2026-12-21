@@ -8,6 +8,10 @@ Apply [add_outbox.sql](add_outbox.sql) once to the target schema with `users` an
 
 Start the Relay after the API can write the new table. For a rollback, stop the Relay and roll back the application version. Keep the table and pending messages until delivery has been reconciled. The [PostgreSQL integration test](../../tests/CloudSharp.Infrastructure.Tests/Persistence/Transactions/EfCoreTransactionExecutorTests.cs) compares the upgrade schema with a fresh EF schema.
 
+## Share links and trash operations
+
+Apply [add_share_links_and_trash_operations.sql](add_share_links_and_trash_operations.sql) once after the Outbox and content tables are in place and before deploying the updated writers. The schema must include `users`, `spaces`, `mounts`, `directory_entries`, `files` and `folders`. The script creates the two tables and links `directory_entries.trash_operation_id` back to the operation in the same mount. Inspect any existing non-null operation IDs and reconcile them before adding this foreign key. Fresh EF databases already contain the new schema. The file analysis writer uses the existing `file_analyses` table.
+
 ## Event consumers
 
 Apply [add_event_consumers.sql](add_event_consumers.sql) once to an existing CloudSharp schema with `users` and `spaces` before starting the updated API or [notification worker](../../src/CloudSharp.Api/Workers/README.md). It creates `worker_execution_status_t`, `worker_job_executions`, `notifications`, their constraints and indexes in one transaction. Select the target schema in the PostgreSQL client. If these objects already exist, compare their definitions with the EF model before upgrading. Fresh databases get them from the model.

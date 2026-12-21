@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -51,7 +51,7 @@ public class RequestRestoreUseCaseTests
         Assert.That(update.Entry.TrashedAt, Is.EqualTo(root.Folder.TrashedAt));
         Assert.That(update.ExpectedVersion, Is.EqualTo(root.Folder.Version));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationRequested, result.Value.OperationPublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationRequested), result.Value.OperationPublicId) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (1, 0, 1, 1, 0) }));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
     }

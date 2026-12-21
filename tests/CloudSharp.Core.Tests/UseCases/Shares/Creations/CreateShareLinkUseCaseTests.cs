@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.ShareLinks.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Common.Errors;
@@ -81,7 +81,7 @@ public sealed class CreateShareLinkUseCaseTests
         Assert.That(result.Value.ShareToken, Is.EqualTo(issued.PlainToken));
         Assert.That(result.Value.ShareUrl, Is.EqualTo($"/share/{issued.PlainToken}"));
         Assert.That(result.Value.Version, Is.EqualTo(saved.Version));
-        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (ShareLinkEventKind.ShareLinkCreated, saved.PublicId) }));
+        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (typeof(ShareLinkCreated), saved.PublicId) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (1, 0, 1) }));
         harness.AssertCommitted();
     }
@@ -305,12 +305,12 @@ public sealed class CreateShareLinkUseCaseTests
     }
 
     [Test]
-    public async Task ExecuteAsync_ShouldRollbackWhenOutboxRegistrationFails()
+    public async Task ExecuteAsync_ShouldRollbackWhenOutboxSaveFails()
     {
         // Arrange
         var harness = new ShareWriteHarness();
         harness.SeedFolders(FolderData.Snapshot(101));
-        harness.Store.EventFailure = CommonError.DependencyUnavailable();
+        harness.UnitOfWork.SaveChangesFailureFactory = _ => CommonError.DependencyUnavailable();
 
         // Act
         var result = await harness.Create.ExecuteAsync(FolderCommand(harness));
@@ -318,7 +318,7 @@ public sealed class CreateShareLinkUseCaseTests
         // Assert
         AssertError(result, ErrorCodes.Common.DependencyUnavailable);
         Assert.That(harness.Store.Adds, Has.Count.EqualTo(1));
-        Assert.That(harness.UnitOfWork.SaveChangesCallCount, Is.Zero);
+        Assert.That(harness.UnitOfWork.SaveChangesCallCount, Is.EqualTo(1));
         harness.AssertRolledBack();
     }
 

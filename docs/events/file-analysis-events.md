@@ -54,4 +54,4 @@ public sealed record FileAnalysisFailed(
 ## 저장 경로
 
 - `Create`와 `ScheduleRetry`가 UTC `availableAt`을 받아 한 번만 계획을 기록한다. [예약 작업](../adr/outbox-worker.md#스냅샷과-예약-작업)을 따른다.
-- FA-03의 순수 재전달은 `IEventCollector`를 쓴다. 계획과 종료를 수집하는 분석 저장소를 연결할 때 나머지 `IFileAnalysisEventWriter` 호출을 함께 제거한다.
+- [FileAnalysisWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisWriter.cs)가 계획과 종료를 수집한다. 상태 또는 JobId가 달라지면 저장이 실패하고 이번 트랜잭션의 이벤트도 롤백된다. FA-03에서 상태 변경 없이 다시 전달할 때만 `IEventCollector`를 쓴다.

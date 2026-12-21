@@ -29,11 +29,13 @@ internal sealed class DomainEventCollector : IEventCollector
         InAttempt = true;
     }
 
-    public void Capture(AggregateRoot owner)
+    public void Capture(AggregateRoot owner, long? assignedId = null)
     {
         var events = owner.DomainEvents;
         if (events.Count == 0) return;
         var references = OutboxReferences.From(owner);
+        if (references is not null && assignedId.HasValue)
+            references = references with { AggregateId = assignedId.Value };
         foreach (var source in events)
             Track(new(source, owner, references));
     }

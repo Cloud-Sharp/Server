@@ -5,7 +5,7 @@ using FluentResults;
 
 namespace CloudSharp.Core.Tests.UseCases.Trash;
 
-internal sealed class RecordingTrashOperations(FakePersistenceSession? session = null)
+internal sealed class RecordingTrashOperations(FakePersistenceSession? session = null, RecordingTrashEffects? effects = null)
     : ITrashOperationReader, ITrashOperationWriter
 {
     private readonly Dictionary<Guid, TrashOperationSnapshot> _operations = [];
@@ -77,19 +77,23 @@ internal sealed class RecordingTrashOperations(FakePersistenceSession? session =
     }
 
     public Task<Result<long>> AddAsync(
-        TrashOperationSnapshot operation, CancellationToken cancellationToken = default)
+        TrashOperation operation, CancellationToken cancellationToken = default)
     {
         RequireTransaction();
-        Adds.Add(operation);
+        Adds.Add(TrashOperationSnapshot.FromDomain(operation));
+        if (AddResult.IsSuccess) effects!.Capture(operation);
         return Task.FromResult(AddResult);
     }
 
     public Task<Result<bool>> TryUpdateAsync(
-        TrashOperationSnapshot operation, TrashOperationSnapshot observed, CancellationToken cancellationToken = default)
+        TrashOperation operation, TrashOperationSnapshot observed, CancellationToken cancellationToken = default)
     {
         RequireTransaction();
-        Updates.Add((operation, observed));
-        return Task.FromResult(Result.Ok(AcceptUpdate(operation)));
+        var change = TrashOperationSnapshot.FromDomain(operation);
+        Updates.Add((change, observed));
+        var accepted = AcceptUpdate(change);
+        if (accepted) effects!.Capture(operation);
+        return Task.FromResult(Result.Ok(accepted));
     }
 
     private Result<TrashOperationSnapshot?> ReadResult(TrashOperationSnapshot? operation) =>

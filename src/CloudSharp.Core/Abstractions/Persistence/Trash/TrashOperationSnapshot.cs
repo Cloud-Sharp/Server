@@ -30,7 +30,7 @@ public sealed record TrashOperationSnapshot(
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; init; }
 
-    public TrashOperation ToDomain()
+    public TrashOperationTarget ToDomainTarget()
     {
         ArgumentNullException.ThrowIfNull(Target);
         var targetType = Target.Type switch
@@ -39,9 +39,14 @@ public sealed record TrashOperationSnapshot(
             ContentEntryType.File => TrashOperationTargetType.File,
             _ => throw new ArgumentOutOfRangeException(nameof(Target), "Unsupported trash operation target type."),
         };
+        return new TrashOperationTarget(TargetEntryId, targetType, Target.PublicId);
+    }
+
+    public TrashOperation ToDomain()
+    {
         return TrashOperation.Reconstitute(
             Id, PublicId, SpaceId, MountId, RequestedByUserId, OperationType,
-            new TrashOperationTarget(TargetEntryId, targetType, Target.PublicId), Status,
+            ToDomainTarget(), Status,
             Cursor, ProcessedCount, Attempt, WorkerId, LeaseExpiresAt, LastErrorCode,
             CreatedAt, UpdatedAt, StartedAt, CompletedAt, Location, RequesterPublicId);
     }

@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -19,7 +18,6 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
     private IMalwareScanPolicyReader ScanPolicyReader { get; } = null!;
     private IFileAnalysisWriter AnalysisWriter { get; } = null!;
     private IFileWriter FileWriter { get; } = null!;
-    private IFileAnalysisEventWriter EventWriter { get; } = null!;
     private IFileAnalysisAuditWriter AuditWriter { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -34,7 +32,6 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
         IMalwareScanPolicyReader scanPolicyReader,
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
-        IFileAnalysisEventWriter eventWriter,
         IFileAnalysisAuditWriter auditWriter,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -46,7 +43,6 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
         ScanPolicyReader = scanPolicyReader;
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
-        EventWriter = eventWriter;
         AuditWriter = auditWriter;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -67,7 +63,7 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
         }
 
         if (AnalysisReader is null || FileAccessReader is null || ScanPolicyReader is null
-            || AnalysisWriter is null || FileWriter is null || EventWriter is null || AuditWriter is null
+            || AnalysisWriter is null || FileWriter is null || AuditWriter is null
             || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
         {
             return Result.Fail<FileAnalysisDto>(CommonError.DependencyUnavailable());
@@ -77,7 +73,7 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
             ?? throw new InvalidOperationException("The authorized space context does not contain a verified actor.");
         var workflow = new FileAnalysisManualRetryWorkflow(
             AnalysisReader, FileAccessReader, ScanPolicyReader, AnalysisWriter, FileWriter,
-            EventWriter, AuditWriter, UnitOfWork, TransactionExecutor, Clock, Settings);
+            AuditWriter, UnitOfWork, TransactionExecutor, Clock, Settings);
         var retried = await workflow.ExecuteAsync(
             new FileAnalysisManualRetryEntryPoint(
                 ct => ReadMountTargetAsync(command, ct),

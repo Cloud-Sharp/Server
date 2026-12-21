@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.TrashOperations;
@@ -56,9 +56,9 @@ public class RecoverTrashOperationsUseCaseTests
         Assert.That(update.Change.LastErrorCode, Is.EqualTo(due.LastErrorCode));
         Assert.That(harness.Effects.Events, Is.EquivalentTo(new[]
         {
-            (TrashOperationEventKind.TrashOperationRequested, due.PublicId),
-            (TrashOperationEventKind.TrashOperationRequested, expired.PublicId),
-            (TrashOperationEventKind.TrashOperationRequested, delayed.PublicId),
+            (typeof(TrashOperationRequested), due.PublicId),
+            (typeof(TrashOperationRequested), expired.PublicId),
+            (typeof(TrashOperationRequested), delayed.PublicId),
         }));
         Assert.That(harness.UpdatedEntryIds, Is.Empty);
         Assert.That(harness.Transaction.RollbackCount, Is.Zero);
@@ -86,7 +86,7 @@ public class RecoverTrashOperationsUseCaseTests
     }
 
     private static RecoverTrashOperationsUseCase UseCase(TrashWriteHarness harness, MaintenanceReader reader) =>
-        new(reader, harness.Operations, harness.Effects, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock);
+        new(reader, harness.Operations, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock);
 
     private sealed class MaintenanceReader(params TrashOperationSnapshot[] due) : ITrashMaintenanceReader
     {

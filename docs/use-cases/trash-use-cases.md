@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 파일·폴더를 휴지통으로 옮기고, 복원하고, 영구 삭제하는 TrashOperation 유즈케이스를 다룬다. 휴지통 목록, 작업 요청과 조회, 작업을 처리하는 Worker, 보존 기간이 지난 항목의 자동 영구 삭제와 메타데이터 정리가 대상이다. 휴지통에 들어간 항목의 상세·목록·검색·원문 접근 규칙은 [Folder](folder-use-cases.md)·[File](file-use-cases.md)·[Content](content-use-cases.md) 유즈케이스가 맡고, 이 문서는 그 상태를 바꾸는 쪽을 다룬다. [TrashOperation 도메인 설계](../../.llm/domains/trash-operation.md) · [휴지통 파이프라인](../../.llm/pipeline/trash.md) · [휴지통 API 설계](../../.llm/api/trash-tags.md#1-endpoint-목록) · [콘텐츠 테이블](../../.llm/database/content.md#trash_operations) · [권한 계약](../../contracts/permissions/README.md#휴지통태그공유-endpoint) · [휴지통 행위 코드](../../src/CloudSharp.Core/Domain/DirectoryEntries/DirectoryEntry.cs)
 
-현재 Core에는 `DirectoryEntry`의 휴지통 행위(`BeginTrash`·`MarkTrashed`·`Restore`·`BeginPurge`·`MarkPurged`)와 이를 위임하는 `File`·`Folder`만 있다. `TrashOperation` 도메인, 오류 코드, 포트, 유즈케이스, `trash_operations` 테이블, endpoint와 Worker는 아직 없다. Folder·File 유즈케이스가 이 문서로 넘긴 결정(요청의 잠금 방식, 복원 중간 상태, 복원 깊이 초과 오류, 휴지통 API의 Mount 권한, `TRASH_OPERATION_CONFLICT` 조건)과 [휴지통 파이프라인의 미결 항목](../../.llm/pipeline/trash.md#9-미결-항목)을 여기서 정한다. `.llm` 설계에 없거나 설계와 다르게 정한 동작은 [휴지통 기본값](#휴지통-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 기본값은 모두 확정했고 `.llm` 설계와 Folder·File·Content 유즈케이스에 반영했다. 코드와 스키마는 아직 바꾸지 않았으며, 남은 작업은 [선행 변경](#선행-변경)에 있다.
+Core의 `TrashOperation`과 요청·처리·복구 유즈케이스, [PostgreSQL 쓰기 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)와 [Outbox 적재](../events/trash-operation-events.md#저장-경로)를 구현했다. 조회 포트, endpoint와 소비 Worker의 연결이 남아 있다. Folder·File 유즈케이스가 이 문서로 넘긴 결정(요청의 잠금 방식, 복원 중간 상태, 복원 깊이 초과 오류, 휴지통 API의 Mount 권한, `TRASH_OPERATION_CONFLICT` 조건)과 [휴지통 파이프라인의 미결 항목](../../.llm/pipeline/trash.md#9-미결-항목)을 여기서 정한다. `.llm` 설계에 없거나 설계와 다르게 정한 동작은 [휴지통 기본값](#휴지통-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 기본값은 모두 확정했고 `.llm` 설계와 Folder·File·Content 유즈케이스에 반영했다. [선행 변경](#선행-변경)에 관련 구현 범위를 정리했다.
 
 ## 공통 규칙
 
@@ -56,7 +56,7 @@ stateDiagram-v2
 | TR-10 | 실패 작업 조회 (관리자) | `GET /api/v2/admin/trash-operations` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
 | TR-11 | 작업 재시작 (관리자) | `POST /api/v2/admin/trash-operations/{operationPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, `FAILED` 작업 | 200, 작업 |
 
-파일·폴더의 `DELETE` endpoint는 두지 않는다. 휴지통 이동·복원·영구 삭제는 세 유형을 받는 작업 생성 endpoint 하나로만 하며, 파일 하나도 같은 비동기 흐름으로 처리한다. 요청 직후 대상이 중간 상태가 되므로, 화면은 Worker를 기다리지 않고 바로 반영할 수 있다. 구현은 기획서 로드맵의 trash·purge(P2-09, P0)에 맞추며, Folder·File metadata(P2-02)와 Outbox(P1-07) 뒤에 진행한다. 공유 링크 폐기와 파생 자산 삭제는 ShareLink·FileAnalysis를, 감사 기록은 AuditEvent를 구현한 뒤 같은 트랜잭션에 연결한다.
+파일·폴더의 `DELETE` endpoint는 두지 않는다. 휴지통 이동·복원·영구 삭제는 세 유형을 받는 작업 생성 endpoint 하나로만 하며, 파일 하나도 같은 비동기 흐름으로 처리한다. 요청 직후 대상이 중간 상태가 되므로, 화면은 Worker를 기다리지 않고 바로 반영할 수 있다. 구현은 기획서 로드맵의 trash·purge(P2-09, P0)에 맞추며, Folder·File metadata(P2-02)와 Outbox(P1-07) 뒤에 진행한다. 공유 링크 폐기는 작업과 같은 트랜잭션에서 저장한다. 파생 자산 삭제와 감사 기록은 관련 포트 구현이 남아 있다.
 
 ## 휴지통 목록 (TR-01)
 
@@ -297,7 +297,7 @@ TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직�
 | 포트 | 책임 |
 |---|---|
 | `ITrashOperationReader` | Space 내부 ID와 PublicId로 작업 snapshot을 읽는다(TR-05). 대상·유형의 끝나지 않은 작업을 찾는다. 지정 작업보다 먼저 만들어진 끝나지 않은 작업 중 루트가 지정 폴더 아래에 있는 작업이 있는지 반환하고(TR-06 대기), 끝난 작업의 루트를 품고 기다리는 작업을 찾는다. 끝나지 않은 작업마다 루트의 조상 사슬을 보므로 트리 크기가 아니라 작업 수에 비례한다. 관리자 목록을 위해 Space 구분 없이 `FAILED` 작업 페이지를 읽는다(TR-10). |
-| `ITrashOperationWriter` | 전환 후에는 추가·변경할 `TrashOperation`을 받고 비교용으로만 `TrashOperationSnapshot`을 사용한다. 추가 시 내부 ID를 반환한다. 상태·cursor·처리 수·lease 변경은 관찰한 상태와 점유 조건이 맞아야 한다. 수락한 변경만 이벤트를 수집한다. |
+| `ITrashOperationWriter` | 추가·변경할 `TrashOperation`을 받고 비교용으로만 `TrashOperationSnapshot`을 사용한다. 추가 시 내부 ID를 반환한다. 상태·cursor·처리 수·lease 변경은 관찰한 상태와 점유 조건이 맞아야 한다. 수락한 변경만 이벤트를 수집한다. |
 | `IEventCollector` | 선행 작업 완료 후 대기 해제와 TR-08의 상태 변경 없는 재전달에만 사용한다. [이벤트 수집과 적재](../adr/outbox-worker.md#이벤트-수집과-적재) |
 | `ITrashListReader` | Mount의 휴지통 루트를 `trash_operations` 기준으로 유형·정렬·cursor에 따라 한 페이지 읽는다. |
 | `ITrashTreeReader` | 작업 유형별 규칙으로 다음 batch의 하위 항목을 `File`·`Folder` snapshot과 버전으로 읽고 다음 cursor를 돌려준다. |
@@ -305,7 +305,7 @@ TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직�
 | `ITrashMaintenanceReader` | 재시도할 `FAILED` 작업, lease가 끝난 작업, 오래 `PENDING`인 작업을 읽는다. |
 | `IPurgedContentCleaner` | TR-09의 hard delete를 FK 순서대로 집합 단위로 처리한다. 작업 행 정리와 공유 링크 행 정리(`IShareLinkCleaner`)를 메타데이터 정리보다 먼저 호출한다. |
 | 저장소 삭제 포트 | 저장소 객체와 파생 자산을 지운다. 없는 객체는 성공이다. 기획서 storage port의 "객체 삭제"다. |
-| `IShareLinkRevoker` | 대상이 지정 항목인 `ACTIVE`·`DISABLED` 공유 링크의 폐기를 등록한다(Share SH-13). ShareLink 구현 뒤 연결한다. |
+| `IShareLinkRevoker` | 대상이 지정 항목인 `ACTIVE`·`DISABLED` 공유 링크의 폐기를 등록한다(Share SH-13). 실제로 폐기한 링크별로 `ShareLinkRevoked`를 수집한다. |
 | `TrashRetentionPolicy` | 배포 설정의 보존 기간을 받아 `purgeEligibleAt`과 TR-07·TR-09의 기준 시각을 계산한다(`Policies/Retention`). |
 
 `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), `IFolderReader`, `IFileReader`, `IFolderAncestryReader`, `IFolderAncestryBatchReader`, `IFolderHeightReader`, `FolderDepthPolicy`, `IContentNameConflictReader`, `IFolderWriter`, `IFileWriter`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. Space 사용량은 기존 Space 저장 포트로 읽어 `ReleaseUsedStorage`를 호출한 뒤 저장한다. [Repository 공통 계약](../repositories/persistence-repositories.md)
@@ -319,9 +319,9 @@ TR-08은 휴지통 도메인의 복구를 담당한다. 이벤트 재등록 직�
   - `Folder.BeginRestore`는 자신을 부모로 받으면 `FOLDER_CYCLE`이다. 기존 `Restore`는 하위 항목의 제자리 복원에 쓴다. `Reconstitute`는 `RESTORING`에도 `trashedAt`을 요구한다.
   - 자동 재시도(`Retry`)와 달리 관리자 재시작은 시도 수도 0으로 되돌린다(기본값 17).
 - **오류 코드.** `TRASH_INVALID_STATE`, `TRASH_OPERATION_CONFLICT`, `TRASH_RESTORE_NAME_CONFLICT`, `TRASH_STORAGE_DELETE_FAILED`, `TRASH_RETRY_EXHAUSTED`를 추가하고 앞의 셋을 HTTP 카탈로그에 409로 등록한다. 뒤의 둘은 작업의 `lastErrorCode`로만 쓴다. `TRASH_TARGET_NOT_FOUND`는 응답에 쓰지 않으므로 만들지 않는다. UnitOfWork는 활성 작업 부분 유일 인덱스 위반을 `TRASH_OPERATION_CONFLICT`로 바꾼다. Folder·File 유즈케이스에서 정한 `FOLDER_*`·`MOUNT_ARCHIVED`의 카탈로그 등록도 필요하다. 입력 검증용 코드는 400 필드 오류로 나가므로 카탈로그에 등록하지 않는다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
-- **스키마.** `trash_operations`의 EF 엔티티와 migration, `trash_operation_type_t`·`trash_operation_status_t`·`target_type_t`를 만들고 `directory_entries.trash_operation_id`의 순환 외래 키를 연결한다. `directory_entries`·`folders`·`files` 다음에 만든다.
+- **스키마(반영함).** [기존 DB용 SQL](../../ops/migrations/add_share_links_and_trash_operations.sql)이 `trash_operations`와 세 enum을 만들고 `directory_entries`의 `(trash_operation_id, mount_id)`를 작업에 연결한다. EF로 새로 만든 DB에도 같은 제약이 적용된다.
   - `trash_operations.requested_by_user_id`는 null을 허용하고 `updated_at`을 둔다. `idempotency_key_hash` 열과 그 유일 인덱스는 만들지 않는다(기본값 10·11).
-  - `content_lifecycle_status_t`에 `RESTORING`을 넣고 `ux_entries_parent_name_live`·`idx_entries_mount_parent_live`의 조건과 `chk_entries_lifecycle_timestamps`에 반영한다(기본값 4). 콘텐츠 테이블은 아직 어떤 migration에도 없으므로 baseline에서 함께 만든다.
+  - `content_lifecycle_status_t`에 `RESTORING`을 넣고 `ux_entries_parent_name_live`·`idx_entries_mount_parent_live`의 조건과 `chk_entries_lifecycle_timestamps`에 반영한다(기본값 4).
 - **이름 점유.** `IContentNameConflictReader`·`IContentChildrenReader`가 점유로 보는 상태와 업로드 이름 예약 확인에 `RESTORING`을 더하고, 두 포트의 주석도 고친다(기본값 4).
 - **보존 설정.** 휴지통 보존(기본 30일, 1~3650일), 영구 삭제 메타데이터 보존(기본 30일), 끝난 작업 보존(기본 14일)을 Infrastructure의 typed options로 읽고 시작할 때 검증한다. Core의 `TrashRetentionPolicy`(`Policies/Retention`)는 그 값을 받아 계산하며 설정을 직접 읽지 않는다(기본값 16).
 - **설계 문서(반영함).** 이 문서의 결정을 다음 문서에 반영했다.

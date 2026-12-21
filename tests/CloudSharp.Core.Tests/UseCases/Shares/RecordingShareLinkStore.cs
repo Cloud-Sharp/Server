@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.TestSupport.Fakes;
@@ -7,20 +6,19 @@ using FluentResults;
 namespace CloudSharp.Core.Tests.UseCases.Shares;
 
 internal sealed class RecordingShareLinkStore(FakePersistenceSession? session = null)
-    : IShareLinkReader, IShareLinkListReader, IShareLinkMaintenanceReader, IShareLinkWriter, IShareLinkEventWriter
+    : IShareLinkReader, IShareLinkListReader, IShareLinkMaintenanceReader, IShareLinkWriter
 {
     public ShareLinkReadSnapshot? Detail { get; set; }
     public ShareLinkReadPage Page { get; set; } = new([], null);
     public IReadOnlyList<ShareLink> DueLinks { get; set; } = [];
     public IError? ReadFailure { get; set; }
-    public IError? EventFailure { get; set; }
 
     public List<(long MountId, Guid ShareLinkPublicId)> DetailReads { get; } = [];
     public List<ShareLinkListCriteria> PageReads { get; } = [];
     public List<(DateTimeOffset Now, int BatchSize)> DueReads { get; } = [];
     public List<ShareLink> Adds { get; } = [];
     public List<(ShareLink Link, long ExpectedVersion)> Updates { get; } = [];
-    public List<(ShareLinkEventKind Kind, Guid ShareLinkPublicId)> Events { get; } = [];
+    public List<(Type Kind, Guid ShareLinkPublicId)> Events { get; } = [];
 
     public Task<Result<ShareLinkReadSnapshot?>> ReadAsync(
         long mountId, Guid shareLinkPublicId, CancellationToken cancellationToken = default)
@@ -49,6 +47,7 @@ internal sealed class RecordingShareLinkStore(FakePersistenceSession? session = 
     {
         RequireTransaction();
         Adds.Add(ShareTestData.Copy(link));
+        Events.AddRange(link.DomainEvents.Select(e => (e.GetType(), link.PublicId)));
         return Task.FromResult(Result.Ok(501L));
     }
 
@@ -57,15 +56,8 @@ internal sealed class RecordingShareLinkStore(FakePersistenceSession? session = 
     {
         RequireTransaction();
         Updates.Add((ShareTestData.Copy(link), expectedVersion));
+        Events.AddRange(link.DomainEvents.Select(e => (e.GetType(), link.PublicId)));
         return Task.FromResult(Result.Ok());
-    }
-
-    public Task<Result> AddAsync(
-        ShareLinkEventKind kind, Guid shareLinkPublicId, CancellationToken cancellationToken = default)
-    {
-        RequireTransaction();
-        Events.Add((kind, shareLinkPublicId));
-        return Task.FromResult(EventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
     private void RequireTransaction()

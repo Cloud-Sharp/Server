@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Errors;
@@ -14,7 +13,6 @@ public sealed class RetryTrashOperationUseCase : IUseCase<RetryTrashOperationCom
 {
     private ITrashOperationReader OperationReader { get; } = null!;
     private ITrashOperationWriter OperationWriter { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
     private ITrashOperationAuditWriter AuditWriter { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -25,7 +23,6 @@ public sealed class RetryTrashOperationUseCase : IUseCase<RetryTrashOperationCom
     internal RetryTrashOperationUseCase(
         ITrashOperationReader operationReader,
         ITrashOperationWriter operationWriter,
-        ITrashOperationEventWriter eventWriter,
         ITrashOperationAuditWriter auditWriter,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -33,7 +30,6 @@ public sealed class RetryTrashOperationUseCase : IUseCase<RetryTrashOperationCom
     {
         OperationReader = operationReader;
         OperationWriter = operationWriter;
-        EventWriter = eventWriter;
         AuditWriter = auditWriter;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -52,7 +48,7 @@ public sealed class RetryTrashOperationUseCase : IUseCase<RetryTrashOperationCom
             return validation.ToFailureResult<TrashOperationDto>();
         }
 
-        if (OperationReader is null || OperationWriter is null || EventWriter is null || AuditWriter is null
+        if (OperationReader is null || OperationWriter is null || AuditWriter is null
             || UnitOfWork is null || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<TrashOperationDto>(CommonError.DependencyUnavailable());
@@ -96,7 +92,7 @@ public sealed class RetryTrashOperationUseCase : IUseCase<RetryTrashOperationCom
         }
 
         var change = TrashOperationSnapshot.FromDomain(domain);
-        var updateResult = await OperationWriter!.TryUpdateAsync(change, observed, cancellationToken);
+        var updateResult = await OperationWriter!.TryUpdateAsync(domain, observed, cancellationToken);
         if (updateResult.IsFailed)
         {
             return Result.Fail<TrashOperationDto>(updateResult.Errors);
@@ -105,13 +101,6 @@ public sealed class RetryTrashOperationUseCase : IUseCase<RetryTrashOperationCom
         if (!updateResult.Value)
         {
             return Result.Fail<TrashOperationDto>(TrashUseCaseSupport.InvalidState());
-        }
-
-        var eventResult = await EventWriter!.AddAsync(
-            TrashOperationEventKind.TrashOperationRequested, change.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return Result.Fail<TrashOperationDto>(eventResult.Errors);
         }
 
         var auditResult = await AuditWriter!.RecordRestartAsync(

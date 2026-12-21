@@ -239,10 +239,10 @@ use_cases:
           - 충돌한 반영 트랜잭션은 롤백한다. 같은 결과로 반영만 재시도하며 처리 포트 호출은 1회다.
           - 최신 버전을 원본으로 등록하고 중간에 커밋된 이름·태그 변경을 보존한다. 반영 커밋은 1회다.
       - id: FA-02-24
-        given: METADATA 완료와 자동 태그 변경을 등록한 뒤 분석 이벤트 등록에서 DEPENDENCY_UNAVAILABLE이 반환된다.
+        given: METADATA 완료와 자동 태그 변경을 등록한 뒤 Outbox와 함께 저장할 때 DEPENDENCY_UNAVAILABLE이 반환된다.
         when: 결과를 기록한다.
         then:
-          - DEPENDENCY_UNAVAILABLE을 반환한다. 해당 반영 트랜잭션의 후속 저장·커밋은 0회다.
+          - DEPENDENCY_UNAVAILABLE을 반환한다. 결과 반영 트랜잭션의 저장 시도는 1회이고 커밋은 0회다.
           - 완료, 포인터, 태그, 새 계획과 이벤트의 등록분을 함께 롤백한다. 앞서 커밋한 점유는 보존한다.
       - id: FA-02-25
         given: >-
@@ -581,10 +581,10 @@ use_cases:
           - ANALYSIS_INVALID_STATE를 반환한다. 파일 재검사 전이·새 실행·이벤트·감사를 함께 롤백한다.
           - 파일 버전 충돌 전용 재시도와 해당 요청의 커밋은 0회다.
       - id: FA-06-11
-        given: 재검사의 파일과 새 실행을 등록한 뒤 FileAnalysisPlanned 등록에서 DEPENDENCY_UNAVAILABLE이 반환된다.
+        given: 재검사 파일과 새 실행을 등록한 뒤 FileAnalysisPlanned와 함께 저장할 때 DEPENDENCY_UNAVAILABLE이 반환된다.
         when: 검사 재시도를 요청한다.
         then:
-          - DEPENDENCY_UNAVAILABLE을 반환하고 이번 등록분을 롤백한다. 해당 트랜잭션에서 후속 저장과 커밋은 0회다.
+          - 저장을 한 번 시도하고 DEPENDENCY_UNAVAILABLE을 반환한다. 이번 등록분을 롤백하며 커밋은 0회다.
 
   - id: FA-07
     entrypoint: ListAdminFailedFileAnalysesUseCase.ExecuteAsync

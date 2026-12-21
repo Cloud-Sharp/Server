@@ -62,10 +62,10 @@ public sealed record ShareLinkRevoked(
 
 [공개 계약](../../contracts/events/README.md#이벤트-목록)에 `aggregateVersion`, `spacePublicId`와 `mountPublicId`를 담는다. `ShareLinkRevoked`의 `reason`은 `Direct`를 `DIRECT`로, `TargetPurged`를 `TARGET_PURGED`로 보낸다. `share-links.changed`에는 링크 식별자·토큰·정책을 싣지 않는다.
 
-## 구현할 때 바꿀 코드
+## 저장 경로
 
-[폐기 예시](../adr/outbox-worker.md#공유-링크-폐기-예시)의 도메인 행위는 구현했다. 공유 링크 저장소를 연결할 때 다음 조건을 적용한다.
+[ShareLinkWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/ShareLinks/ShareLinkWriter.cs)는 생성·정책·상태 변경을 등록할 때 이벤트를 수집한다. [폐기 예시](../adr/outbox-worker.md#공유-링크-폐기-예시)도 같은 경로를 사용한다.
 
-- `Create`와 `Reconstitute`에 Space와 Mount의 `ContentLocation`을 전달한다. `Revoke`의 기본 사유는 `Direct`다.
+- 도메인에 Space와 Mount의 공개 ID가 없으면 저장 전에 수집기가 해당 키를 조회한다. `Revoke`의 기본 사유는 `Direct`다.
 - [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs)가 영구 삭제를 처리할 때 링크마다 `Revoke(now, TargetPurged)`를 호출하고 조건부 쓰기 성공을 확인한다.
-- `IShareLinkEventWriter`는 직접 폐기, 영구 삭제에 따른 폐기, 일괄 만료, 변경 없는 요청을 모두 전환한 뒤 제거한다.
+- 변경 없는 요청은 이벤트를 남기지 않는다. 관찰한 버전이 달라지거나 다운로드 한도 제약을 위반하면 링크 변경과 이벤트를 함께 롤백한다.
