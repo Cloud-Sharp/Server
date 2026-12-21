@@ -33,14 +33,14 @@
 
 [IJobExecutionRepository](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)의 모든 호출은 `CancellationToken`을 받는다. 표의 반환값은 `Task<Result<T>>`의 성공 값이며 변경을 등록하는 RP-59는 `Task<Result>`다.
 
-| ID | 메서드 | 입력과 성공 결과 |
-|---|---|---|
+| ID    | 메서드                              | 입력과 성공 결과                                                                                                                        |
+| ----- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | RP-58 | `ReadAsync` · `LockAndReadAsync` | 키로 한 건을 읽는다. 행이 없으면 `Execution = null`이다. 잠금 조회는 활성 트랜잭션에서 `{group}/{eventId:N}`의 advisory lock을 먼저 얻는다. 아직 행이 없어도 알림 처리가 직렬화된다. |
-| RP-59 | `StageOutcomeAsync` | 잠금 아래 WK-01이 만든 알림의 `SUCCEEDED` 또는 `FAILED` 이력을 등록한다. 회차 1, 만료 시각 없음. 호출자가 `IUnitOfWork`로 저장한다. |
-| RP-60 | `TryAcquireAsync` | WK-01이 선택한 `Start` 또는 `TakeOver` 한 가지만 시도한다. 성공하면 갱신된 `PROCESSING` 이력을 반환한다. 충돌·조건 불일치는 `null`이다. 자동으로 다른 실행에 인계하지 않는다. |
-| RP-61 | `TryRenewAsync` | WK-03이 넘긴 JobId·회차와 점유 기간으로 갱신한다. 1행이면 `true`, 0행이면 `false`다. |
-| RP-62 | `TryFinishAsync` | WK-01이 넘긴 JobId·회차에 대해 성공 또는 실패를 확정한다. 변경한 이력을 반환하며 0행이면 `null`이다. |
-| RP-63 | `TryConfirmDeadAsync` | WK-04가 확인한 JobId·회차·FailureId가 모두 일치하는 `FAILED` 한 건만 `DEAD`로 바꾸고 DLQ ID를 저장한다. 0행이면 `false`다. |
+| RP-59 | `StageOutcomeAsync`              | 잠금 아래 WK-01이 만든 알림의 `SUCCEEDED` 또는 `FAILED` 이력을 등록한다. 회차 1, 만료 시각 없음. 호출자가 `IUnitOfWork`로 저장한다.                                  |
+| RP-60 | `TryAcquireAsync`                | WK-01이 선택한 `Start` 또는 `TakeOver` 한 가지만 시도한다. 성공하면 갱신된 `PROCESSING` 이력을 반환한다. 충돌·조건 불일치는 `null`이다. 자동으로 다른 실행에 인계하지 않는다.          |
+| RP-61 | `TryRenewAsync`                  | WK-03이 넘긴 JobId·회차와 점유 기간으로 갱신한다. 1행이면 `true`, 0행이면 `false`다.                                                                    |
+| RP-62 | `TryFinishAsync`                 | WK-01이 넘긴 JobId·회차에 대해 성공 또는 실패를 확정한다. 변경한 이력을 반환하며 0행이면 `null`이다.                                                               |
+| RP-63 | `TryConfirmDeadAsync`            | WK-04가 확인한 JobId·회차·FailureId가 모두 일치하는 `FAILED` 한 건만 `DEAD`로 바꾸고 DLQ ID를 저장한다. 0행이면 `false`다.                                    |
 
 ### 상태 전이와 쓰기 입력
 

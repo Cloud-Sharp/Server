@@ -4,7 +4,7 @@
 
 ## 담당 그룹
 
-`EventCatalog.AssignJob(eventType, message)`는 이벤트 이름, 발행 버전과 `payload.analysisType`으로 담당을 결정한다. WK-01과 RP-64 조회 결과를 사용하는 복구 정책이 같은 규칙을 쓴다. 그룹의 활성 여부나 현재 스캔 설정은 배정에 영향을 주지 않는다.
+`EventCatalog.AssignJob(eventType, message)`는 이벤트 이름, 발행 버전과 `payload.analysisType`으로 담당을 결정한다. WK-01은 본문과 별도로 해석한 envelope EventId를 전달하는 오버로드를 사용하므로 본문의 ID로 식별 불가를 대신 판정하지 않는다. WK-01과 RP-64 조회 결과를 사용하는 복구 정책이 같은 규칙을 쓴다. 그룹의 활성 여부나 현재 스캔 설정은 배정에 영향을 주지 않는다.
 
 | 입력 | 판정 | 수신한 그룹의 행동 |
 |---|---|---|
@@ -34,7 +34,9 @@
 | `FAILED` | 기존 실패 기록으로 격리만 재개 | `WriteDeadLetter` 후 WK-04 확인 |
 | 조회·저장 실패, 커밋 결과 불명 | 새 결과를 추정하지 않고 같은 오류로 `Result.Fail`을 반환한다. | ACK 보류 |
 
-**점유 허용과 실행권 확보는 별개다.** RP-60이 0행이면 WK-01은 최신 이력으로 재판정한다. RP-61·62가 0행이면 이미 보유하던 점유를 잃은 것이다. 만료 시각과 같은 순간에는 인계만 허용한다. 점유 상실은 예외 분류보다 우선하며, 처리기를 취소하고 늦은 결과와 ACK·DLQ 전송을 모두 차단한다.
+**점유 허용과 실행권 확보는 별개다.** RP-60이 0행이면 WK-01은 최신 이력으로 재판정한다. RP-61·62가 0행이면 이미 보유하던 점유를 잃은 것이다. 만료 시각과 같은 순간에는 인계만 허용한다. 점유 상실은 예외 분류보다 우선하며, 처리기를 취소하고 늦은 결과와 ACK·DLQ 전송을 모두 차단한다. heartbeat의 `RenewalFailed`는 점유 상실과 구분해 정확히 `Hold(DependencyUnavailable)`을 반환하고 최종 확정·ACK·DLQ를 생략한다.
+
+조회 시각 `ObservedAt`은 저장소가 관찰한 DB 시각이므로 점유 활성·만료·최종 확정 비교에만 사용한다. 알림 트랜잭션 이력의 `StartedAt`·`HeartbeatAt`·`CompletedAt`과 새 JobId의 시각은 `IClock.UtcNow`에서 얻는다. 두 시각이 다를 때도 RP-58 시각을 업무 이력 시각으로 대신 쓰지 않는다.
 
 ### 도메인 전이
 
@@ -45,15 +47,17 @@
 
 ## 실패와 연기
 
+[점유 방식](../use-cases/worker-job-use-cases.md#점유-후-실행)에서는 RP-60 전에 조회한 처리기의 `ContractVersion`으로 점유 요청을 만든다. 점유 커밋에 성공한 호출만 그 조회 결과로 `JobFailurePolicy.CheckContract`를 실행한다. 격리 담당으로 배정된 건은 처리기 조회와 계약 검사를 모두 생략하고 점유 커밋 뒤 배정된 오류 코드로 실패를 확정한다.
+
 `JobFailurePolicy.CheckContract`는 처리기 누락을 먼저 검사한다. 누락은 `JOB_HANDLER_NOT_FOUND`, 해석 실패·지원 버전 밖·[EventCatalog.IsValid](../../src/CloudSharp.Core/Messaging/EventCatalog.cs) 실패는 `JOB_SCHEMA_UNSUPPORTED`다. **계약 검사에서 정한 코드는 그대로 확정한다.** 예를 들어 처리기가 없고 본문도 손상됐으면 `JOB_HANDLER_NOT_FOUND`로 격리한다. 아래 업무 오류 코드 선택을 다시 거치지 않는다.
 
 `JobFailurePolicy.Classify`는 **업무 호출 결과**에 적용한다. 실행 이력 저장, DLQ 전송, ACK 자체의 실패는 커밋된 단계부터 복구한다.
 
 | 입력 | 판정과 후속 동작 |
 |---|---|
-| `Succeeded` | `SUCCEEDED` 커밋 후 ACK. 업무 경보가 있으면 확정 뒤에만 보낸다. |
-| `Result.Fail`의 어느 오류에든 `DEPENDENCY_UNAVAILABLE`이 있음, 또는 `Failed(DEPENDENCY_UNAVAILABLE)` | 일시 장애. 실패를 확정하지 않고 해당 그룹이 대기 후 재시도한다. |
-| DB·Redis 가용성 장애, 시간 초과, 종료에 따른 취소 | 일시 장애. ACK·DLQ 없이 대기한다. 알려진 가용성 예외는 Infrastructure에서 판별한다. |
+| `Succeeded` | `SUCCEEDED` 커밋 후 ACK. 업무 경보가 있으면 확정 뒤에만 보낸다. non-null `ResultJson`이 `JobValidation.IsResultSummary`를 통과하지 못하면 성공이 아니라 `JOB_PROCESSING_FAILED`로 격리한다. |
+| `Result.Fail`의 어느 오류에든 `DEPENDENCY_UNAVAILABLE`이 있음, 또는 `Failed(DEPENDENCY_UNAVAILABLE)` | 일시 장애. 앞선 영구 업무 오류보다 우선하며 실패를 확정하지 않고 해당 그룹이 대기 후 재시도한다. |
+| DB·Redis 가용성 장애, 시간 초과, 종료에 따른 취소 | 일시 장애. ACK·DLQ 없이 대기한다. 알려진 가용성 예외는 Infrastructure에서 판별해 `DEPENDENCY_UNAVAILABLE` 결과로 변환하며 Core는 공급자 예외를 참조하거나 재판별하지 않는다. |
 | 점유 방식의 `Deferred` | 처리기가 업무를 미뤘다. 갱신을 멈추고 이 항목만 보류한다. |
 | 알림의 `Deferred`, 비어 있는 성공 결과, 분류되지 않은 처리기 예외 | `JOB_PROCESSING_FAILED`로 격리한다. |
 | 나머지 `Result.Fail`·`Failed(code)` | 아래 기준으로 오류 코드를 골라 격리한다. |
@@ -61,6 +65,7 @@
 - `TimeoutException`과 이를 내부 원인으로 가진 취소는 시간 초과다. 종료·점유 상실·시간 초과로 설명되지 않는 처리기 취소는 분류되지 않은 예외로 본다.
 - `Failed(code)`의 코드 또는 `Result.Fail`의 `ErrorCode` 메타데이터 중 [ErrorCodes](../../src/CloudSharp.Core/Common/Errors/ErrorCodes.cs)에 정의된 100자 이내의 첫 유효 코드를 쓴다. `JOB_DUPLICATE`·`JOB_LEASE_LOST`는 관측용이고 `JOB_HANDLER_NOT_FOUND`는 계약 확인용이므로 후보에서 뺀다.
 - 허용 코드가 없으면 `JOB_PROCESSING_FAILED`다. 실행 이력과 DLQ에 같은 코드를 남긴다. 예외 메시지, 원문 payload, 파일명과 개인정보는 결과 요약과 로그에 넣지 않는다.
+- 알림 처리기의 확정 실패로 첫 트랜잭션을 롤백한 뒤 별도 실패 기록 트랜잭션에서도 처리기에 전달한 원래 JobId를 유지한다. 새로 커밋하는 실패에는 새 UUIDv7 FailureId를 발급하며, 저장소·트랜잭션·SaveChanges·커밋 실패는 처리기 실패로 분류하지 않는다.
 
 ## 업무 결과
 

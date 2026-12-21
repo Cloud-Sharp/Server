@@ -58,9 +58,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             Assert.That(call.Context.LeaseOwner, Is.EqualTo($"{jobId:N}:1"));
             Assert.That(call.Message, Is.EqualTo(command.Message));
         });
+        Assert.That(harness.Handlers.Lookups, Has.Count.EqualTo(1));
         WorkerJobAssertions.AssertOrdered(harness.Log.Entries,
-            "transaction.begin:1", "tx1:repo.read", "tx1:repo.acquire.start", "transaction.commit:1",
-            "heartbeat.start", "handler.handle");
+            "transaction.begin:1", "tx1:repo.read", "tx1:handlers.find", "tx1:repo.acquire.start",
+            "transaction.commit:1", "handler.supported-versions", "heartbeat.start", "handler.handle");
         var finish = harness.Repository.FinishCalls.Single().Completion as JobCompletion.Succeeded;
         Assert.That(finish, Is.Not.Null);
         Assert.That(finish!.Lease, Is.EqualTo(new JobLease(jobId, 1, Lease)));
@@ -119,9 +120,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             Assert.That(call.Context.LeaseOwner, Is.EqualTo($"{JobId:N}:3"));
             Assert.That(call.Message, Is.EqualTo(command.Message));
         });
+        Assert.That(harness.Handlers.Lookups, Has.Count.EqualTo(1));
         WorkerJobAssertions.AssertOrdered(harness.Log.Entries,
-            "transaction.begin:1", "tx1:repo.read", "tx1:repo.acquire.take-over", "transaction.commit:1",
-            "heartbeat.start", "handler.handle");
+            "transaction.begin:1", "tx1:repo.read", "tx1:handlers.find", "tx1:repo.acquire.take-over",
+            "transaction.commit:1", "handler.supported-versions", "heartbeat.start", "handler.handle");
         Assert.Multiple(() =>
         {
             Assert.That(harness.Repository.ReadCalls, Has.Count.EqualTo(1));
@@ -202,6 +204,9 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
 
         Assert.Multiple(() =>
         {
+            Assert.That(harness.Handlers.Lookups, Has.Count.EqualTo(1));
+            Assert.That(harness.Log.Entries, Has.None.EndsWith("handler.supported-versions"));
+            Assert.That(harness.Log.Entries, Has.None.EndsWith("handler.handle"));
             Assert.That(harness.Heartbeat.Starts, Is.Empty);
             Assert.That(harness.Repository.FinishCalls, Is.Empty);
             Assert.That(harness.Repository.StageCalls, Is.Empty);
@@ -333,8 +338,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             Assert.That(failure.ErrorCode, Is.EqualTo(ErrorCodes.Job.HandlerNotFound));
             Assert.That(failure.SourceMessageId, Is.EqualTo(DefaultMessageId));
         });
-        WorkerJobAssertions.AssertOrdered(harness.Log.Entries,
-            "transaction.commit:1", "handlers.find", "tx2:repo.finish", "transaction.commit:2");
+        AssertLeasedContractFailureOrder(harness);
     }
 
     private static IEnumerable<TestCaseData> ContractViolationCases()
@@ -397,7 +401,15 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             Assert.That(failure.ErrorCode, Is.EqualTo(ErrorCodes.Job.SchemaUnsupported));
             Assert.That(failure.SourceMessageId, Is.EqualTo(DefaultMessageId));
         });
+        AssertLeasedContractFailureOrder(harness);
+    }
+
+    private static void AssertLeasedContractFailureOrder(WorkerJobTestHarness harness)
+    {
+        Assert.That(harness.Heartbeat.Starts, Is.Empty);
+        Assert.That(harness.Log.Entries, Does.Not.Contain("tx1:handler.supported-versions"));
         WorkerJobAssertions.AssertOrdered(harness.Log.Entries,
-            "transaction.commit:1", "handlers.find", "tx2:repo.finish", "transaction.commit:2");
+            "tx1:repo.read", "tx1:handlers.find", "tx1:repo.acquire.start", "transaction.commit:1",
+            "tx2:repo.read", "tx2:repo.finish", "transaction.commit:2");
     }
 }

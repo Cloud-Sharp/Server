@@ -1,4 +1,4 @@
-# 유효 입력의 동작은 Worker Job 유즈케이스·처리 정책·저장소 설계를 따른다. 현재 Core는 명령 검증까지만 구현했고 유효 입력은 NotImplementedException에 도달한다.
+# 유효 입력의 동작은 Worker Job 유즈케이스·처리 정책·저장소 설계를 따른다. Core는 명령 검증과 실행 정책·트랜잭션 오케스트레이션을 구현한다.
 # 필드 오류의 ErrorCode·PropertyName은 현재 Command validator를 따른다. 각 ExecuteAsync는 null 명령에 ArgumentNullException을, 이미 취소된 토큰에 검증 전 OperationCanceledException을 던지며 포트 호출은 0회다.
 # RP-58은 ReadAsync·LockAndReadAsync, RP-59는 StageOutcomeAsync, RP-60은 TryAcquireAsync, RP-61은 TryRenewAsync, RP-62는 TryFinishAsync, RP-63은 TryConfirmDeadAsync다.
 # 저장소, ITransactionExecutor, IUnitOfWork, 처리기, heartbeat, INotificationStore는 호출 순서와 인자를 기록하는 테스트 더블이다. 실제 잠금·조건부 쓰기·DB 시각과 Redis ACK·DLQ 전송은 통합 테스트 범위다.
@@ -78,9 +78,9 @@ use_cases:
         given: trash 이력이 없고 RP-60은 Attempt=1, lease 60초인 PROCESSING 이력을 반환하며 점유 트랜잭션은 커밋된다.
         when: 기본 점유 명령을 실행한다.
         then:
-          - 한 트랜잭션에서 ReadAsync 뒤 RP-60 Start를 한 번 호출하고 커밋한다.
+          - 한 트랜잭션에서 ReadAsync 뒤 처리기를 한 번 조회하고 RP-60 Start를 한 번 호출해 커밋한다.
           - Start는 UUIDv7 JobId, Duration=60초, Key=(EventId, trash), 수신 ID, 소비자 이름, JobType=TrashOperationRequested, JobVersion=2를 담는다.
-          - 커밋 뒤 반환된 JobId·Attempt=1·60초 lease로 heartbeat를 시작한 다음 처리기를 한 번 호출한다.
+          - 커밋 뒤 앞서 조회한 처리기의 SupportedVersions로 계약을 검사한다. 반환된 JobId·Attempt=1·60초 lease로 heartbeat를 시작한 다음 처리기를 한 번 호출한다.
           - JobContext는 반환된 JobId, Attempt=1, trash, trash-w1, EventId이고 LeaseOwner는 {JobId:N}:1이다. 처리기에는 명령의 본문을 넘긴다.
       - id: WK-01-11
         given: >-
@@ -88,8 +88,8 @@ use_cases:
           LeaseExpiresAt은 ObservedAt과 같거나 1초 이르다. RP-60은 Attempt=3인 이력을 반환한다.
         when: 소비자 trash-w2와 새 수신 ID로 실행한다.
         then:
-          - RP-60 TakeOver를 한 번 호출한다. JobId=J, ExpectedAttempt=2, 관찰한 LeaseExpiresAt, 현재 설정 Duration=60초와 이번 소비자 이름·수신 ID를 담는다.
-          - 커밋 뒤 JobId=J, Attempt=3, LeaseOwner={J:N}:3인 JobContext로 처리기를 한 번 호출한다.
+          - 만료 확인 뒤 처리기를 한 번 조회하고 RP-60 TakeOver를 한 번 호출한다. JobVersion=2, JobId=J, ExpectedAttempt=2, 관찰한 LeaseExpiresAt, 현재 설정 Duration=60초와 이번 소비자 이름·수신 ID를 담는다.
+          - 커밋 뒤 앞서 조회한 처리기의 SupportedVersions로 계약을 검사하고 heartbeat를 시작한다. JobId=J, Attempt=3, LeaseOwner={J:N}:3인 JobContext로 처리기를 한 번 호출한다.
       - id: WK-01-12
         given: >-
           trash 이력이 없거나 만료된 PROCESSING이어서 시도한 RP-60이 null을 반환한다. 다시 읽은 이력은 SUCCEEDED·DEAD, FAILED,
@@ -97,20 +97,22 @@ use_cases:
         when: 기본 점유 명령을 실행한다.
         then:
           - 차례로 Ack(AlreadyCompleted), 저장된 실패의 WriteDeadLetter, Hold(LeaseActive), Hold(Contention)을 반환한다.
-          - ReadAsync는 두 번, RP-60은 한 번 호출한다. heartbeat, 처리기, RP-62 호출은 0회다.
+          - ReadAsync는 두 번, 처리기 조회와 RP-60은 각각 한 번이다. 계약 검사, heartbeat, 처리기 호출과 RP-62는 0회다.
       - id: WK-01-13
         given: trash 이력이 없고 TrashOperationRequested 처리기가 등록되지 않았다. 본문은 유효하거나 null이다.
         when: 기본 점유 명령을 실행한다.
         then:
-          - JobVersion=1인 Start로 점유를 커밋한 뒤 본문 오류와 관계없이 JOB_HANDLER_NOT_FOUND로 RP-62 실패를 확정한다.
-          - 커밋 뒤 ErrorCode=JOB_HANDLER_NOT_FOUND인 WriteDeadLetter를 반환한다.
+          - 처리기를 한 번 조회해 null을 받고 JobVersion=1인 Start로 점유를 커밋한다.
+          - 커밋 뒤 본문 오류와 관계없이 JOB_HANDLER_NOT_FOUND로 RP-62 실패를 확정한다. heartbeat를 시작하지 않는다.
+          - RP-62 커밋 뒤 ErrorCode=JOB_HANDLER_NOT_FOUND인 WriteDeadLetter를 반환한다.
       - id: WK-01-14
         given: >-
           trash 이력이 없고 처리기가 등록돼 있다. 본문이 null이거나, EventVersion=2이거나, AggregatePublicId가 없어 IsValid를 통과하지 못하거나,
           본문의 EventType 또는 EventId가 명령과 다르다.
         when: 각 명령을 실행한다.
         then:
-          - JobVersion=2인 Start로 점유를 커밋하고 처리기는 호출하지 않는다.
+          - 처리기를 한 번 조회해 ContractVersion을 확인하고 JobVersion=2인 Start로 점유를 커밋한다.
+          - 커밋 뒤 계약을 검사한다. heartbeat와 처리기 호출은 0회다.
           - JOB_SCHEMA_UNSUPPORTED로 RP-62 실패를 확정하고 커밋 뒤 WriteDeadLetter를 반환한다.
       - id: WK-01-15
         given: >-
@@ -153,7 +155,7 @@ use_cases:
         when: 기본 점유 명령을 실행한다.
         then:
           - 점유 상실을 처리기 결과보다 우선해 Hold(LeaseLost)를 반환하고 Notice는 없다.
-          - 갱신 실패 통지도 Hold로 끝난다. 두 경우 모두 최종 조회, RP-62, WriteDeadLetter는 0회다.
+          - 갱신 실패 통지는 Hold(DependencyUnavailable)로 끝난다. 두 경우 모두 최종 조회, RP-62, WriteDeadLetter는 0회다.
       - id: WK-01-20
         given: >-
           처리기가 Succeeded 또는 Failed(RESOURCE_NOT_FOUND)를 반환했다. 최종 조회의 이력이 Attempt가 오른 다른 회차이거나
@@ -205,14 +207,38 @@ use_cases:
         when: 각 실행 방식의 기본 명령을 실행한다.
         then:
           - 저장소, IUnitOfWork 또는 트랜잭션 실행기가 반환한 오류를 그대로 담은 실패를 반환한다. Ack, WriteDeadLetter, Hold로 바꾸지 않는다.
-          - 저장 오류를 처리 실패로 바꾸지 않아 FAILED 확정은 0회다. 조회·점유 단계의 오류와 점유 커밋 실패에서는 heartbeat와 처리기 호출이 0회다.
+          - 저장 오류를 처리 실패로 바꾸지 않아 FAILED 확정은 0회다. 조회·점유 단계의 오류와 점유 커밋 실패에서는 계약 검사, heartbeat와 처리기 호출이 0회다.
           - RP-60 오류 뒤 재조회, RP-62 재호출, 알림 성공 저장 오류 뒤 두 번째 트랜잭션은 0회다.
-    open_questions:
-      - 알림 이력의 StartedAt·CompletedAt을 IClock과 RP-58 ObservedAt 중 어디에서 얻는가? WK-01-21은 두 값을 같게 둔다.
-      - heartbeat가 점유 상실이 아닌 갱신 실패를 통지하면 Hold 사유는 무엇인가? JobHoldReason에 대응하는 값이 없다.
-      - 처리기가 JSON 객체가 아닌 ResultJson으로 Succeeded를 반환하면 JOB_PROCESSING_FAILED로 격리하는가, 결과 요약만 버리고 성공으로 확정하는가?
-      - 처리기가 던진 DB·Redis 가용성 예외를 Core가 판별할 포트가 없다. 판별 방식을 정한 뒤 예외 형태의 일시 장애 케이스를 추가한다.
-      - 알림 확정 실패를 새 트랜잭션에 기록할 때 처리기에 넘긴 JobId를 다시 쓰는가?
+      - id: WK-01-27
+        given: notification의 RP-58 ObservedAt은 2026-12-21T09:02:00Z이고 IClock은 처리 시작 2026-12-21T09:00:00Z, 처리 완료 2026-12-21T09:00:05Z를 반환한다.
+        when: 알림 처리기가 Succeeded를 반환한다.
+        then:
+          - RP-59 이력의 StartedAt·HeartbeatAt은 09:00:00Z, CompletedAt은 09:00:05Z다.
+          - RP-58 ObservedAt을 이력 시각으로 사용하지 않는다.
+      - id: WK-01-28
+        given: 점유 작업 실행 중 heartbeat가 LeaseLost가 아닌 RenewalFailed를 통지한다.
+        when: 처리기가 그 뒤 Succeeded를 반환한다.
+        then:
+          - 정확히 Hold(DependencyUnavailable)을 반환한다.
+          - 최종 조회, RP-62, Ack, WriteDeadLetter는 0회다.
+      - id: WK-01-29
+        given: 점유·알림 처리기가 JSON 객체가 아닌 ResultJson="[]"을 담은 Succeeded를 반환한다.
+        when: 각 실행 방식의 기본 명령을 실행한다.
+        then:
+          - JobValidation.IsResultSummary 검증에 따라 JOB_PROCESSING_FAILED로 실패를 확정한다.
+          - 성공으로 저장하거나 ResultJson만 버리지 않으며 커밋 뒤 같은 코드의 WriteDeadLetter를 반환한다.
+      - id: WK-01-30
+        given: 알림 처리기가 확정 실패를 반환해 첫 트랜잭션이 롤백되고 두 번째 잠금 조회에도 이력이 없다.
+        when: 새 트랜잭션에서 실패 이력을 등록한다.
+        then:
+          - 처리기에 전달한 원래 JobId를 그대로 사용하고 새 UUIDv7 FailureId를 발급한다.
+          - 새 JobId나 원래 FailureId를 재사용하지 않는다.
+      - id: WK-01-31
+        given: 처리기 Result.Fail의 첫 오류는 RESOURCE_NOT_FOUND이고 뒤 오류는 Infrastructure가 변환한 DEPENDENCY_UNAVAILABLE이다.
+        when: 기본 점유 명령을 실행한다.
+        then:
+          - 앞선 영구 업무 오류보다 DEPENDENCY_UNAVAILABLE을 우선해 Hold(DependencyUnavailable)을 반환한다.
+          - RP-62와 WriteDeadLetter는 0회다.
 
   - id: WK-02
     entrypoint: ProjectNotificationsUseCase.ExecuteAsync

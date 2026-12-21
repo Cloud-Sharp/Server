@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.FileAnalyses.Event;
@@ -12,12 +13,15 @@ using CloudSharp.Core.Domain.Spaces.Event;
 using CloudSharp.Core.Domain.SystemSettings.Event;
 using CloudSharp.Core.Domain.Tags.Event;
 using CloudSharp.Core.Domain.TrashOperations.Event;
+using CloudSharp.Core.Domain.Workers;
 
 namespace CloudSharp.Core.Messaging;
 
 public static class Consumers
 {
     public const string FileAnalysis = "file-analysis";
+    public const string MalwareScan = "malware-scan";
+    public const string Metadata = "metadata";
     public const string Trash = "trash";
     public const string Notification = "notification";
 }
@@ -38,6 +42,18 @@ public enum ScreenUpdate
 }
 
 public sealed record EventRoute(string Name, string? AggregateType, string? Group, ScreenUpdate Screen);
+
+public enum JobAssignmentKind
+{
+    Unidentifiable,
+    Uncataloged,
+    NoJob,
+    Execute,
+    Quarantine,
+}
+
+public sealed record JobAssignment(
+    JobAssignmentKind Kind, string? ConsumerGroup = null, string? ErrorCode = null);
 
 /// <summary>
 /// 공개 계약, 소비자와 필드 허용 목록을 한 곳에서 선언한다.
@@ -267,6 +283,43 @@ public static class EventCatalog
                 InviterPublicId: e.InviterPublicId));
         Routes = routes.ToFrozenDictionary(StringComparer.Ordinal);
         Mappings = mappings.ToFrozenDictionary();
+    }
+
+    public static JobAssignment AssignJob(string? eventType, StreamEvent? message) =>
+        AssignJob(message?.EventId, eventType, message);
+
+    public static JobAssignment AssignJob(Guid? eventId, string? eventType, StreamEvent? message)
+    {
+        if (eventId is not { } id || !JobValidation.IsPublicId(id) || string.IsNullOrWhiteSpace(eventType))
+        {
+            return new JobAssignment(JobAssignmentKind.Unidentifiable);
+        }
+
+        if (!Routes.TryGetValue(eventType, out var route))
+        {
+            return new JobAssignment(JobAssignmentKind.Uncataloged);
+        }
+
+        if (eventType == "FileAnalysisPlanned")
+        {
+            if (message is null || message.EventVersion != 1)
+            {
+                return new JobAssignment(JobAssignmentKind.Quarantine, Consumers.FileAnalysis,
+                    ErrorCodes.Job.SchemaUnsupported);
+            }
+
+            return message.Payload?.AnalysisType switch
+            {
+                "MALWARE_SCAN" => new JobAssignment(JobAssignmentKind.Execute, Consumers.MalwareScan),
+                "METADATA" or "THUMBNAIL" => new JobAssignment(JobAssignmentKind.Execute, Consumers.Metadata),
+                _ => new JobAssignment(JobAssignmentKind.Quarantine, Consumers.FileAnalysis,
+                    ErrorCodes.Job.SchemaUnsupported),
+            };
+        }
+
+        return route.Group is { } group
+            ? new JobAssignment(JobAssignmentKind.Execute, group)
+            : new JobAssignment(JobAssignmentKind.NoJob);
     }
 
     public static bool IsInternal(Type type) => type.IsDefined(typeof(InternalOnlyAttribute), inherit: false);

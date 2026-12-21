@@ -19,6 +19,7 @@ internal sealed record RecordedHandlerCall(
 internal sealed class RecordingJobHandler : IJobHandler
 {
     private readonly InvocationLog _log;
+    private readonly IReadOnlySet<int> _supportedVersions;
     private readonly Queue<Func<JobContext, StreamEvent, CancellationToken, Task<Result<JobOutcome>>>> _outcomes = new();
 
     public RecordingJobHandler(
@@ -34,12 +35,20 @@ internal sealed class RecordingJobHandler : IJobHandler
         EventType = eventType;
         Mode = mode;
         ContractVersion = contractVersion;
-        SupportedVersions = (supportedVersions.Length == 0 ? [1] : supportedVersions).ToHashSet();
+        _supportedVersions = (supportedVersions.Length == 0 ? [1] : supportedVersions).ToHashSet();
     }
 
     public string ConsumerGroup { get; }
     public string EventType { get; }
-    public IReadOnlySet<int> SupportedVersions { get; }
+    public IReadOnlySet<int> SupportedVersions
+    {
+        get
+        {
+            _log.Record("handler.supported-versions");
+            return _supportedVersions;
+        }
+    }
+
     public JobMode Mode { get; }
     public int ContractVersion { get; }
     public List<RecordedHandlerCall> Calls { get; } = [];

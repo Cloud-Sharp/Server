@@ -1,5 +1,6 @@
 using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Abstractions.Transactions;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Workers.Dtos;
 using FluentResults;
@@ -21,7 +22,7 @@ public sealed class RenewJobLeaseUseCase : IUseCase<RenewJobLeaseCommand, RenewJ
         TransactionExecutor = transactionExecutor;
     }
 
-    public Task<Result<RenewJobLeaseResultDto>> ExecuteAsync(
+    public async Task<Result<RenewJobLeaseResultDto>> ExecuteAsync(
         RenewJobLeaseCommand command, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -30,9 +31,23 @@ public sealed class RenewJobLeaseUseCase : IUseCase<RenewJobLeaseCommand, RenewJ
         var validation = new RenewJobLeaseCommandValidator().Validate(command);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<RenewJobLeaseResultDto>());
+            return validation.ToFailureResult<RenewJobLeaseResultDto>();
         }
 
-        throw new NotImplementedException();
+        if (JobExecutions is null || TransactionExecutor is null)
+        {
+            return Result.Fail<RenewJobLeaseResultDto>(CommonError.DependencyUnavailable());
+        }
+
+        return await TransactionExecutor.ExecuteAsync<RenewJobLeaseResultDto>(async token =>
+        {
+            var renewed = await JobExecutions.TryRenewAsync(command.Lease, token).ConfigureAwait(false);
+            if (renewed.IsFailed)
+            {
+                return Result.Fail<RenewJobLeaseResultDto>(renewed.Errors);
+            }
+
+            return Result.Ok(renewed.Value ? RenewJobLeaseResultDto.Renewed : RenewJobLeaseResultDto.LeaseLost);
+        }, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 }

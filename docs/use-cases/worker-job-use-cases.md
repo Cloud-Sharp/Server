@@ -4,7 +4,7 @@
 
 ## 유즈케이스 목록
 
-**현재 구현 범위** — WK-01~04는 명령 검증, 결과 DTO와 [DI 등록](../../src/CloudSharp.Api/DependencyInjection/WorkerJobServiceCollectionExtensions.cs)까지 작성했다. 유효한 입력은 `NotImplementedException`에 도달한다. 아래 처리 절차는 후속 구현 기준이다. 기존 알림 소비자가 이 골격을 호출하지 않는다.
+**현재 구현 범위** — WK-01~04는 Core의 명령 검증, 실행 정책과 트랜잭션 오케스트레이션을 구현한다. 실제 저장소·heartbeat 어댑터, Redis ACK·DLQ 전송과 Worker 호스트 연결은 후속 Infrastructure 범위다.
 
 행위자는 시스템이다. HTTP 엔드포인트는 없다. 네 작업 모두 Core의 [IUseCase](../../src/CloudSharp.Core/UseCases/IUseCase.cs)를 구현한다. 아래 결과 DTO는 `Task<Result<T>>`의 성공 값이다. 입력과 검증기는 기능별 폴더에, 결과는 해당 `Dtos`에 둔다.
 
@@ -41,22 +41,24 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 
 1. 명령 자체가 `null`이면 호출 오류다. 그룹·소비자 이름·수신 참조를 검증한 뒤 [담당 그룹](../policies/worker-job-policies.md#담당-그룹)을 결정한다. 식별 불가·미등록은 `Hold`, 범위 밖은 `Ack`로 끝낸다. 이 경로에서는 저장소를 부르지 않는다.
 2. 담당 건에 대해 `(EventId, ConsumerGroup)` 키로 RP-58을 호출한다. [JobExecutionPolicy](../policies/worker-job-policies.md#실행과-중복)에 이력과 조회 시각을 넘긴다. `SUCCEEDED`·`DEAD`면 `Ack`, `FAILED`면 기존 FailureId로 `WriteDeadLetter`, 유효한 점유면 `Hold`다. 세 경로 모두 업무 호출이 없다.
-3. 신규 또는 인계 가능한 건은 아래 실행 방식에 맞춰 실행권을 확보한다. `JobContext`는 확보한 JobId·회차·그룹·소비자 이름·원본 EventId로 만든다.
-4. 격리 담당으로 배정된 메시지는 처리기 없이 `JOB_SCHEMA_UNSUPPORTED`로 확정한다. 나머지는 `(그룹, 이벤트 종류)`로 처리기를 찾고 계약을 검사한다. 처리기 누락은 `JOB_HANDLER_NOT_FOUND`, 본문·버전·이름·EventId·payload 불일치는 `JOB_SCHEMA_UNSUPPORTED`다.
-5. 계약을 통과한 경우에만 `IJobHandler.HandleAsync(context, message, ct)`를 호출한다. [실패 정책](../policies/worker-job-policies.md#실패와-연기)이 처리기의 `Result<JobOutcome>`과 예외를 분류한다. `Succeeded`·`Failed`·`Transient`·`Deferred`는 저장 전의 내부 판단이다.
+3. 신규 또는 인계 가능한 건은 아래 실행 방식에 맞춰 실행권을 확보한다. 점유 방식은 RP-60에 넣을 계약 버전을 정하기 위해 점유 전에 처리기를 조회한다. 격리 담당으로 배정된 메시지는 조회를 생략한다.
+4. 실행권을 확보한 뒤 격리 담당으로 배정된 메시지는 계약 검사를 생략하고 `JOB_SCHEMA_UNSUPPORTED`로 확정한다. 나머지는 처리기 등록 여부와 메시지 계약을 검사한다. 처리기 누락은 `JOB_HANDLER_NOT_FOUND`, 본문·버전·이름·EventId·payload 불일치는 `JOB_SCHEMA_UNSUPPORTED`다.
+5. 계약을 통과한 경우에만 확보한 JobId·회차·그룹·소비자 이름·원본 EventId로 `JobContext`를 만들어 `IJobHandler.HandleAsync(context, message, ct)`를 호출한다. [실패 정책](../policies/worker-job-policies.md#실패와-연기)이 처리기의 `Result<JobOutcome>`과 예외를 분류한다. `Succeeded`·`Failed`·`Transient`·`Deferred`는 저장 전의 내부 판단이다.
 6. `WorkerJobExecution`으로 허용된 상태 전이를 만들고, 성공 또는 확정 실패를 저장한다. **커밋을 확인한 뒤에만** `Ack` 또는 `WriteDeadLetter`를 반환한다. 이력 조회·저장 오류와 커밋 실패는 처리기 실패나 `Hold`로 바꾸지 않고 같은 오류로 반환한다.
 
 ### 알림 트랜잭션
 
-- WK-01은 [트랜잭션 실행기](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreTransactionExecutor.cs) 안에서 RP-58 `LockAndReadAsync`를 호출한다. 이력이 없으면 새 JobId와 회차 1로 알림 처리기를 통해 WK-02를 부른다.
-- 성공하면 RP-59로 `SUCCEEDED`를 등록하고 `IUnitOfWork.SaveChangesAsync`로 알림과 함께 저장한다. `PROCESSING`은 기록하지 않는다.
-- 실패하면 트랜잭션 콜백에서 실패를 반환해 등록한 알림을 롤백한다. 일시 장애면 `Hold`로 끝낸다. **확정 실패만** 새 트랜잭션에서 같은 키를 다시 잠근다. 그 사이 저장된 이력이 있으면 2단계로 돌아가고, 없을 때만 RP-59로 `FAILED`를 등록·저장한다.
+- WK-01은 [트랜잭션 실행기](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreTransactionExecutor.cs) 안에서 RP-58 `LockAndReadAsync`를 호출한다. 이력이 없으면 잠금을 유지한 채 처리기를 조회하고 계약을 검사한다. 계약을 통과하면 새 JobId와 회차 1로 알림 처리기를 통해 WK-02를 부른다.
+- 성공하면 RP-59로 `SUCCEEDED`를 등록하고 `IUnitOfWork.SaveChangesAsync`로 알림과 함께 저장한다. `PROCESSING`은 기록하지 않는다. `StartedAt`·`CompletedAt`은 RP-58의 `ObservedAt`이 아닌 `IClock.UtcNow`에서 각각 얻는다. non-null `ResultJson`이 JSON 객체가 아니면 성공이 아닌 `JOB_PROCESSING_FAILED`다.
+- 실패하면 트랜잭션 콜백에서 실패를 반환해 등록한 알림을 롤백한다. 일시 장애면 `Hold`로 끝낸다. **확정 실패만** 새 트랜잭션에서 같은 키를 다시 잠근다. 그 사이 저장된 이력이 있으면 2단계로 돌아가고, 없을 때만 RP-59로 `FAILED`를 등록·저장한다. 이때 처리기에 전달한 원래 JobId를 재사용하고 새 UUIDv7 FailureId를 발급한다.
 
 ### 점유 후 실행
 
-- 짧은 트랜잭션에서 RP-58 `ReadAsync` → 정책 판정 → RP-60 `TryAcquireAsync` 순서로 실행한다. 등록·인계 경쟁으로 `null`이면 다시 읽어 2단계를 적용한다. 다시 점유가 필요하면 이번 수신은 `Hold`로 끝내고 다음 전달에서 시도한다. **자신이 점유를 커밋한 경우에만** 업무를 시작한다.
-- WK-01은 `IJobHeartbeat`로 갱신을 시작하고 점유 상실과 호스트 종료를 반영하는 취소 토큰을 처리기에 전달한다. TR-06·FA-01·02·04는 자체 트랜잭션을 연다. 업무 전체를 감싸는 트랜잭션은 없다.
-- 처리 종료 시 새 갱신을 중지하고 진행 중인 WK-03이 끝날 때까지 기다린다. 점유 상실·갱신 결과 불명·일시 장애·`Deferred`이면 RP-62를 호출하지 않고 `Hold`로 끝낸다.
+- 짧은 트랜잭션에서 RP-58 `ReadAsync`로 이력을 읽고 정책이 신규 등록·인계를 허용하면 `(그룹, 이벤트 종류)`로 처리기를 한 번 조회한다. [RP-60](../repositories/worker-job-repositories.md#상태-전이와-쓰기-입력)의 `Start`와 `TakeOver`에는 처리기의 `ContractVersion`을 `JobVersion`으로 넣는다. 처리기가 없거나 격리 담당이라 조회를 생략한 경우에는 1을 쓴다.
+- RP-60 `TryAcquireAsync`가 등록·인계 경쟁으로 `null`을 반환하면 다시 읽어 2단계를 적용한다. 다시 점유가 필요하면 이번 수신은 `Hold`로 끝내고 다음 전달에서 시도한다.
+- **자신이 점유를 커밋한 뒤에만** 처리기 조회 결과를 재사용해 4단계를 적용한다. 처리기 누락·계약 위반 또는 격리 담당이면 heartbeat와 업무 호출을 생략하고 새 트랜잭션에서 RP-58·62로 실패를 확정한다.
+- 계약을 통과하면 WK-01은 `IJobHeartbeat`로 갱신을 시작하고 점유 상실과 호스트 종료를 반영하는 취소 토큰을 처리기에 전달한다. TR-06·FA-01·02·04는 자체 트랜잭션을 연다. 업무 전체를 감싸는 트랜잭션은 없다.
+- 처리 종료 시 새 갱신을 중지하고 진행 중인 WK-03이 끝날 때까지 기다린다. 점유 상실·일시 장애·`Deferred`이면 RP-62를 호출하지 않고 `Hold`로 끝낸다. heartbeat의 `RenewalFailed`는 정확히 `Hold(DependencyUnavailable)`이며 늦은 처리기 결과보다 우선한다. non-null 성공 `ResultJson`이 JSON 객체가 아니면 `JOB_PROCESSING_FAILED`로 확정한다.
 - 그 외에는 새 트랜잭션에서 RP-58로 최신 이력과 DB 시각을 다시 읽는다. 별도 scope에서 WK-03이 연장한 만료 시각을 반영하되 **최초에 확보한 JobId·회차**로 성공·실패 전이를 검사한다. 다른 회차이거나 점유가 만료됐으면 결과를 버린다. RP-62도 같은 조건으로 갱신하고 0행이면 `Hold`를 반환한다. 업무 커밋 직후 중단됐다면 다음 회차가 같은 JobId로 업무 상태를 다시 확인한다.
 
 ## 영속 알림 등록 (WK-02)

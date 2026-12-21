@@ -1,3 +1,4 @@
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.UseCases.Notifications.Dtos;
@@ -18,7 +19,7 @@ public sealed class ProjectNotificationsUseCase : IUseCase<ProjectNotificationsC
         Clock = clock;
     }
 
-    public Task<Result<ProjectNotificationsResultDto>> ExecuteAsync(
+    public async Task<Result<ProjectNotificationsResultDto>> ExecuteAsync(
         ProjectNotificationsCommand command, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -27,9 +28,24 @@ public sealed class ProjectNotificationsUseCase : IUseCase<ProjectNotificationsC
         var validation = new ProjectNotificationsCommandValidator().Validate(command);
         if (!validation.IsValid)
         {
-            return Task.FromResult(validation.ToFailureResult<ProjectNotificationsResultDto>());
+            return validation.ToFailureResult<ProjectNotificationsResultDto>();
         }
 
-        throw new NotImplementedException();
+        if (NotificationStore is null || Clock is null)
+        {
+            return Result.Fail<ProjectNotificationsResultDto>(CommonError.DependencyUnavailable());
+        }
+
+        var plan = NotificationProjection.Plan(command.Source);
+        if (plan is null)
+        {
+            return Result.Ok(new ProjectNotificationsResultDto());
+        }
+
+        var staged = await NotificationStore.StageAsync(
+            command.Source, plan, Clock.UtcNow, cancellationToken).ConfigureAwait(false);
+        return staged.IsSuccess
+            ? Result.Ok(new ProjectNotificationsResultDto())
+            : Result.Fail<ProjectNotificationsResultDto>(staged.Errors);
     }
 }

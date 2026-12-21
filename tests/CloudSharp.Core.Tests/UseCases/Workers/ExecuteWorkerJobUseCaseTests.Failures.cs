@@ -76,6 +76,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         {
             Assert.That(harness.Heartbeat.CurrentRun!.StopCallCount, Is.EqualTo(1));
         }
+        else
+        {
+            Assert.That(harness.Log.Entries, Has.None.EndsWith("handler.supported-versions"));
+        }
 
         if (label == "acquire-commit-failure")
         {
