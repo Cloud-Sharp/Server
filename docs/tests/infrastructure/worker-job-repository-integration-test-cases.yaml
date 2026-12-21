@@ -1,18 +1,20 @@
 # 유즈케이스 근거는 docs/use-cases/worker-job-use-cases.md의 WK-01·03·04와 docs/policies/worker-job-policies.md다.
-# RP-58~63은 JobExecutionRepository로 구현한다(구현 전). 기대 결과는 Worker Job Repository 설계, Core 포트, WorkerJobExecution의 전이와
+# RP-58~63은 JobExecutionRepository로 구현한다(골격만 있음). 기대 결과는 Worker Job Repository 설계, Core 포트, WorkerJobExecution의 전이와
 # docs/adr/consumer-group-execution.md 3장의 조건부 쓰기를 따른다.
 # RP-58 잠금 조회와 RP-59~63은 활성 트랜잭션에서만 실행하며, 없으면 InvalidOperationException이다(저장소 설계, 다른 Writer의 RequireTransaction).
 # RP-60~63은 SQL을 즉시 실행하고 SaveChangesAsync 없이 커밋된다.
 # 공통 저장 계약에 따라 알려진 PostgreSQL 가용성 장애는 DEPENDENCY_UNAVAILABLE, 취소는 OperationCanceledException이고 다른 SQL 오류와 잘못된 저장값은 예외로 전파한다.
 # 어떤 오류도 null, false나 Execution null로 바꾸지 않는다.
 # 스키마는 lease_expires_at 열, (status = 'PROCESSING') = (lease_expires_at IS NOT NULL) 제약과 (lease_expires_at, id) WHERE status = 'PROCESSING'
-# 인덱스를 반영한 EF 모델로 만든다. RP-60-DB-02만 기존 스키마에 전환 스크립트를 적용한다.
+# 인덱스를 반영한 EF 모델로 만든다. 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다.
 # 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. A·B·C는 독립 scope와 연결이고, 관찰 연결은 시드·잠금·SQL 확인에 쓰는 별도 연결이다.
 # 트랜잭션은 ITransactionExecutor가 READ COMMITTED로 연다. 잠금 대기는 관찰 연결의 pg_blocking_pids로 확인하고 모든 경합에 시간 상한을 둔다.
 # K는 (EventId E, trash), N은 (E, notification)이다. E, JobId J, FailureId F는 UUIDv7이다. trash 행은 따로 적지 않으면
 # 작업 종류 TrashOperationRequested, 버전 2, 소비자 trash-w1, 수신 ID 1797379200000-0, 점유 기간 60초다.
 # DB 현재 시각은 관찰 연결의 clock_timestamp()다. 만료 전은 lease_expires_at = DB 현재 시각 + 30초, 만료 후는 DB 현재 시각 - 1초로 시드한다.
-# DB 시각 범위는 A가 트랜잭션을 열기 전과 커밋한 뒤 관찰 연결에서 읽은 clock_timestamp() 사이다. 시드 시각은 마이크로초 단위 UTC다.
+# 저장소의 t와 ObservedAt은 각 SQL 문이 실행 중 clock_timestamp()로 한 번 측정한 시각이다. 트랜잭션 시작 시각(now())을 쓰지 않는다.
+# DB 시각 범위는 포트 호출 직전과 직후에 관찰 연결에서 읽은 clock_timestamp() 사이다. 트랜잭션 안의 호출은 A가 트랜잭션을 열고
+# pg_sleep(0.2)를 실행한 뒤 범위를 재기 시작해 트랜잭션 시작 시각과 구분한다. 시드 시각은 마이크로초 단위 UTC다.
 # 시드 행은 WorkerJobExecution.Reconstitute의 시각과 상태별 필드 조건을 지킨다. 일부러 어기는 케이스는 given에 적는다.
 # scope의 IClock은 2001-01-01T00:00:00Z를 반환해 저장소가 쓰거나 반환한 DB 시각과 구분한다.
 # 커밋·롤백 뒤 상태는 관찰 연결의 SQL로 확인한다. SQL 명령은 포트 호출 구간의 Npgsql ActivitySource("Npgsql") 추적으로 관찰한다.
@@ -43,10 +45,11 @@ contracts:
         given: K의 행은 없고 (E, file-analysis)와 (E2, trash)에 PROCESSING 행이 있다.
         when: >-
           관찰 연결에서 DB 현재 시각을 읽고 트랜잭션 없이 K와 (E, file-analysis)로 ReadAsync를 호출한 뒤 DB 현재 시각을 다시 읽는다.
+          다른 변형에서는 A가 트랜잭션을 열고 pg_sleep(0.2)를 실행한 뒤 같은 순서로 호출하고 커밋한다.
         then:
           - K는 Execution이 null인 성공 결과다. 같은 이벤트의 다른 그룹이나 같은 그룹의 다른 이벤트 행을 반환하지 않는다.
           - (E, file-analysis)는 그 그룹의 행을 반환한다.
-          - 두 결과의 ObservedAt은 앞뒤로 읽은 DB 시각 사이에 있고 Offset이 0이다.
+          - 두 결과의 ObservedAt은 앞뒤로 읽은 DB 시각 사이에 있고 Offset이 0이다. 트랜잭션 변형에서도 트랜잭션 시작 시각이 아니다.
       - id: RP-58-DB-03
         given: >-
           DB 제약은 만족하지만 result_json이 JSON 배열인 SUCCEEDED 행과 job_id가 UUIDv4인 SUCCEEDED 행을 SQL로 각각 저장한다.
@@ -73,12 +76,9 @@ contracts:
     interface: src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs
     notes:
       - >-
-        잠금은 {group}/{eventId:N}의 트랜잭션 범위 advisory lock이다. 잠금을 얻은 뒤 별도 SQL 문으로 읽어야 READ COMMITTED에서
-        대기 중에 커밋된 이력을 본다. 한 SQL 문에서 잠그고 읽으면 대기 전 스냅샷을 읽는다.
-    open_questions:
-      - >-
-        배포 중 기존 NotificationJob과 새 경로가 같은 알림을 동시에 처리할 수 있다면, 잠금 키를 NotificationJob과 같은
-        pg_advisory_xact_lock(hashtextextended('{group}/{eventId:N}', 0))로 맞출지.
+        잠금은 기존 NotificationJob과 같은 pg_advisory_xact_lock(hashtextextended('{group}/{eventId:N}', 0))이다. 배포 중 두 경로가
+        같은 알림을 받아도 직렬화된다. 잠금을 얻은 뒤 별도 SQL 문으로 읽어야 READ COMMITTED에서 대기 중에 커밋된 이력을 본다.
+        한 SQL 문에서 잠그고 읽으면 대기 전 스냅샷을 읽는다.
     cases:
       - id: RP-58-DB-05
         given: N의 행이 없고 A에 활성 트랜잭션이 없다.
@@ -111,6 +111,16 @@ contracts:
         then:
           - 취소하면 OperationCanceledException이 전파되고, 세션을 종료하면 DEPENDENCY_UNAVAILABLE을 반환한다. Execution null로 바꾸지 않는다.
           - C는 대기 없이 잠금을 얻는다. 취소된 B의 잠금 요청이 서버에 남지 않는다.
+      - id: RP-58-DB-09
+        given: N과 K의 행이 없다. NotificationJob 키는 그룹, '/', E를 하이픈 없는 소문자 32자로 쓴 문자열의 hashtextextended(키, 0)이다.
+        when: >-
+          A가 트랜잭션에서 N으로 LockAndReadAsync를 호출하고 잠금을 유지한다. 관찰 연결이 트랜잭션에서 notification 그룹의
+          NotificationJob 키로 pg_try_advisory_xact_lock을 호출하고, A를 커밋한 뒤 새 트랜잭션에서 다시 호출한다. 다른 변형은 K와
+          trash 그룹 키다. 마지막 변형에서는 관찰 연결이 notification 그룹 키로 pg_advisory_xact_lock을 먼저 잡고 B가 N으로
+          LockAndReadAsync를 호출한다.
+        then:
+          - A가 잠금을 유지하는 동안 관찰 연결의 시도는 false이고 A가 커밋한 뒤에는 true다.
+          - 마지막 변형에서 B는 관찰 연결을 기다리고, 관찰 연결이 커밋한 뒤 Execution null을 반환한다.
 
   - repository_id: RP-59
     entrypoint: IJobExecutionRepository.StageOutcomeAsync
@@ -121,8 +131,7 @@ contracts:
     notes:
       - 입력은 WorkerJobExecution.RecordTransactional로 만든 회차 1의 SUCCEEDED·FAILED 이력이다. 시각은 IClock에서 온 도메인 값을 그대로 저장한다.
       - 등록은 변경 추적에 그치고 IUnitOfWork.SaveChangesAsync가 알림과 함께 INSERT한다. 기존 행을 갱신하지 않는다.
-    open_questions:
-      - PROCESSING이거나 회차가 1이 아니거나 Id가 있는 이력을 넘길 때 ArgumentException으로 거절할지 실패 결과로 반환할지.
+      - SUCCEEDED·FAILED가 아니거나 회차가 1이 아니거나 이미 Id가 있는 이력은 ArgumentException으로 거절한다. 실패 결과로 반환하지 않는다.
     cases:
       - id: RP-59-DB-01
         given: N의 SUCCEEDED 이력을 RecordTransactional로 만들고 A에 활성 트랜잭션이 없다.
@@ -165,6 +174,15 @@ contracts:
         then:
           - 등록은 성공하고 저장은 (source_event_id, consumer_group) 고유 제약 위반의 실패 결과를 반환한다.
           - 관찰 연결에서 N의 행은 J1의 SUCCEEDED 한 건이고 시드 값과 같다.
+      - id: RP-59-DB-06
+        given: >-
+          N의 행이 없다. 변형은 Reconstitute로 만든 회차 1의 PROCESSING(만료 시각 있음), 회차 1의 DEAD, 회차 2의 SUCCEEDED,
+          Id가 37인 회차 1의 SUCCEEDED 이력이다.
+        when: >-
+          A가 트랜잭션에서 N을 LockAndReadAsync로 잠그고 StageOutcomeAsync를 호출한다. 이어서 IUnitOfWork.SaveChangesAsync를 호출하고 커밋한다.
+        then:
+          - 모든 변형에서 ArgumentException이 호출자에게 전파된다. 실패 결과로 바꾸지 않는다.
+          - A의 ChangeTracker에 실행 이력이 없고, 저장과 커밋이 성공한 뒤 관찰 연결에서 N의 행이 없다.
 
   - repository_id: RP-60
     entrypoint: IJobExecutionRepository.TryAcquireAsync
@@ -179,17 +197,16 @@ contracts:
       - >-
         신규 등록은 started_at = heartbeat_at = t, lease_expires_at = t + Duration으로 삽입한다. 인계가 바꾸는 열은 attempt, consumer_name,
         source_stream_id, heartbeat_at, lease_expires_at이다(저장소 설계, ADR 3장, WorkerJobExecution.TakeOver).
+      - >-
+        인계는 job_version을 최초 등록 버전으로 유지하고 Delivery.JobVersion을 저장하지 않는다. JobId와 Delivery.Key가 같은 행을
+        가리켜야 하며, 다른 키의 JobId는 0행으로 보고 null을 반환한다.
+      - >-
+        Duration에 마이크로초 미만 단위가 있으면 SQL을 실행하기 전에 ArgumentException으로 거절한다. PostgreSQL이 마이크로초까지만 저장해
+        lease_expires_at - heartbeat_at이 Duration과 달라지면 WK-01의 Lease 비교가 계속 실패하기 때문이다.
       - (source_event_id, consumer_group) 충돌만 null이다. 다른 고유 제약 위반은 SQL 오류로 전파한다.
-      - RP-60-DB-01·02는 점유 그룹을 가동하기 전에 적용할 lease_expires_at 전환의 스키마 계약이다.
-    open_questions:
       - >-
-        TakeOver의 Delivery.JobVersion이 저장된 job_version과 다를 때 갱신할지. 유즈케이스는 TakeOver에도 처리기의 ContractVersion을 넣고,
-        저장소 설계와 WorkerJobExecution.TakeOver는 인계 때 바꾸는 값에서 제외한다.
-      - TakeOver의 JobId가 Delivery.Key와 다른 키의 이력을 가리킬 때 0행으로 볼지.
-      - >-
-        마이크로초로 나누어떨어지지 않는 Duration을 거절할지 반올림할지. 저장 뒤 lease_expires_at - heartbeat_at이 Duration과 다르면
-        WK-01의 Lease 비교가 계속 실패한다.
-      - lease_expires_at 전환 스크립트의 이름, 그리고 남은 PROCESSING 행을 스크립트에서 직접 검사해 중단할지.
+        RP-60-DB-01은 EF 모델의 lease_expires_at 스키마 계약이다. 기존 DB 전환 스크립트는 구현 범위에서 제외해 RP-60-DB-02를 삭제했고
+        그 ID를 다시 쓰지 않는다.
     cases:
       - id: RP-60-DB-01
         given: EF 모델로 만든 스키마다.
@@ -199,14 +216,6 @@ contracts:
         then:
           - 앞의 네 삽입은 CHECK 제약 위반(23514)으로 실패하고 마지막 SUCCEEDED 행만 저장된다.
           - (lease_expires_at, id) WHERE status = 'PROCESSING' 인덱스가 있고 (status, heartbeat_at, id) 인덱스는 없다.
-      - id: RP-60-DB-02
-        given: >-
-          users·spaces가 있는 스키마에 ops/migrations/add_event_consumers.sql을 적용하고 기존 알림 경로 형식의 SUCCEEDED·FAILED·DEAD 행을 저장한다.
-          다른 변형에는 만료 시각 없이 남은 PROCESSING 행이 하나 있다.
-        when: lease_expires_at 전환 스크립트를 적용한다.
-        then:
-          - 첫 변형은 성공한다. 기존 행의 lease_expires_at은 NULL이고 열, 제약, 인덱스가 EF 모델로 만든 스키마와 같다.
-          - PROCESSING 변형은 적용이 실패하고 열, 제약, 인덱스와 행이 적용 전과 같다. 만료 시각을 임의로 채우지 않는다.
       - id: RP-60-DB-03
         given: K의 행이 없고 A에 활성 트랜잭션이 없다.
         when: Start(K, J, 60초)로 TryAcquireAsync를 호출한다.
@@ -242,16 +251,17 @@ contracts:
           K에 J, 회차 2의 만료 후 PROCESSING 행 P가 있다. 소비자 trash-w1, 수신 ID 1797379200000-0이고 started_at은 heartbeat_at보다 이르다.
         when: >-
           A가 트랜잭션에서 ReadAsync로 P를 읽고 TakeOver(J, 2, 관찰한 만료 시각, 90초)로 TryAcquireAsync를 호출한다.
-          Delivery는 저장된 작업 종류·버전과 소비자 trash-w2, 수신 ID 1797379260000-0을 담는다. SaveChangesAsync 없이 커밋한다.
+          Delivery는 저장된 작업 종류, 저장값 2와 다른 버전 3, 소비자 trash-w2, 수신 ID 1797379260000-0을 담는다. SaveChangesAsync 없이 커밋한다.
         then:
           - 회차 3, trash-w2, 1797379260000-0의 PROCESSING 이력을 반환한다. HeartbeatAt은 DB 시각 범위의 t, LeaseExpiresAt은 정확히 t + 90초이고 Lease는 (J, 3, 90초)다.
-          - Id, JobId, Key, StartedAt, 작업 종류·버전은 P와 같다.
+          - Id, JobId, Key, StartedAt, 작업 종류는 P와 같다. 반환값의 JobVersion과 커밋 뒤 job_version 열은 입력한 3이 아닌 2다.
           - 커밋 뒤 저장값이 반환값과 같다. outbox_events에 행이 추가되지 않는다.
       - id: RP-60-DB-08
         given: >-
           K에 JobId J, 회차 2인 행을 변형마다 시드한다. TakeOver에는 따로 적지 않으면 J, 회차 2와 행의 만료 시각을 넘긴다.
           변형은 만료 전 PROCESSING, 회차가 3인 만료 후 PROCESSING, 행보다 1초 늦은 만료 시각을 넘기는 만료 후 PROCESSING,
           DB 현재 시각 - 1초를 넘기는 SUCCEEDED·FAILED·DEAD, 없는 JobId를 넘기는 만료 후 PROCESSING이다.
+          마지막 변형은 K에 행이 없고 J의 만료 후 PROCESSING 행이 (E2, trash)에 있다. Delivery의 키는 K다.
         when: A가 트랜잭션에서 TakeOver로 TryAcquireAsync를 호출하고 같은 트랜잭션에서 ReadAsync를 호출한 뒤 커밋한다.
         then:
           - 모든 변형에서 성공 값 null을 반환하고 ReadAsync와 커밋이 성공한다.
@@ -282,6 +292,14 @@ contracts:
         then:
           - 취소는 OperationCanceledException, 세션 종료는 DEPENDENCY_UNAVAILABLE이다. 변형 3은 job_id 고유 제약 위반(23505)이 호출자에게 전파된다.
           - 어느 경우도 null로 바꾸지 않는다. 관찰 연결의 트랜잭션을 끝낸 뒤 B가 쓴 행이나 변경이 없다.
+      - id: RP-60-DB-12
+        given: Start 변형은 K의 행이 없고, TakeOver 변형은 K에 J, 회차 2의 만료 후 PROCESSING 행이 있다.
+        when: >-
+          A가 트랜잭션에서 점유 기간 60초 + 100나노초로 Start(K, J2) 또는 관찰값의 TakeOver를 호출하고, 같은 트랜잭션에서 ReadAsync를
+          호출한 뒤 커밋한다. 다른 변형의 점유 기간은 60초 + 1마이크로초다.
+        then:
+          - 100나노초 변형은 ArgumentException이 호출자에게 전파된다. 이어진 ReadAsync와 커밋이 성공하고 K에 J2의 행이 없거나 행이 시드 값과 같다.
+          - 1마이크로초 변형은 이력을 반환하고 커밋 뒤 lease_expires_at - heartbeat_at과 Lease의 Duration이 정확히 60.000001초다.
 
   - repository_id: RP-61
     entrypoint: IJobExecutionRepository.TryRenewAsync
@@ -291,10 +309,10 @@ contracts:
     interface: src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs
     notes:
       - WK-03은 처리기와 다른 scope의 짧은 트랜잭션에서 호출하고 SaveChangesAsync 없이 커밋한다. 취소와 저장 오류는 false(점유 상실)와 구분한다.
-    open_questions:
       - >-
-        조건과 갱신 값의 t를 트랜잭션 시작 시각(now())으로 할지 SQL 문의 실행 시각으로 할지. 만료 전에 연 트랜잭션에서 만료 뒤에 실행한
-        갱신의 결과가 달라진다. RP-58의 ObservedAt과 RP-60·62의 t도 같은 기준을 따른다.
+        조건과 갱신 값의 t는 SQL 문 실행 중 clock_timestamp()로 한 번 측정한다. 만료 전에 연 트랜잭션이라도 만료 뒤에 실행한 갱신은
+        거절된다. RP-58의 ObservedAt과 RP-60·62의 t도 같은 기준이다.
+      - 점유 기간에 마이크로초 미만 단위가 있으면 RP-60과 같이 SQL을 실행하기 전에 ArgumentException으로 거절한다.
     cases:
       - id: RP-61-DB-01
         given: K에 J, 회차 2의 만료 전 PROCESSING 행이 있고 A에 활성 트랜잭션이 없다.
@@ -334,6 +352,21 @@ contracts:
         then:
           - 취소는 OperationCanceledException, 세션 종료는 DEPENDENCY_UNAVAILABLE이다. false로 바꾸지 않는다.
           - 관찰 연결이 잠금을 푼 뒤 행이 시드 값과 같다.
+      - id: RP-61-DB-06
+        given: K에 J, 회차 2의 PROCESSING 행이 있고 만료 시각 L은 DB 현재 시각 + 1초다.
+        when: >-
+          A가 트랜잭션을 열고 SELECT 1을 실행해 트랜잭션 시작 시각을 L 이전에 둔다. 관찰 연결의 DB 현재 시각이 L을 지난 뒤
+          같은 트랜잭션에서 (J, 2, 60초)로 TryRenewAsync를 호출하고 커밋한다.
+        then:
+          - false를 반환한다. 트랜잭션 시작 시각이 L 이전이어도 만료된 회차를 갱신하지 않는다.
+          - 관찰 연결에서 행의 모든 열이 시드 값과 같다.
+      - id: RP-61-DB-07
+        given: K에 J, 회차 2의 만료 전 PROCESSING 행이 있다.
+        when: >-
+          A가 트랜잭션에서 (J, 2, 60초 + 100나노초)로 TryRenewAsync를 호출하고 커밋한다. 다른 변형은 (J, 2, 60초 + 1마이크로초)다.
+        then:
+          - 100나노초 변형은 ArgumentException이 호출자에게 전파되고 행이 시드 값과 같다.
+          - 1마이크로초 변형은 true이고 커밋 뒤 lease_expires_at - heartbeat_at이 정확히 60.000001초다.
 
   - repository_id: RP-62
     entrypoint: IJobExecutionRepository.TryFinishAsync
@@ -392,6 +425,14 @@ contracts:
         then:
           - FailureId 중복은 failure_id 고유 제약 위반(23505)이 호출자에게 전파된다. 취소는 OperationCanceledException, 세션 종료는 DEPENDENCY_UNAVAILABLE이다.
           - 어느 경우도 null로 바꾸지 않는다. 롤백 뒤 K의 행은 시드 값의 PROCESSING이다.
+      - id: RP-62-DB-07
+        given: K에 J, 회차 2의 PROCESSING 행이 있고 만료 시각 L은 DB 현재 시각 + 1초다.
+        when: >-
+          A가 트랜잭션을 열고 ReadAsync로 행을 읽어 트랜잭션 시작 시각을 L 이전에 둔다. 관찰 연결의 DB 현재 시각이 L을 지난 뒤
+          같은 트랜잭션에서 Succeeded((J, 2, 60초), null)로 TryFinishAsync를 호출하고 커밋한다.
+        then:
+          - 성공 값 null을 반환한다. 트랜잭션 시작 시각이 L 이전이어도 만료된 회차를 확정하지 않는다.
+          - 관찰 연결에서 행의 모든 열이 시드 값과 같다.
 
   - repository_id: RP-63
     entrypoint: IJobExecutionRepository.TryConfirmDeadAsync

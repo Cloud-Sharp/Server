@@ -15,6 +15,7 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | `Tags/` | RP-48–57 readers and writers are implemented and registered |
 | `Files/` | RP-36–44 are implemented and registered; RP-38 projects Tags, with FileAnalysis projection deferred |
 | `ShareLinks/`, `Trash/` | Skeletons |
+| `Workers/` | `JobExecutionRepository` (RP-58–63) is a skeleton. Its PostgreSQL contract tests are scaffolded and marked `[Explicit]` until they are written |
 
 ## Skeletons
 

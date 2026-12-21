@@ -12,6 +12,8 @@ public sealed class WorkerJobExecutionConfiguration : IEntityTypeConfiguration<W
         {
             table.HasCheckConstraint("ck_worker_job_executions_identity",
                 "job_version > 0 AND attempt > 0 AND btrim(consumer_group) <> '' AND btrim(job_type) <> ''");
+            table.HasCheckConstraint("ck_worker_job_executions_lease",
+                "(status = 'PROCESSING') = (lease_expires_at IS NOT NULL)");
             table.HasCheckConstraint("ck_worker_job_executions_state", """
                 (status = 'PROCESSING') = (completed_at IS NULL)
                 AND (status = 'DEAD') = (dlq_message_id IS NOT NULL)
@@ -37,11 +39,12 @@ public sealed class WorkerJobExecutionConfiguration : IEntityTypeConfiguration<W
         b.Property(j => j.LastErrorCode).HasColumnName("last_error_code").HasMaxLength(100);
         b.Property(j => j.StartedAt).HasColumnName("started_at");
         b.Property(j => j.HeartbeatAt).HasColumnName("heartbeat_at");
+        b.Property(j => j.LeaseExpiresAt).HasColumnName("lease_expires_at");
         b.Property(j => j.CompletedAt).HasColumnName("completed_at");
         b.HasIndex(j => j.JobId).IsUnique();
         b.HasIndex(j => new { j.SourceEventId, j.ConsumerGroup }).IsUnique();
         b.HasIndex(j => j.FailureId).IsUnique().HasFilter("failure_id IS NOT NULL");
-        b.HasIndex(j => new { j.Status, j.HeartbeatAt, j.Id });
+        b.HasIndex(j => new { j.LeaseExpiresAt, j.Id }).HasFilter("status = 'PROCESSING'");
         b.HasIndex(j => new { j.ConsumerGroup, j.CompletedAt, j.Id }).HasFilter("status IN ('FAILED','DEAD')");
         b.HasIndex(j => new { j.Status, j.CompletedAt });
     }

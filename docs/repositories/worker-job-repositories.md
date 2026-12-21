@@ -11,7 +11,7 @@
 
 두 구현체는 `internal sealed`로 두고 scoped 수명으로 등록한다. 복구 대상 잠금(RP-65~67)은 기존 업무 조회 포트를 확장한다. WK-02는 기존 [INotificationStore.StageAsync](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)를 사용한다. `ConsumerGroupRunner`는 Core 유즈케이스만 호출한다.
 
-현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체, 점유 만료 열, 복구용 조회는 구현 전이다.
+현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체는 [JobExecutionRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Workers/JobExecutionRepository.cs) 골격만 있고 DI에 등록하지 않았다. 복구용 조회는 구현 전이다.
 
 ## 유즈케이스별 호출 순서
 
@@ -33,30 +33,32 @@
 
 [IJobExecutionRepository](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)의 모든 호출은 `CancellationToken`을 받는다. 표의 반환값은 `Task<Result<T>>`의 성공 값이며 변경을 등록하는 RP-59는 `Task<Result>`다.
 
-| ID    | 메서드                              | 입력과 성공 결과                                                                                                                        |
-| ----- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| RP-58 | `ReadAsync` · `LockAndReadAsync` | 키로 한 건을 읽는다. 행이 없으면 `Execution = null`이다. 잠금 조회는 활성 트랜잭션에서 `{group}/{eventId:N}`의 advisory lock을 먼저 얻는다. 아직 행이 없어도 알림 처리가 직렬화된다. |
-| RP-59 | `StageOutcomeAsync`              | 잠금 아래 WK-01이 만든 알림의 `SUCCEEDED` 또는 `FAILED` 이력을 등록한다. 회차 1, 만료 시각 없음. 호출자가 `IUnitOfWork`로 저장한다.                                  |
-| RP-60 | `TryAcquireAsync`                | WK-01이 선택한 `Start` 또는 `TakeOver` 한 가지만 시도한다. 성공하면 갱신된 `PROCESSING` 이력을 반환한다. 충돌·조건 불일치는 `null`이다. 자동으로 다른 실행에 인계하지 않는다.          |
-| RP-61 | `TryRenewAsync`                  | WK-03이 넘긴 JobId·회차와 점유 기간으로 갱신한다. 1행이면 `true`, 0행이면 `false`다.                                                                    |
-| RP-62 | `TryFinishAsync`                 | WK-01이 넘긴 JobId·회차에 대해 성공 또는 실패를 확정한다. 변경한 이력을 반환하며 0행이면 `null`이다.                                                               |
-| RP-63 | `TryConfirmDeadAsync`            | WK-04가 확인한 JobId·회차·FailureId가 모두 일치하는 `FAILED` 한 건만 `DEAD`로 바꾸고 DLQ ID를 저장한다. 0행이면 `false`다.                                    |
+| ID    | 메서드                              | 입력과 성공 결과                                                                                                                                                                                                                              |
+| ----- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RP-58 | `ReadAsync` · `LockAndReadAsync` | 키로 한 건을 읽는다. 행이 없으면 `Execution = null`이다. 잠금 조회는 활성 트랜잭션에서 NotificationJob과 같은 `pg_advisory_xact_lock(hashtextextended('{group}/{eventId:N}', 0))`을 먼저 얻고 별도 SQL 문으로 읽는다. 아직 행이 없어도 알림 처리가 직렬화되고, 배포 중 NotificationJob과 새 경로도 서로 기다린다. |
+| RP-59 | `StageOutcomeAsync`              | 잠금 아래 WK-01이 만든 알림의 `SUCCEEDED` 또는 `FAILED` 이력을 등록한다. 회차 1, 만료 시각 없음. 호출자가 `IUnitOfWork`로 저장한다. 다른 상태·회차나 이미 Id가 있는 이력은 `ArgumentException`으로 거절한다.                                                                                    |
+| RP-60 | `TryAcquireAsync`                | WK-01이 선택한 `Start` 또는 `TakeOver` 한 가지만 시도한다. 성공하면 갱신된 `PROCESSING` 이력을 반환한다. 충돌·조건 불일치는 `null`이다. 자동으로 다른 실행에 인계하지 않는다.                                                                                                                |
+| RP-61 | `TryRenewAsync`                  | WK-03이 넘긴 JobId·회차와 점유 기간으로 갱신한다. 1행이면 `true`, 0행이면 `false`다.                                                                                                                                                                          |
+| RP-62 | `TryFinishAsync`                 | WK-01이 넘긴 JobId·회차에 대해 성공 또는 실패를 확정한다. 변경한 이력을 반환하며 0행이면 `null`이다.                                                                                                                                                                     |
+| RP-63 | `TryConfirmDeadAsync`            | WK-04가 확인한 JobId·회차·FailureId가 모두 일치하는 `FAILED` 한 건만 `DEAD`로 바꾸고 DLQ ID를 저장한다. 0행이면 `false`다.                                                                                                                                          |
 
 ### 상태 전이와 쓰기 입력
 
 - `WorkerJobExecution`은 신규 생성과 저장 상태 복원을 구분한다. [허용된 전이](../policies/worker-job-policies.md#실행과-중복)를 검사한 뒤 필요한 변경만 만든다. 저장소에는 Core가 선택한 전이와 비교할 원래 값을 전달한다. 저장소가 마지막 조회 결과를 기억하지 않는다.
-- `JobClaim`에는 키, 수신 참조, 소비자 이름, 작업 종류와 계약 버전, 점유 기간을 담는다. `Start`는 새 JobId를, `TakeOver`는 기존 JobId·관찰한 회차·만료 시각을 담는다. 작업 종류는 이벤트 이름이고 `job_version`은 처리기의 `ContractVersion`이다. 처리기 없이 격리하는 v1 메시지에는 1을 쓴다.
+- `JobClaim`에는 키, 수신 참조, 소비자 이름, 작업 종류와 계약 버전, 점유 기간을 담는다. `Start`는 새 JobId를, `TakeOver`는 기존 JobId·관찰한 회차·만료 시각을 담는다. 작업 종류는 이벤트 이름이고 `job_version`은 처리기의 `ContractVersion`이다. 처리기 없이 격리하는 v1 메시지에는 1을 쓴다. 인계는 최초 등록 버전을 유지하며 `TakeOver`에 담긴 계약 버전을 저장하지 않는다.
+- 점유 기간은 마이크로초 단위여야 한다. PostgreSQL이 시각을 마이크로초까지만 저장하므로 그 미만 단위가 있으면 RP-60·61이 SQL을 실행하기 전에 `ArgumentException`으로 거절한다. 반올림하면 저장된 `lease_expires_at - heartbeat_at`이 요청한 기간과 달라져 WK-01의 점유 비교가 계속 실패한다.
 - `JobLease`는 커밋된 JobId·회차와 해당 회차의 점유 기간이다. `JobCompletion`은 이 점유와 성공 요약 또는 확정 실패의 FailureId·코드를 담는다. `JobDeadConfirmation`은 JobId·회차·FailureId와 전송이 확인된 DLQ ID를 담는다. 수신 참조와 DLQ ID는 형식을 해석하지 않는 문자열이다.
 
 ### 점유와 조건부 갱신
 
-- `t`는 쓰기 시점의 PostgreSQL 시각이다. RP-60 신규 등록은 `PROCESSING`, 회차 1, `started_at = heartbeat_at = t`, `lease_expires_at = t + leaseDuration`으로 삽입한다. `(source_event_id, consumer_group)` 충돌은 0행이다.
-- RP-60 인계는 `PROCESSING`이고 관찰한 JobId·회차·만료 시각이 그대로이며 `lease_expires_at <= t`일 때만 한다. 회차를 1 올리고 소비자 이름·Stream ID·heartbeat·만료 시각을 함께 바꾼다. 두 경로 모두 0행이면 WK-01이 RP-58로 최신 상태를 확인한다.
+- `t`는 각 SQL 문이 실행 중 `clock_timestamp()`로 한 번 측정한 PostgreSQL 시각이다. 트랜잭션 시작 시각(`now()`)을 쓰지 않으므로 만료 전에 연 트랜잭션이라도 만료 뒤에 실행한 갱신·확정은 0행이다. 한 문 안의 조건과 기록 값은 같은 `t`를 쓴다. RP-58의 `ObservedAt`도 조회 SQL에서 같은 방식으로 측정한다.
+- RP-60 신규 등록은 `PROCESSING`, 회차 1, `started_at = heartbeat_at = t`, `lease_expires_at = t + leaseDuration`으로 삽입한다. `(source_event_id, consumer_group)` 충돌은 0행이다.
+- RP-60 인계는 `PROCESSING`이고 관찰한 JobId·회차·만료 시각이 그대로이며 `lease_expires_at <= t`일 때만 한다. JobId와 `Delivery`의 키가 같은 행을 가리켜야 하며 다른 키의 JobId는 0행이다. 회차를 1 올리고 소비자 이름·Stream ID·heartbeat·만료 시각을 함께 바꾼다. `job_version`, `started_at`, 작업 종류는 바꾸지 않는다. 두 경로 모두 0행이면 WK-01이 RP-58로 최신 상태를 확인한다.
 - RP-61·62는 **한 SQL 문**에서 `job_id`, `attempt`, `status = 'PROCESSING'`, `lease_expires_at > t`를 검사한다. 갱신은 `heartbeat_at = t`와 `lease_expires_at = t + leaseDuration`을 함께 기록한다. 확정은 `completed_at = t`로 설정하고 만료 시각을 비운다. 0행이면 Core가 점유 상실로 판단한다.
 - 성공 시 필요한 경우 작은 `result_json`을 남긴다. 실패는 실패 당시의 `source_stream_id`, UUIDv7 `failure_id`, `last_error_code`와 `completed_at`을 보존한다. RP-63은 이 값을 유지한다. 0행일 때 WK-04는 RP-58로 같은 실패의 `DEAD`를 확인한 경우에만 ACK를 허용한다.
 - RP-60~63은 호출한 유즈케이스가 연 트랜잭션에서 조건부 SQL을 즉시 실행한다. 커밋·롤백은 `ITransactionExecutor`가 맡는다. DB 오류는 0행과 구분하며 WK-01·04는 같은 오류로 반환한다. 커밋 결과가 불확실하면 ACK를 보류하고 재수신 때 이력을 확인한다. 이력 변경 자체로 Outbox 이벤트를 발행하지 않는다.
 
-[현재 EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)에 `lease_expires_at`이 없다. 점유 그룹 가동 전에 [ADR의 전환 절차](../adr/consumer-group-execution.md#점유-후-실행-leased)에 따라 기존 행 확인, `PROCESSING`에만 만료 시각을 허용하는 제약과 만료 조회용 부분 인덱스를 적용한다.
+[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`, `PROCESSING`에만 만료 시각을 허용하는 제약과 만료 조회용 부분 인덱스를 정의한다. 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다. 기존 DB를 바꿀 때는 [ADR의 전환 절차](../adr/consumer-group-execution.md#점유-후-실행-leased)를 따른다.
 
 ## 업무 복구용 조회
 

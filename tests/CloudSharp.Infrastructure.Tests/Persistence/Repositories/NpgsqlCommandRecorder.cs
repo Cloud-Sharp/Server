@@ -40,6 +40,19 @@ internal sealed class NpgsqlCommandRecorder : IDisposable
         }
     }
 
+    /// <summary>기록된 Npgsql 명령 수다. 한 명령이 여러 SQL 문장을 담을 수 있으므로 <see cref="Statements"/>와 구분한다.</summary>
+    public int CommandCount
+    {
+        get
+        {
+            lock (gate)
+            {
+                return activities.Count(activity =>
+                    activity.TagObjects.Any(tag => tag.Key == QueryTextTag && tag.Value is string));
+            }
+        }
+    }
+
     /// <summary>기록된 명령을 top-level 문장 단위로 나눈 것이다. EF Core 배치는 한 명령에 여러 문장을 담는다.</summary>
     public IReadOnlyList<string> Statements
     {
