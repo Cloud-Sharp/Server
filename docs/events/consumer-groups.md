@@ -72,7 +72,7 @@ DLQ Stream: 그룹별 실패를 보관한다. 자동으로 소비하지 않는�
 
 ## 알림 전송
 
-- [별도 Worker 프로세스](../../src/CloudSharp.Api/Workers/README.md)가 `notification` 그룹을 읽어 Notification과 실행 성공을 PostgreSQL에 함께 저장한다. [Stream과 DLQ 처리](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/README.md)
+- [Worker 프로세스](../../src/CloudSharp.Api/Workers/README.md)에서 Relay와 알림 소비자가 독립적으로 실행된다. 알림 소비자는 `notification` 그룹을 읽어 Notification과 실행 성공을 PostgreSQL에 함께 저장한다. [Stream과 DLQ 처리](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/README.md)
 - [SSE 엔드포인트](../../src/CloudSharp.Api/Realtime/EventStreamEndpoint.cs)는 연결된 사용자의 만료 전 알림을 기본 2초마다 ID 순으로 조회한다. `notification.created`만 사용자별로 보호된 `id`를 가진다. 재연결하면 같은 조회로 `Last-Event-ID` 이후를 보충한다. 잘못된 커서, 타인의 커서 또는 보존 범위를 벗어난 커서에는 `stream.reset`을 보내고 보존된 알림부터 시작한다.
 - 지연을 줄여야 하면 PostgreSQL `LISTEN/NOTIFY`로 같은 조회를 바로 깨운다. Redis Pub/Sub 중계는 두지 않는다.
 

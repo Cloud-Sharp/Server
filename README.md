@@ -9,9 +9,12 @@ Production v1 backend rebuild. Authoritative design lives in [`.llm/`](.llm/inde
 ```bash
 dotnet build cloudsharp.sln                          # build all projects
 dotnet run --project src/CloudSharp.Api              # run API (launchSettings.json)
+dotnet run --project src/CloudSharp.Api --no-launch-profile -- --worker  # relay and notifications
 dotnet test                                          # run all tests
 dotnet test --filter "FullyQualifiedName~Foo"        # single test
 ```
+
+See [API and Worker startup](src/CloudSharp.Api/Workers/README.md) for process configuration and the transition from separate workers.
 
 ## Layout
 

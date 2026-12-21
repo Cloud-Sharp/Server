@@ -9,15 +9,9 @@ using CloudSharp.Api.Observability;
 using CloudSharp.Api.OpenApi;
 using CloudSharp.Api.Realtime;
 
-if (args.Contains("--outbox-relay", StringComparer.Ordinal))
+if (WorkerHost.CreateBuilder(args) is { } worker)
 {
-    await OutboxRelayHost.RunAsync(args.Where(a => a != "--outbox-relay").ToArray());
-    return;
-}
-
-if (args.Contains("--notification-worker", StringComparer.Ordinal))
-{
-    await NotificationWorkerHost.RunAsync(args.Where(a => a != "--notification-worker").ToArray());
+    await worker.Build().RunAsync();
     return;
 }
 
