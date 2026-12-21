@@ -5,13 +5,11 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Workers;
 /// <summary>
 /// RP-58~63 IJobExecutionRepository의 PostgreSQL 계약이다. 케이스는
 /// docs/tests/infrastructure/worker-job-repository-integration-test-cases.yaml을 따르고 포트 메서드별 partial 파일로 나눈다.
-/// JobExecutionRepository가 구현되기 전까지 Explicit로 두어 필터 없는 전체 실행에서 제외한다.
 /// </summary>
 [TestFixture]
 [Category("Integration")]
 [Category("JobExecutionRepositoryContract")]
 [NonParallelizable]
-[Explicit("JobExecutionRepository RP-58~63 구현 전까지 명시 실행에서만 검증한다")]
 public sealed partial class JobExecutionRepositoryIntegrationTests
 {
     private JobExecutionTestDatabase? database;

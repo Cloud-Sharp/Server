@@ -11,7 +11,7 @@
 
 두 구현체는 `internal sealed`로 두고 scoped 수명으로 등록한다. 복구 대상 잠금(RP-65~67)은 기존 업무 조회 포트를 확장한다. WK-02는 기존 [INotificationStore.StageAsync](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)를 사용한다. `ConsumerGroupRunner`는 Core 유즈케이스만 호출한다.
 
-현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체는 [JobExecutionRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Workers/JobExecutionRepository.cs) 골격만 있고 DI에 등록하지 않았다. 복구용 조회는 구현 전이다.
+현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체 [JobExecutionRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Workers/JobExecutionRepository.cs)가 RP-58~63을 구현하고 scoped로 등록된다. 복구용 조회는 구현 전이다.
 
 ## 유즈케이스별 호출 순서
 

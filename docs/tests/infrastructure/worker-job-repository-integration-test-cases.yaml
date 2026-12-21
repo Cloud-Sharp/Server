@@ -1,5 +1,5 @@
 # 유즈케이스 근거는 docs/use-cases/worker-job-use-cases.md의 WK-01·03·04와 docs/policies/worker-job-policies.md다.
-# RP-58~63은 JobExecutionRepository로 구현한다(골격만 있음). 기대 결과는 Worker Job Repository 설계, Core 포트, WorkerJobExecution의 전이와
+# RP-58~63은 JobExecutionRepository에 구현되어 있다. 기대 결과는 Worker Job Repository 설계, Core 포트, WorkerJobExecution의 전이와
 # docs/adr/consumer-group-execution.md 3장의 조건부 쓰기를 따른다.
 # RP-58 잠금 조회와 RP-59~63은 활성 트랜잭션에서만 실행하며, 없으면 InvalidOperationException이다(저장소 설계, 다른 Writer의 RequireTransaction).
 # RP-60~63은 SQL을 즉시 실행하고 SaveChangesAsync 없이 커밋된다.

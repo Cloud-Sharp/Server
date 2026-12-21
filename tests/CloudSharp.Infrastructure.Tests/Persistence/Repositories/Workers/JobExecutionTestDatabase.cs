@@ -4,7 +4,6 @@ using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.UseCases.Notifications;
 using CloudSharp.Infrastructure.Notifications;
 using CloudSharp.Infrastructure.Persistence.DbContext;
-using CloudSharp.Infrastructure.Persistence.Repositories.Workers;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using CloudSharp.TestSupport.Fakes;
 using Dapper;
@@ -57,10 +56,7 @@ internal sealed partial class JobExecutionTestDatabase(string applicationName) :
         return connection;
     }
 
-    /// <summary>
-    /// 저장소 구성에 실행 이력 저장소와 알림 저장소, 고정 시계를 더한다.
-    /// JobExecutionRepository는 구현 전이라 운영 DI에 없으므로 여기서만 등록한다.
-    /// </summary>
+    /// <summary>운영 PostgreSQL 저장소 등록에 알림 저장소와 고정 시계를 더한다.</summary>
     private static ServiceProvider CreateServices(string connectionString)
     {
         var services = new ServiceCollection();
@@ -71,7 +67,6 @@ internal sealed partial class JobExecutionTestDatabase(string applicationName) :
             })
             .Build());
         services.AddSingleton<IClock>(new FakeClock(ClockNow));
-        services.TryAddScoped<IJobExecutionRepository, JobExecutionRepository>();
         services.TryAddScoped<INotificationStore, NotificationStore>();
         return services.BuildServiceProvider();
     }
