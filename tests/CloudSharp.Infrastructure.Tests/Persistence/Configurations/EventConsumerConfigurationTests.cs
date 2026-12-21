@@ -62,8 +62,12 @@ public sealed class EventConsumerConfigurationTests
         Assert.That(sql, Does.Contain("CREATE TABLE worker_job_executions"));
         Assert.That(sql, Does.Contain("ck_worker_job_executions_state"));
         Assert.That(sql, Does.Contain("CHECK ((status = 'PROCESSING') = (lease_expires_at IS NOT NULL))"));
-        Assert.That(sql, Does.Contain("ON worker_job_executions (lease_expires_at, id) WHERE status = 'PROCESSING'"));
-        Assert.That(sql, Does.Not.Contain("ON worker_job_executions (status, heartbeat_at, id)"));
+        var workerJobIndexes = sql.Split('\n')
+            .Where(line => line.Contains("INDEX") && line.Contains("ON worker_job_executions"))
+            .ToArray();
+        Assert.That(workerJobIndexes, Has.None.Contains("heartbeat_at"));
+        Assert.That(workerJobIndexes, Has.None.Contains("lease_expires_at"));
+        Assert.That(sql, Does.Contain("ON worker_job_executions (status, completed_at)"));
         Assert.That(sql, Does.Contain("ON notifications (recipient_user_id, source_event_id, type)"));
         Assert.That(sql, Does.Contain("ON worker_job_executions (source_event_id, consumer_group)"));
         Assert.That(sql, Does.Contain("ON worker_job_executions (failure_id) WHERE failure_id IS NOT NULL"));

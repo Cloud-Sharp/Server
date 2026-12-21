@@ -226,7 +226,7 @@ WK-01은 RP-58에서 읽은 상태와 DB 시각으로 신규 등록 또는 인�
 
 아래 `t`는 각 조건부 쓰기에서 사용하는 PostgreSQL 시각이다. 등록·인계 시 해당 그룹의 점유 기간을 정하고 그 회차의 갱신에도 같은 기간을 쓴다. 설정을 바꿔도 진행 중인 회차의 만료 시각은 소급해서 바뀌지 않는다.
 
-4단계에서 점유 그룹을 켜기 전에 열을 추가하고 기존 `PROCESSING` 행이 없는지 확인한다. 남아 있는 행은 기존 점유가 끝났는지 확인한 뒤 전환한다. 만료 시각이 NULL이라는 이유로 인계하지 않는다. `CHECK ((status = 'PROCESSING') = (lease_expires_at IS NOT NULL))`을 적용하고, 만료 조회용 인덱스는 `(status, heartbeat_at, id)`에서 `(lease_expires_at, id) WHERE status = 'PROCESSING'`으로 교체한다.
+4단계에서 점유 그룹을 켜기 전에 열을 추가하고 기존 `PROCESSING` 행이 없는지 확인한다. 남아 있는 행은 기존 점유가 끝났는지 확인한 뒤 전환한다. 만료 시각이 NULL이라는 이유로 인계하지 않는다. `CHECK ((status = 'PROCESSING') = (lease_expires_at IS NOT NULL))`을 적용하고 기존 `(status, heartbeat_at, id)` 인덱스는 제거한다. heartbeat가 바꾸는 `heartbeat_at`·`lease_expires_at`이 인덱스에 없어야 갱신이 HOT update가 되므로 만료 조회 전용 인덱스는 만들지 않는다. 만료된 점유는 `(status, completed_at)` 인덱스로 `PROCESSING` 행만 읽어 찾는다. [측정](../../benchmarks/sql/README.md#worker-job-포트)
 
 | 단계 | 조건과 갱신 | 결과 |
 |---|---|---|
@@ -410,7 +410,7 @@ public interface IJobDeliveryStatusReader
 | 분석 유형별 대기 시간과 실행 시간 | `FileAnalysisPlanned`의 담당 그룹과 `analysisType`별 집계. 다른 그룹의 범위 밖 ACK는 제외 |
 | 그룹별 미확인 건수, 가장 오래된 유휴 시간 | `XPENDING` 요약 |
 | 그룹 지연(아직 읽지 않은 항목) | `XINFO GROUPS` |
-| 점유가 만료된 실행 수 | `PROCESSING` 중 `lease_expires_at`이 PostgreSQL 현재 시각 이하인 행 |
+| 점유가 만료된 실행 수 | `PROCESSING` 중 `lease_expires_at`이 PostgreSQL 현재 시각 이하인 행, `(status, completed_at)` 인덱스 |
 | 기준을 넘은 점유 회차 | 인계 시 `attempt` |
 | DLQ 기록 대기 건수와 최장 대기 시간 | `FAILED` 행, `(consumer_group, completed_at, id)` 인덱스 |
 | 미해결 격리 수 | `DEAD` 행 |
@@ -432,7 +432,7 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 | 배치 중 예외 | 남은 항목 중단 | 항목별로 격리 |
 | 소비 포트와 이력 관리 | `INotificationConsumer`와 알림 전용 `NotificationJob` | `IConsumerGroupRunner`가 그룹별로 수신하고, Core의 WK-01·03·04가 `IJobExecutionRepository`를 통해 실행 이력을 관리 |
 | 알림 실행 이력 | 한 트랜잭션 방식 | 변경 없음 |
-| 실행 이력 스키마 | `heartbeat_at`만 있고 점유 그룹 미가동 | `lease_expires_at`, 상태 제약과 만료 조회용 인덱스 추가 |
+| 실행 이력 스키마 | `heartbeat_at`만 있고 점유 그룹 미가동 | `lease_expires_at`과 상태 제약 추가, `(status, heartbeat_at, id)` 인덱스 제거 |
 | TR-06 점유자 | 그룹 미연결 | `{JobId:N}:{attempt}` |
 | 발행 후 실행 이력 부재 | 공통 전달 상태 조회 미연결 | 유예가 지나면 `Suspected`로 판단해 경보만 전송. 원본 보존 |
 

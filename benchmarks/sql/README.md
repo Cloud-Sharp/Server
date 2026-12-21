@@ -144,6 +144,39 @@ Tag가 하나면 `HAVING` 없이 `link.tag_id = @tag_id`만 둔다. 다른 두 �
 
 2.2만 개 Tag의 `SEQ_SCAN_LARGE`는 이 seed에서 Mount 1이 `directory_entries`의 75%라서 순차 스캔이 싸다고 본 계획이다. 해시 조인 뒤 정렬한 51행에만 `files`를 붙인다.
 
+## Worker Job 포트
+
+[worker-job-ports](Scenarios/WorkerJobPorts/WorkerJobPortsScenario.cs)는 실행 이력 포트 RP-58~63을 실제로 호출한다. 14일 보존 분량을 가정해 이벤트 40만 건을 그룹 5개가 받은 110만 행을 넣었다. PROCESSING은 700행(그중 70행은 만료)이고 FAILED·DEAD 행도 섞었다. 모든 문장이 유일 인덱스로 한 행을 찾으며 3~32 버퍼다.
+
+```powershell
+dotnet run --project benchmarks/sql -- run worker-job-ports --all-variants
+dotnet run --project benchmarks/sql -- sql worker-job-ports -f benchmarks/sql/Scenarios/WorkerJobPorts/renew-hot-simulation.sql
+```
+
+2026-12 검토에서 만료 조회용 부분 인덱스 `(lease_expires_at, id) WHERE status = 'PROCESSING'`을 EF 모델에서 뺐다([Worker Job Repository](../../docs/repositories/worker-job-repositories.md#점유와-조건부-갱신)). RP-61 갱신은 `lease_expires_at`을 바꾼다. 이 열이 인덱스 키라서 갱신이 HOT update가 되지 못했고, 갱신할 때마다 새 행 버전을 해당 인덱스 5개에 모두 기록했다. 이 인덱스를 쓰던 곳은 운영 지표 "점유가 만료된 실행 수"뿐이다. 그 SQL은 `clock_timestamp()`를 써서 이 인덱스에서도 Index Cond가 되지 못하고 PROCESSING 행을 모두 읽었다. 지금은 `(status, completed_at)`으로 같은 행을 읽는다.
+
+워밍업 1회 뒤 5회 실행한 서버 시간 중앙값과 그 실행의 공유 버퍼 hit이다(read는 모두 0). seed 직후에는 페이지가 꽉 차 있어 갱신한 새 버전이 다른 페이지로 간다. 그래서 갱신과 인계는 fillfactor 90으로 페이지에 자리를 준 두 변형(`spare-page-room`, `removed-lease-index`)끼리 비교했다.
+
+| 케이스 | 인덱스 있음 → 없음 (버퍼) |
+|---|---:|
+| RP-61 갱신, 페이지에 자리 있음 | 27 → 6 |
+| RP-60 인계, 페이지에 자리 있음 | 21 → 6 |
+| RP-60 신규 등록 | 15 → 13 |
+| 운영 지표: 만료된 점유 수 | 25~46 → 24 |
+
+운영 지표는 두 계획 모두 PROCESSING 700행을 읽고 630행을 버린다. 인덱스가 있을 때는 index-only scan이 heap을 읽는 양이 visibility map 상태에 따라 달라 25~46 버퍼였다.
+
+정상 상태는 [renew-hot-simulation.sql](Scenarios/WorkerJobPorts/renew-hot-simulation.sql)로 쟀다. 300라운드 동안 새 작업 20행을 넣고, 점유 중인 약 200행을 한 행씩 커밋하며 갱신하고, 가장 오래된 20행을 확정한다. 갱신은 모두 64,900회다.
+
+| 구성 | HOT 비율 | heap | 인덱스 합계 |
+|---|---:|---:|---:|
+| fillfactor 100 (현재) | 99.9% | 1,768 kB | 1,512 kB |
+| fillfactor 90 | 100.0% | 1,960 kB | 1,496 kB |
+| fillfactor 100, 제거한 인덱스 | 0.0% | 2,304 kB | 3,360 kB |
+| fillfactor 90, 제거한 인덱스 | 0.0% | 2,376 kB | 3,392 kB |
+
+정상 상태에서는 pruning이 페이지에 자리를 만들므로 fillfactor를 낮추지 않았다. 확정(RP-62)과 격리 완료(RP-63)는 `status`를 바꾸므로 HOT update가 될 수 없다. 작업마다 한 번이라 그대로 둔다.
+
 ## 시나리오 작성
 
 `Scenarios/<Name>/`에 `<Name>Scenario.cs`와 `seed.sql`을 둔다. `SqlBenchScenario`를 상속하고 매개변수 없는 생성자를 두면 자동으로 등록된다. [FolderPortsScenario](Scenarios/FolderPorts/FolderPortsScenario.cs)가 예시다.

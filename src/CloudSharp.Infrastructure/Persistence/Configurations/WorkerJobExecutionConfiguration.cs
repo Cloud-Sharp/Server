@@ -44,7 +44,6 @@ public sealed class WorkerJobExecutionConfiguration : IEntityTypeConfiguration<W
         b.HasIndex(j => j.JobId).IsUnique();
         b.HasIndex(j => new { j.SourceEventId, j.ConsumerGroup }).IsUnique();
         b.HasIndex(j => j.FailureId).IsUnique().HasFilter("failure_id IS NOT NULL");
-        b.HasIndex(j => new { j.LeaseExpiresAt, j.Id }).HasFilter("status = 'PROCESSING'");
         b.HasIndex(j => new { j.ConsumerGroup, j.CompletedAt, j.Id }).HasFilter("status IN ('FAILED','DEAD')");
         b.HasIndex(j => new { j.Status, j.CompletedAt });
     }

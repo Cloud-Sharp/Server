@@ -58,7 +58,7 @@
 - 성공 시 필요한 경우 작은 `result_json`을 남긴다. 실패는 실패 당시의 `source_stream_id`, UUIDv7 `failure_id`, `last_error_code`와 `completed_at`을 보존한다. RP-63은 이 값을 유지한다. 0행일 때 WK-04는 RP-58로 같은 실패의 `DEAD`를 확인한 경우에만 ACK를 허용한다.
 - RP-60~63은 호출한 유즈케이스가 연 트랜잭션에서 조건부 SQL을 즉시 실행한다. 커밋·롤백은 `ITransactionExecutor`가 맡는다. DB 오류는 0행과 구분하며 WK-01·04는 같은 오류로 반환한다. 커밋 결과가 불확실하면 ACK를 보류하고 재수신 때 이력을 확인한다. 이력 변경 자체로 Outbox 이벤트를 발행하지 않는다.
 
-[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`, `PROCESSING`에만 만료 시각을 허용하는 제약과 만료 조회용 부분 인덱스를 정의한다. 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다. 기존 DB를 바꿀 때는 [ADR의 전환 절차](../adr/consumer-group-execution.md#점유-후-실행-leased)를 따른다.
+[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`과 `PROCESSING`에만 만료 시각을 허용하는 제약을 정의한다. RP-61이 바꾸는 `heartbeat_at`·`lease_expires_at`은 인덱스 키와 부분 인덱스 조건에 두지 않는다. 그래야 갱신이 HOT update가 되어 인덱스를 다시 쓰지 않는다. 만료 조회용 부분 인덱스가 있을 때는 갱신의 HOT 비율이 0%였고 인덱스가 2.3배로 커졌다([측정](../../benchmarks/sql/README.md#worker-job-포트)). 만료된 점유는 `(status, completed_at)` 인덱스로 `PROCESSING` 행만 읽어 찾는다. 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다. 기존 DB를 바꿀 때는 [ADR의 전환 절차](../adr/consumer-group-execution.md#점유-후-실행-leased)를 따른다.
 
 ## 업무 복구용 조회
 

@@ -5,8 +5,9 @@
 # RP-60~63은 SQL을 즉시 실행하고 SaveChangesAsync 없이 커밋된다.
 # 공통 저장 계약에 따라 알려진 PostgreSQL 가용성 장애는 DEPENDENCY_UNAVAILABLE, 취소는 OperationCanceledException이고 다른 SQL 오류와 잘못된 저장값은 예외로 전파한다.
 # 어떤 오류도 null, false나 Execution null로 바꾸지 않는다.
-# 스키마는 lease_expires_at 열, (status = 'PROCESSING') = (lease_expires_at IS NOT NULL) 제약과 (lease_expires_at, id) WHERE status = 'PROCESSING'
-# 인덱스를 반영한 EF 모델로 만든다. 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다.
+# 스키마는 lease_expires_at 열과 (status = 'PROCESSING') = (lease_expires_at IS NOT NULL) 제약을 반영한 EF 모델로 만든다.
+# RP-61이 HOT update가 되도록 heartbeat_at·lease_expires_at은 어떤 인덱스의 키나 조건에도 쓰지 않는다.
+# 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다.
 # 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. A·B·C는 독립 scope와 연결이고, 관찰 연결은 시드·잠금·SQL 확인에 쓰는 별도 연결이다.
 # 트랜잭션은 ITransactionExecutor가 READ COMMITTED로 연다. 잠금 대기는 관찰 연결의 pg_blocking_pids로 확인하고 모든 경합에 시간 상한을 둔다.
 # K는 (EventId E, trash), N은 (E, notification)이다. E, JobId J, FailureId F는 UUIDv7이다. trash 행은 따로 적지 않으면
@@ -215,7 +216,9 @@ contracts:
           각각 삽입한다. lease_expires_at이 NULL인 SUCCEEDED 행도 삽입하고 worker_job_executions의 인덱스 정의를 조회한다.
         then:
           - 앞의 네 삽입은 CHECK 제약 위반(23514)으로 실패하고 마지막 SUCCEEDED 행만 저장된다.
-          - (lease_expires_at, id) WHERE status = 'PROCESSING' 인덱스가 있고 (status, heartbeat_at, id) 인덱스는 없다.
+          - >-
+            heartbeat_at이나 lease_expires_at을 키 또는 조건에 쓰는 인덱스가 없다. 만료된 점유를 찾는 (status, completed_at) 인덱스는
+            있다.
       - id: RP-60-DB-03
         given: K의 행이 없고 A에 활성 트랜잭션이 없다.
         when: Start(K, J, 60초)로 TryAcquireAsync를 호출한다.

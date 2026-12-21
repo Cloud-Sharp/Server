@@ -110,11 +110,10 @@ public sealed partial class JobExecutionRepositoryIntegrationTests
             """)).Select(def => Regex.Replace(def.Replace("\"", string.Empty), @"\s+", " ").ToLowerInvariant()).ToArray();
         Assert.Multiple(() =>
         {
-            Assert.That(indexDefinitions.Any(def =>
-                def.Contains("(lease_expires_at, id)") && def.Contains("where") && def.Contains("processing")),
+            Assert.That(indexDefinitions.Where(def => def.Contains("heartbeat_at") || def.Contains("lease_expires_at")),
+                Is.Empty, string.Join(Environment.NewLine, indexDefinitions));
+            Assert.That(indexDefinitions.Any(def => def.Contains("(status, completed_at)")),
                 Is.True, string.Join(Environment.NewLine, indexDefinitions));
-            Assert.That(indexDefinitions.Any(def => def.Contains("(status, heartbeat_at, id)")),
-                Is.False, string.Join(Environment.NewLine, indexDefinitions));
         });
     }
 
