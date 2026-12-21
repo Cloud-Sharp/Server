@@ -6,6 +6,7 @@
 
 ## 유즈케이스
 
+- [Worker Job 유즈케이스](use-cases/worker-job-use-cases.md) — 담당 작업 실행과 영속 알림 등록, 휴지통·분석 업무 호출 및 복구 (설계)
 - [Auth 유즈케이스](use-cases/auth-use-cases.md) — 인증·내 계정 API, Session 수명주기와 구현 현황
 - [Space 유즈케이스](use-cases/space-use-cases.md) — Space·Role·Membership·Invite의 API별 행위자, 상태, 결과와 구현 경계
 - [Mount 유즈케이스](use-cases/mount-use-cases.md) — 목록·개설·설정·보관, Role·사용자별 권한과 미리보기, 후속 사용량 조회
@@ -48,6 +49,7 @@
 ## Repository
 
 - [Infrastructure Repository](repositories/persistence-repositories.md) — PostgreSQL의 공통 저장·트랜잭션 계약
+- [Worker Job Repository](repositories/worker-job-repositories.md) — RP-58~67 실행 이력, 점유와 결과 확정, 업무 복구 전 전달 상태 조회 (설계)
 - [User Repository](repositories/user-repositories.md)
 - [Space Repository](repositories/space-repositories.md)
 - [Space Role Repository](repositories/space-role-repositories.md)
@@ -76,6 +78,8 @@
 ## 설계·운영 문서
 
 - [Transactional Outbox와 Worker 설계](adr/outbox-worker.md) — 도메인 이벤트 수집, UnitOfWork 적재, 공용 Stream, 인프라 복구, DLQ와 수동 재시도
+- [소비자 그룹의 저장소·유즈케이스·정책 설계](adr/consumer-group-core-contracts.md) — [단일 Worker 설계](adr/consumer-group-execution.md)의 처리 흐름과 구현 순서
+- [Worker Job 처리 정책](policies/worker-job-policies.md) — 담당 그룹, 중복·점유, 실패와 연기, 업무 복구 조건 (설계)
 - [이벤트 목록과 메시지 계약](../contracts/events/README.md) — 발생 조건, 공개 필드, 버전 관리와 DLQ 예시
 - [유즈케이스 로깅 데코레이터 설계](adr/use-case-logging-decorator.md) — 공통 실행 계약, 구조화 로그 정책, Transactional Outbox와의 책임 분리
 - [아키텍처 결정 기록](adr/README.md)

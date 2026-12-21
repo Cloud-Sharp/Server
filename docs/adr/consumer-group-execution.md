@@ -17,7 +17,7 @@
 | 3 | [TR-06 점유자](#도메인-점유와의-관계) | `WorkerId`는 `{JobId:N}:{attempt}`로 정하고 인스턴스 이름은 `consumer_name`에 기록한다. |
 | 4 | [점유 만료](#점유-후-실행-leased) | `worker_job_executions.lease_expires_at`에 만료 시각을 저장하고 PostgreSQL 시각과 비교한다. |
 | 5 | [전달 유실 의심](#7-업무-복구의-전달-상태-조회) | v1의 `Suspected`는 원본을 보존하고 경보만 보낸다. 자동 대조와 재발행은 하지 않는다. |
-| 6 | [Core 계약 범위](#1-구성-요소) | 실행 이력 저장소는 Infrastructure 내부의 `JobExecutionStore`로 둔다. Core의 업무 복구에는 `IJobDeliveryStatusReader`를 제공한다. |
+| 6 | [실행 이력의 책임](#1-구성-요소) | Core에 `WorkerJobExecution`과 `IJobExecutionRepository`를 둔다. Core 유즈케이스가 중복 확인·점유·업무 실행·결과 확정·격리 완료를 조율한다. Infrastructure의 `JobExecutionRepository`가 PostgreSQL 잠금과 조건부 쓰기를 구현한다. Redis 수신·ACK·DLQ 전송은 메시징 어댑터가 맡는다. |
 
 ## 운영 구성
 
@@ -92,7 +92,7 @@ API는 E1을 그룹 없이 `XREAD`로 읽고 권한이 있는 연결에 `content
 | 카탈로그에 없는 이벤트 종류는 담당 밖으로 보고 ACK한다. | 새 종류를 모르는 이전 버전 Worker가 먼저 받으면 그 그룹은 이벤트를 영영 처리하지 못한다. |
 | [TR-08](../../src/CloudSharp.Core/UseCases/Trash/Recoveries/RecoverTrashOperationsUseCase.cs)과 [FA-03](../../src/CloudSharp.Core/UseCases/FileAnalyses/Recoveries/RecoverFileAnalysesUseCase.cs)은 전달 상태를 확인하지 않고 새 EventId로 다시 요청한다. | DLQ에 격리된 작업이 새 이벤트로 자동 재실행된다. [업무 재시도와의 경계](outbox-worker.md#업무-재시도와의-경계)와 출시 게이트를 어긴다. |
 
-[Worker Job 도메인 초안](../../.llm/domains/worker-job.md#core-계약)에 나열된 포트의 역할은 [구성 요소](#1-구성-요소)의 경계에 맞춰 배분한다.
+[Worker Job 도메인](../../.llm/domains/worker-job.md#core-계약)의 실행 이력과 [저장소·유즈케이스·정책](consumer-group-core-contracts.md)을 아래 구성으로 연결한다.
 
 ## 범위
 
@@ -118,7 +118,7 @@ flowchart TD
     C -->|아니오| W["실행 순서 대기"]
     W -->|진행 중인 작업이 끝나면| R
     C -->|예| R["다음 항목 선택<br/>배치가 비면 XAUTOCLAIM 또는 XREADGROUP"]
-    R --> D{"이름과 EventId를 읽을 수 있나"}
+    R --> UC["WK-01 담당 작업 실행"] --> D{"이름과 EventId를 읽을 수 있나"}
     D -->|아니오| H1["경보"]
     D -->|예| K{"카탈로그에 있는 종류인가"}
     K -->|아니오| H1
@@ -126,9 +126,9 @@ flowchart TD
     K -->|예| R1["담당 그룹 결정 · 분석 계획은 analysisType 확인"]
     R1 --> G{"이 그룹 담당인가"}
     G -->|아니오| A["ACK"]
-    G -->|예| E["EventId와 소비자 그룹으로<br/>실행 이력 등록 또는 조회"]
+    G -->|예| E["WK-01 실행 이력 조회와 점유"]
     E -->|SUCCEEDED, DEAD| A
-    E -->|FAILED| Q["같은 FailureId로 DLQ 기록"]
+    E -->|FAILED| Q["Infrastructure가 같은 FailureId로 DLQ 기록"]
     E -->|동일 작업의 점유가 유효함| L["처리기를 다시 호출하지 않음"]
     L --> H2
     E -->|새 실행, 만료 점유 인계| V{"버전과 계약이 유효한가"}
@@ -136,7 +136,9 @@ flowchart TD
     V -->|예| X["처리기 실행"]
     X -->|Succeeded| S["SUCCEEDED 확정"] --> A
     X -->|확정 실패| F --> Q
-    Q --> DD["DEAD 확정"] --> A
+    Q --> DD{"WK-04가 DEAD를 확인했나"}
+    DD -->|예| A
+    DD -->|아니오| H2
     X -->|일시 장애, Deferred, 점유 상실| H2
 ```
 
@@ -153,17 +155,19 @@ flowchart TD
 
 ## 1. 구성 요소
 
-| 위치 | 구성 요소 (제안) | 책임 |
+중복 수신 때 업무를 생략할지, 만료된 점유를 인계받을지, 이전 실패의 격리만 이어갈지는 실행 이력에 따라 달라진다. 이 판단과 트랜잭션 순서를 Core에서 함께 검증할 수 있도록 **메시지를 받은 시점부터 WK-01이 작업을 맡는다.**
+
+| 위치 | 구성 요소 | 책임 |
 |---|---|---|
-| Core / Abstractions/Messaging | `IJobHandler`, `JobContext`, `JobOutcome`, `JobMode` | 그룹, 이벤트 종류, 지원 버전, 실행 방식을 선언한다. 처리 결과는 `Succeeded`·`Failed(code)`·`Deferred` 중 하나다. |
-| Core / UseCases/Workers | 그룹별 처리기 | 이벤트를 유즈케이스 명령으로 바꾸고, 유즈케이스 결과를 `JobOutcome`으로 바꾼다. 업무 판단은 유즈케이스에 남긴다. |
-| Core / Messaging | `EventCatalog` | 고정 그룹과 분석 유형별 담당 그룹을 선언한다. 메시지와 발행 당시의 구독 규칙으로 담당 그룹을 결정한다. |
-| Core / Messaging | `JobFailurePolicy` | `Result` 오류를 일시 장애와 확정 실패로 나눈다. 단위 테스트로 고정한다. |
-| Core / Abstractions/Messaging | `IConsumerGroupRunner` | `INotificationConsumer`를 대체한다. 지정한 그룹의 배치 하나를 처리한다. |
-| Core / Abstractions/Messaging | `IJobDeliveryStatusReader` | TR-08·FA-03이 다시 요청하기 전에 전달 상태를 읽는다. [7절](#7-업무-복구의-전달-상태-조회) |
-| Infrastructure / Messaging | `ConsumerGroupRunner` | Redis 읽기·인계·유휴 시간 갱신·ACK, 처리기 실행과 heartbeat를 맡는다. |
-| Infrastructure / Messaging | `JobExecutionStore` | 실행 이력의 등록, 인계, heartbeat, 확정, 격리 완료를 맡는다. 점유 비교에는 PostgreSQL 시각을 쓴다. |
-| Infrastructure / Messaging/DeadLetter | `DeadLetterWriter` | [DLQ 메시지 계약](../../contracts/events/README.md#dlq-메시지)대로 `cloudsharp:events:dlq`에 쓴다. |
+| Core / Domain/Workers | `WorkerJobExecution` | 실행 식별자와 회차, 허용된 상태 전이, 성공·실패·격리 기록의 불변 조건을 지킨다. |
+| Core / Abstractions/Persistence/Workers | [`IJobExecutionRepository`](../repositories/worker-job-repositories.md#실행-이력-저장소), `IJobDeliveryStatusReader` | 실행 이력 읽기·쓰기(RP-58~63)와 [업무 복구용 조회](#7-업무-복구의-전달-상태-조회)(RP-64)를 분리한다. |
+| Core / UseCases/Workers | [WK-01 담당 작업 실행](../use-cases/worker-job-use-cases.md#담당-작업-실행-wk-01)과 그룹별 처리기 | 담당과 중복을 판정하고 점유·업무 호출·결과 확정을 조율한다. 처리기는 이벤트를 업무 명령으로, 업무 결과를 `JobOutcome`으로 바꾼다. |
+| Core / UseCases/Notifications | [WK-02 영속 알림 등록](../use-cases/worker-job-use-cases.md#영속-알림-등록-wk-02) | WK-01이 연 트랜잭션 안에서 수신자별 알림을 등록한다. |
+| Core / UseCases/Workers | [WK-03 점유 갱신](../use-cases/worker-job-use-cases.md#점유-갱신-wk-03), [WK-04 격리 완료](../use-cases/worker-job-use-cases.md#격리-완료-wk-04) | heartbeat 때 현재 회차를 갱신하고, DLQ 전송 확인 뒤 해당 실패만 `DEAD`로 확정한다. |
+| Core / Messaging·Policies/Workers | `EventCatalog`와 [처리 정책](../policies/worker-job-policies.md) | 담당 그룹, 실행 이력별 다음 행동, 업무 결과, 복구 가능 여부와 등록 유효성을 판정한다. |
+| Core / Abstractions/Messaging | `IJobHandler`, `JobContext`, `JobOutcome`, `JobMode`, `IJobHeartbeat`, `IConsumerGroupRunner` | 업무 호출, 점유 갱신의 시작·중지와 그룹별 배치 소비 계약을 정의한다. |
+| Infrastructure / Persistence/Repositories/Workers | `JobExecutionRepository`, `JobDeliveryStatusReader` | EF 매핑과 SQL, 원자적 등록·잠금·조건부 갱신, DB 시각과 조회 결과를 제공한다. |
+| Infrastructure / Messaging | `ConsumerGroupRunner`, `JobHeartbeat`, `DeadLetterWriter` | Redis 수신·인계와 ACK, 주기별 scope 생성, 유휴 시간 갱신, 원문을 포함한 DLQ 전송을 수행한다. |
 | Api / Hosting | `WorkerHost` | `--worker` 모드에서 호스트 하나를 만들고 Relay와 활성 그룹별 서비스를 등록한다. 시작 전에 설정과 처리기를 검증한다. |
 | Api / Workers | `OutboxRelayWorker`, 그룹별 `ConsumerGroupWorker` | Relay는 발행을, 각 소비자는 자기 그룹의 읽기와 재시도를 맡는다. |
 
@@ -175,9 +179,9 @@ flowchart TD
 - `malware-scan`과 `metadata`는 각각 실행 자리를 하나씩 갖는다. 두 실행기는 같은 파일의 원문을 각자 읽기 전용으로 열고 외부 처리는 DB 트랜잭션 밖에서 수행한다. 파일 단위 잠금이나 전체 그룹에 걸친 동시 실행 제한으로 두 작업을 직렬화하지 않는다.
 - 일시 장애는 해당 루프에서 대기 후 재시도한다. 처리 실패는 해당 그룹의 [DLQ 절차](#5-dlq-기록-절차)를 따른다. 호스트 자체가 종료되면 발행과 모든 그룹의 소비가 함께 멈춘다. API는 계속 요청을 받을 수 있으나 새 이벤트는 Relay가 복귀할 때까지 Outbox에 쌓이고 그에 따른 SSE도 늦어진다.
 
-Core는 `IJobHandler`와 실패 분류 정책을 정의하고, TR-08·FA-03은 `IJobDeliveryStatusReader`로 전달 상태만 조회한다. 실행 이력을 갱신하는 `IJobExecutionRepository`는 Core에 추가하지 않는다.
+호스트는 `IConsumerGroupRunner`로 배치를 요청한다. `ConsumerGroupRunner`는 항목마다 WK-01을 호출하고, 결과에 따라 현재 메시지를 ACK하거나 보류하거나 DLQ에 전송한다. DLQ 전송 후에는 WK-04의 확정 결과를 기다린다. 실행 이력 저장소와 처리기를 직접 호출하지 않는다.
 
-Infrastructure의 `ConsumerGroupRunner`가 처리기를 선택하고 Redis 인계와 ACK를 조율한다. 실행 이력의 조건부 쓰기는 내부 `JobExecutionStore`가, DLQ 저장은 내부 `DeadLetterWriter`가 맡는다. 호스트는 `IConsumerGroupRunner`를 통해 배치를 실행한다.
+WK-01·03·04는 `ITransactionExecutor`로 필요한 구간만 트랜잭션으로 묶는다. `IUnitOfWork`는 EF에 등록한 변경을 저장한다. PostgreSQL 시각과 현재 행을 대조하는 조건부 갱신은 저장소가 같은 트랜잭션 안에서 즉시 실행한다.
 
 ## 2. 처리기 등록
 
@@ -192,9 +196,12 @@ public sealed record JobContext(
     public string LeaseOwner => $"{JobId:N}:{Attempt}";
 }
 
+public enum JobNoticeLevel { Information, Warning, Error }
+public sealed record JobNotice(JobNoticeLevel Level, string Code, string? Cause = null);
+
 public abstract record JobOutcome
 {
-    public sealed record Succeeded(string? ResultJson = null) : JobOutcome;
+    public sealed record Succeeded(string? ResultJson = null, JobNotice? Notice = null) : JobOutcome;
     public sealed record Failed(string ErrorCode) : JobOutcome;
     public sealed record Deferred : JobOutcome;
 }
@@ -215,37 +222,40 @@ public interface IJobHandler
 
 | 그룹 | 이벤트 (v1) | 호출 | 방식 | 다시 실행해도 안전한 근거 |
 |---|---|---|---|---|
-| `notification` | [알림 수신자](../events/consumer-groups.md#알림-수신자)의 10종 | `NotificationProjection.Plan` 후 `INotificationStore.StageAsync` | 한 트랜잭션 | 알림과 실행 이력을 같은 트랜잭션에 저장한다. `(recipient_user_id, source_event_id, type)`가 유일하다. |
+| `notification` | [알림 수신자](../events/consumer-groups.md#알림-수신자)의 10종 | WK-02가 `NotificationProjection.Plan` 후 `INotificationStore.StageAsync` 호출 | 한 트랜잭션 | 알림과 실행 이력을 같은 트랜잭션에 저장한다. `(recipient_user_id, source_event_id, type)`가 유일하다. |
 | `file-analysis` | `FileCreated` | [FA-01](../use-cases/file-analysis-use-cases.md#분석-계획-fa-01) `PlanFileAnalysesCommand(aggregatePublicId)` | 점유 | 파일·유형별 실행이 이미 있으면 만들지 않는다. `ux_file_analyses_execution`이 중복을 막는다. |
 | `file-analysis` | `MalwareScanDisabled` | [FA-04](../use-cases/file-analysis-use-cases.md#스캔-중지-처리-fa-04) `CancelPendingMalwareScansCommand(occurredAt)` | 점유 | 끈 시각 전에 계획된 대기·진행 중 검사만 취소한다. 취소된 검사의 늦은 결과는 버린다. |
 | `malware-scan` | `FileAnalysisPlanned` · `MALWARE_SCAN` | [FA-02](../use-cases/file-analysis-use-cases.md#분석-실행-fa-02) 검사와 FL-04 판정 반영 | 점유 | 검사 실행의 상태와 JobId를 대조한다. |
 | `metadata` | `FileAnalysisPlanned` · `METADATA`, `THUMBNAIL` | FA-02 메타데이터 추출·자동 태그 또는 썸네일 생성 | 점유 | 유형별 실행 상태와 JobId를 확인하고 최신 결과만 반영한다. |
 | `trash` | `TrashOperationRequested` | [TR-06](../use-cases/trash-use-cases.md#작업-처리-tr-06) `ProcessTrashOperationCommand(aggregatePublicId, LeaseOwner)` | 점유 | 작업 상태, 도메인 lease, cursor로 이미 처리한 batch를 건너뛴다. |
 
-- `(그룹, 이벤트 종류)`마다 처리기는 하나다. 두 실행 그룹은 각각 FA-02 처리기를 등록하고 `metadata`의 한 처리기가 두 유형을 맡는다. `file-analysis`에는 FA-02 처리기를 등록하지 않는다. 라우팅할 수 없는 메시지의 격리는 실행기가 맡는다.
+- `(그룹, 이벤트 종류)`마다 처리기는 하나다. 두 실행 그룹은 각각 FA-02 처리기를 등록하고 `metadata`의 한 처리기가 두 유형을 맡는다. `file-analysis`에는 FA-02 처리기를 등록하지 않는다. 유형을 배정할 수 없는 경우 WK-01이 처리기 호출 없이 격리를 결정한다.
 - 시작할 때 활성 그룹의 등록을 [EventCatalog](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)와 대조한다. 처리기 누락·중복·담당 밖 등록, 지원하는 분석 유형의 누락·중복 배정을 거부한다. 실행 중 `JOB_HANDLER_NOT_FOUND`는 안전장치로 남긴다.
 - FA-02는 [실행 명령](../../src/CloudSharp.Core/UseCases/FileAnalyses/Execution/ExecuteFileAnalysisCommand.cs)에 메시지의 분석 유형을 추가로 받아 점유 전에 저장된 실행의 유형과 대조한다. 잘못 배정된 메시지가 다른 유형의 실행기를 호출하는 일을 막는다.
 - 처리기는 payload의 공개 ID만 쓴다. 내부 숫자 ID를 얻으려고 Outbox를 조회하지 않는다.
-- 한 트랜잭션 처리기는 자체 트랜잭션을 열지 않고, 실행기의 트랜잭션에 변경을 등록한다. `Deferred`를 돌려줄 수 없다.
+- 한 트랜잭션 처리기는 자체 트랜잭션을 열지 않고, WK-01의 트랜잭션에 변경을 등록한다. `Deferred`를 돌려줄 수 없다.
+- 처리기가 [업무 실패를 저장한 경우](../policies/worker-job-policies.md#업무-결과) `Succeeded`에 경보 수준과 원인 코드를 담을 수 있다. WK-01은 `SUCCEEDED` 커밋 뒤에만 경보 내용을 반환한다.
 - 점유 처리기는 자체 트랜잭션을 여는 유즈케이스를 부른다. 같은 JobId로 다시 불려도 도메인 상태를 보고 이미 끝낸 일을 건너뛰어야 한다.
 - `ContractVersion`은 `job_version`에 저장한다. 처리 계약이 호환되지 않게 바뀌면 올린다.
-- 아직 연결하지 않은 유즈케이스는 공개 기본 생성자로 만들어져 `DEPENDENCY_UNAVAILABLE`을 돌려준다. 실행기는 이를 일시 장애로 보고 ACK하지 않으므로 메시지가 계속 쌓인다. 포트가 준비되지 않은 그룹은 실행하지 않는다.
+- 아직 연결하지 않은 유즈케이스는 공개 기본 생성자로 만들어져 `DEPENDENCY_UNAVAILABLE`을 돌려준다. WK-01은 이를 일시 장애로 분류해 보류하므로 메시지가 계속 쌓인다. 포트가 준비되지 않은 그룹은 실행하지 않는다.
 
 ## 3. 실행 방식과 실행 이력
 
 ### 한 트랜잭션 (Transactional)
 
-현재 알림 처리 방식을 그대로 일반화한다.
+WK-01이 알림 업무와 이력 저장의 트랜잭션 경계를 정한다.
 
-1. 트랜잭션을 열고 `pg_advisory_xact_lock`으로 `{group}/{eventId}`를 잠가 같은 이벤트의 동시 처리를 직렬화한다.
-2. 실행 이력이 있으면 [그 상태대로](#이미-실행-이력이-있을-때) 끝낸다.
-3. 없으면 처리기를 호출한다. `Succeeded`면 업무 변경과 `SUCCEEDED` 행을 함께 커밋한다. `PROCESSING`은 저장하지 않는다.
-4. 확정 실패면 업무 변경을 롤백하고, 별도 트랜잭션에서 `FAILED` 행만 저장한다.
-5. 일시 장애면 아무것도 저장하지 않고 ACK하지 않는다.
+1. `ITransactionExecutor` 안에서 RP-58 잠금 조회를 호출한다. PostgreSQL 구현은 `pg_advisory_xact_lock`으로 `{group}/{eventId:N}`을 잠근 다음 조회한다.
+2. 이력이 있으면 [상태별 정책](#이미-실행-이력이-있을-때)을 적용한다. 없으면 WK-01이 JobId를 발급하고 WK-02를 호출한다.
+3. 성공하면 알림과 RP-59의 `SUCCEEDED`를 한 번에 저장·커밋한다. `PROCESSING`은 저장하지 않는다.
+4. 확정 실패면 롤백한 뒤 새 트랜잭션에서 같은 키로 RP-58을 다시 호출한다. 사이에 생긴 이력이 우선하고, 여전히 없을 때만 `FAILED`를 저장한다.
+5. 일시 장애면 롤백하고 ACK를 보류한다. 커밋 결과가 불명확할 때도 재수신 후 이력을 확인한다.
 
 ### 점유 후 실행 (Leased)
 
 실행 이력에 `lease_expires_at TIMESTAMPTZ NULL`을 추가한다. `PROCESSING`일 때만 만료 시각이 있고, `SUCCEEDED`·`FAILED`·`DEAD`에서는 NULL이다. 한 트랜잭션 방식은 처리 중인 행을 만들지 않으므로 기존 알림 이력도 NULL로 유지한다. `heartbeat_at`은 마지막 점유 등록·갱신 시각으로 보존한다.
+
+WK-01은 RP-58에서 읽은 상태와 DB 시각으로 신규 등록 또는 인계를 결정하고 RP-60의 조건부 쓰기가 커밋된 뒤에만 처리기를 호출한다. TR-06과 FA-01·02·04는 자체 트랜잭션을 사용한다. 처리 후에는 갱신 종료를 기다리고 RP-62로 결과를 확정한다.
 
 아래 `t`는 각 조건부 쓰기에서 사용하는 PostgreSQL 시각이다. 등록·인계 시 해당 그룹의 점유 기간을 정하고 그 회차의 갱신에도 같은 기간을 쓴다. 설정을 바꿔도 진행 중인 회차의 만료 시각은 소급해서 바뀌지 않는다.
 
@@ -261,7 +271,7 @@ public interface IJobHandler
 | 처리기가 `Deferred` 반환 | 갱신하지 않고 heartbeat를 멈춘다. | ACK를 보류하고 점유가 만료된 뒤 다음 전달이 인계한다. |
 
 - heartbeat와 성공·실패 확정은 한 SQL 문에서 `job_id = :id AND status = 'PROCESSING' AND attempt = :attempt AND lease_expires_at > t`를 검사한다. 만료된 회차는 새 점유자가 없어도 갱신할 수 없다. 갱신이 0행이면 `JOB_LEASE_LOST`로 처리하고 진행 중인 처리기를 취소한다. 해당 회차에서는 DLQ 기록과 ACK를 모두 중단한다.
-- heartbeat는 처리기와 다른 DI scope와 연결에서 실행한다. `AppDbContext`는 동시에 쓸 수 없고, 처리기의 트랜잭션 중에 같은 컨텍스트로 갱신하면 실행기가 중첩으로 거부한다.
+- WK-01이 `IJobHeartbeat`로 갱신을 시작하면 Infrastructure가 주기마다 별도 DI scope에서 WK-03을 호출한다. WK-03의 RP-61 커밋이 확인된 뒤에만 Redis 유휴 시간을 갱신한다. 업무 트랜잭션의 `AppDbContext`를 공유하지 않는다.
 - `attempt`는 점유 회차다. `TrashOperation.Attempt`·`FileAnalysis.Attempt` 같은 업무 재시도 수와는 별개다.
 - 업무를 커밋한 뒤 `SUCCEEDED`를 기록하기 전에 중단되면, 다음 회차가 처리기를 다시 부른다. 이 틈은 [Worker Job 설계](../../.llm/domains/worker-job.md#장애-복구)가 허용한 범위이고, 앞 표의 재실행 근거로 막는다.
 - `result_json`은 TR-06의 작업 상태처럼 작은 업무 결과를 요약할 때만 쓴다. 처리 실패 코드는 `last_error_code`에 남긴다. 원본 payload, 개인정보, 예외 메시지는 결과에 넣지 않는다.
@@ -304,11 +314,11 @@ TR-06은 `TrashOperation`의 `WorkerId`·`LeaseExpiresAt`으로, FA-02는 `FileA
 | heartbeat나 확정 시 점유 만료, 상태·회차 불일치 | 점유 상실 `JOB_LEASE_LOST` | 그대로 | 하지 않음 |
 
 - 일시 장애와 점유 상실은 실패로 세지 않고 DLQ에도 보내지 않는다. [장애별 동작](outbox-worker.md#장애별-동작)대로 인프라 복구 횟수만으로는 격리하지 않는다.
-- 예상할 수 있는 경합(다른 회차가 먼저 끝냄, 선행 작업 대기)은 처리기가 `Succeeded`나 `Deferred`로 바꿔 돌려준다. 실행기가 일시 장애로 보는 `Result` 오류는 `DEPENDENCY_UNAVAILABLE` 하나뿐이다.
+- 예상할 수 있는 경합(다른 회차가 먼저 끝냄, 선행 작업 대기)은 처리기가 `Succeeded`나 `Deferred`로 바꿔 돌려준다. `JobFailurePolicy`가 일시 장애로 보는 `Result` 오류는 `DEPENDENCY_UNAVAILABLE` 하나뿐이다.
 
 ### 처리 실패 오류 코드
 
-확정 실패로 분류한 뒤 `Failed(code)`의 코드 또는 `Result.Fail`의 첫 유효한 `ErrorCode`를 선택한다. 사전에 정의된 100자 이내의 코드만 허용한다. 유효한 코드가 없거나 예외를 분류할 수 없으면 `JOB_PROCESSING_FAILED`를 쓴다. 실행기에서 판정한 계약 위반과 처리기 누락은 위 표의 전용 코드를 유지한다.
+확정 실패로 분류한 뒤 `Failed(code)`의 코드 또는 `Result.Fail`의 첫 유효한 `ErrorCode`를 선택한다. 사전에 정의된 100자 이내의 코드만 허용한다. 유효한 코드가 없거나 예외를 분류할 수 없으면 `JOB_PROCESSING_FAILED`를 쓴다. WK-01이 판정한 계약 위반과 처리기 누락은 위 표의 전용 코드를 유지한다.
 
 실행 이력의 `last_error_code`와 DLQ의 `errorCode`는 같은 값이다. DLQ 쓰기를 재개할 때도 저장한 코드를 그대로 쓴다. 처리기가 업무 실패를 정상 커밋하고 `Succeeded`를 반환하면 Job은 성공이며 `last_error_code`는 비워 둔다.
 
@@ -334,12 +344,12 @@ TR-06은 `TrashOperation`의 `WorkerId`·`LeaseExpiresAt`으로, FA-02는 `FileA
 
 ## 5. DLQ 기록 절차
 
-현재 알림의 절차를 모든 그룹에 그대로 적용한다.
+Core가 격리 여부와 완료 조건을 정한다. Redis 전송은 두 DB 트랜잭션 사이에서 수행한다.
 
-1. `FAILED`를 확정한다. `failure_id`(UUIDv7), `last_error_code`, `completed_at`과 함께, 실패를 처음 확인한 전달의 `source_stream_id`를 남긴다.
-2. [DLQ 메시지 계약](../../contracts/events/README.md#dlq-메시지)대로 `cloudsharp:events:dlq`의 `failure` 필드에 쓴다. `event`에는 받은 공용 이벤트 원문을 넣는다. payload가 손상됐어도 원문 그대로 넣는다.
-3. `DEAD`를 확정한다. `job_id`, `status = 'FAILED'`, `failure_id`, `attempt`가 관찰한 값과 같을 때만 `dlq_message_id`와 함께 바꾼다.
-4. 원본을 ACK한다.
+1. WK-01은 `FAILED`, `failure_id`(UUIDv7), `last_error_code`, `completed_at`과 실패 당시의 `source_stream_id`를 커밋한 뒤 `WriteDeadLetter`를 반환한다. 기존 `FAILED`면 같은 실패 기록을 반환한다.
+2. `DeadLetterWriter`가 [DLQ 메시지 계약](../../contracts/events/README.md#dlq-메시지)대로 `cloudsharp:events:dlq`의 `failure` 필드에 쓴다. `event`에는 payload가 손상됐어도 받은 원문을 그대로 넣는다.
+3. 전송이 확인되면 `ConsumerGroupRunner`가 WK-04를 호출한다. WK-04는 RP-58로 이력을 확인하고 같은 JobId·회차·FailureId의 `FAILED`에 한해 RP-63으로 DLQ ID와 `DEAD`를 저장한다.
+4. WK-04가 커밋을 확인하거나 동일 실패의 기존 `DEAD`를 확인해 `Ack`를 반환할 때만 현재 수신 건을 ACK한다. 전송이나 확정 결과가 불분명하면 보류한다.
 
 - 2와 3 사이에서 중단되면 같은 FailureId의 DLQ 메시지가 둘 생길 수 있다. 계약대로 FailureId가 같으면 한 건으로 본다.
 - 경보 로그에는 그룹, EventId, JobId, FailureId, 오류 코드만 남긴다. payload와 예외 메시지는 남기지 않는다.
@@ -359,20 +369,19 @@ TR-06은 `TrashOperation`의 `WorkerId`·`LeaseExpiresAt`으로, FA-02는 `FileA
 
 1. 종료 신호를 받으면 Relay의 신규 선점과 모든 그룹의 신규 읽기를 함께 중단한다. 공통 실행기는 진행 중인 작업을 그룹별 유예 시간 안에 마무리하고 남은 작업을 취소한다. 유예 시간은 동시에 계산하며 호스트 종료 제한은 가장 긴 유예보다 길게 둔다.
 2. 결과를 확정하지 못한 메시지는 ACK하지 않는다. 재시작한 Relay는 발행 대기 행과 점유가 만료된 행을 같은 EventId로 발행한다. 이미 발행한 이벤트도 응답 유실로 다시 전달될 수 있다.
-3. 재시작한 소비자는 같은 그룹의 pending을 인계받고 `(source_event_id, consumer_group)`로 실행 상태를 확인한다. 점유가 유효하면 해당 메시지의 ACK만 보류하고 다음 항목으로 진행한다. 완료된 업무는 반복하지 않는다.
+3. 재시작한 소비자는 같은 그룹의 pending을 인계받아 WK-01에 전달한다. WK-01은 `(source_event_id, consumer_group)`로 상태를 읽고, 유효한 점유가 있으면 해당 메시지만 보류한다. 완료된 업무는 반복하지 않는다.
 
 ## 7. 업무 복구의 전달 상태 조회
 
-TR-08과 FA-03은 새 요청이나 업무 상태 변경을 결정하기 전에 Core의 `IJobDeliveryStatusReader`로 전달 상태를 확인한다.
+TR-08과 FA-03은 복구 대상 행을 잠근 뒤 `IJobDeliveryStatusReader`로 최신 발행·실행 기록을 읽는다. Core의 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)가 해당 기록과 유예 시간으로 `JobDeliveryState`를 정한다.
 
 ```csharp
-// (제안) Core/Abstractions/Messaging
-public enum JobDeliveryState { None, Unpublished, InFlight, Succeeded, Quarantined, Suspected }
+// Core/Abstractions/Persistence/Workers
 
 public interface IJobDeliveryStatusReader
 {
-    /// <summary>대상의 가장 최근 이벤트와 담당 그룹의 실행 상태를 읽는다. 재전달 트랜잭션 안에서 호출한다.</summary>
-    Task<Result<JobDeliveryState>> ReadLatestAsync(
+    /// <summary>대상의 최신 Outbox와 해당 EventId의 그룹별 이력, 조회 시각을 읽는다. 행이 없으면 null이다.</summary>
+    Task<Result<JobDeliverySnapshot?>> ReadLatestAsync(
         string eventType, Guid aggregatePublicId, CancellationToken cancellationToken = default);
 }
 ```
@@ -390,7 +399,7 @@ public interface IJobDeliveryStatusReader
 - FA-03이 계획 누락을 확인할 때는 파일 PublicId로 `FileCreated`를 찾아 `file-analysis`의 이력을 확인한다. 전달 누락·시간 초과는 **분석 실행 PublicId**로 `FileAnalysisPlanned`를 찾고, 저장된 이벤트의 버전과 `payload.analysisType`에 [같은 라우팅 규칙](#분석-유형별-라우팅)을 적용한다. 따라서 `ReadLatestAsync`에 그룹 이름을 따로 넘길 필요가 없다.
 - E2가 격리되고 E3가 성공하면 검사만 `Quarantined`이고 메타데이터는 `Succeeded`다. 다른 그룹의 범위 밖 ACK는 성공 이력이 아니다. 같은 EventId에 계약 오류로 격리된 이력이 있으면 담당 그룹 추론이 달라도 새 이벤트로 우회하지 않는다.
 - 인프라 재전달은 기존 EventId와 담당 그룹의 JobId를 유지한다. 도메인 재시도는 새 실행과 새 `FileAnalysisPlanned`를 만들고 같은 유형의 그룹으로 보낸다. 후속 DLQ 수동 재시도는 기록된 실패 그룹만 대상으로 한다.
-- 재전달 트랜잭션에서 작업·분석 행을 잠근 뒤 호출한다. 그래야 두 복구 Worker가 같은 대상을 동시에 요청하지 않는다.
+- 재전달 트랜잭션에서 작업·분석·파일 중 해당 행을 잠근 뒤 호출한다. 그래야 두 복구 Worker가 같은 대상을 동시에 요청하지 않는다.
 - 예를 들어 TR-06이 업무 실패를 저장하고 끝난 작업은 `Succeeded`이므로 TR-08이 `Retry`할 수 있다. 처리 중 예외로 격리된 작업은 `Quarantined`이므로 건너뛴다.
 - 구현할 때 [TR-08](../use-cases/trash-use-cases.md#작업-재시도복구-tr-08)·[FA-03](../use-cases/file-analysis-use-cases.md#실행-복구-fa-03)의 재전달 분기와 `ITrashMaintenanceReader`·`IFileAnalysisMaintenanceReader` 계약에 위 판정을 적용한다.
 
@@ -454,7 +463,7 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 | 카탈로그에 없는 종류 | ACK | 보류와 경보, 2단계 배포 |
 | 처리기 실패의 오류 코드 | `JOB_PROCESSING_FAILED` | 처리기 오류 코드 우선, 분류 불가 시 `JOB_PROCESSING_FAILED` |
 | 배치 중 예외 | 남은 항목 중단 | 항목별로 격리 |
-| 소비 포트 | `INotificationConsumer` | `IConsumerGroupRunner`. 실행 이력 쓰기는 Infrastructure 내부에서 처리 |
+| 소비 포트와 이력 관리 | `INotificationConsumer`와 알림 전용 `NotificationJob` | `IConsumerGroupRunner`가 그룹별로 수신하고, Core의 WK-01·03·04가 `IJobExecutionRepository`를 통해 실행 이력을 관리 |
 | 알림 실행 이력 | 한 트랜잭션 방식 | 변경 없음 |
 | 실행 이력 스키마 | `heartbeat_at`만 있고 점유 그룹 미가동 | `lease_expires_at`, 상태 제약과 만료 조회용 인덱스 추가 |
 | TR-06 점유자 | 그룹 미연결 | `{JobId:N}:{attempt}` |
@@ -465,10 +474,10 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 | 단계 | 내용 | 검증 |
 |---|---|---|
 | 1 (완료) | `--worker`와 `WorkerHost`에 기존 Relay와 알림 서비스를 함께 등록했다. | [실행 모드 단위 테스트](../../tests/CloudSharp.Api.Tests/Hosting/WorkerHostTests.cs)와 [두 프로세스 통합 테스트](../../tests/CloudSharp.Api.IntegrationTests/Realtime/EventStreamEndpointTests.Worker.cs) |
-| 2 | Core 계약(`IJobHandler`, `JobContext`, `JobOutcome`, `IConsumerGroupRunner`), `JobFailurePolicy`, `EventCatalog`의 유형별 라우팅 | Core 단위 테스트로 분석 유형별 단일 배정과 오류 코드 선택·실패 분류를 검증한다. |
-| 3 | 공통 실행기, Infrastructure 내부 `JobExecutionStore`, DLQ 쓰기, 그룹 설정과 시작 검증. 알림을 한 트랜잭션 처리기로 옮긴다. | 기존 알림·SSE 통합 테스트를 통과한다. 설정 오류, 처리기 누락·중복이 있으면 시작하지 않는다. 미등록 이벤트는 보류한다. |
-| 4 | 실행 이력에 만료 열·제약·인덱스를 적용한 뒤 점유, heartbeat, 유휴 시간 갱신과 종료 처리를 구현한다. 같은 호스트에 테스트용 두 번째 그룹을 등록한다. | 기존 알림 이력과 호환되고, 아래 점유 만료·인계 검증을 통과한다. |
-| 5 | `IJobDeliveryStatusReader`, TR-08·FA-03의 전달 상태 조회와 경보 | 담당 그룹별로 판정한다. 격리 건을 우회하지 않고 `Suspected`는 원본 보존과 경보만 확인한다. |
+| 2 | [저장소·유즈케이스·정책 설계](consumer-group-core-contracts.md)에 따라 `WorkerJobExecution`, Core 저장소 계약, WK-01~04와 정책을 작성한다. | Core 단위 테스트에서 저장소와 처리기 대역으로 중복·인계 경합·실패·격리 재개와 업무 호출 순서를 검증한다. |
+| 3 | `JobExecutionRepository`의 알림·격리 경로(RP-58·59·63), 공통 소비자, DLQ 전송과 시작 검증을 연결한다. | 알림과 성공 이력의 원자성, 실패 롤백 후 재검사, 격리 전후 장애, 기존 알림·SSE와 시작 검증을 확인한다. |
+| 4 | 만료 열·제약·인덱스, RP-60~62, WK-03을 호출하는 타이머와 Redis 유휴 시간 갱신·종료 처리를 연결한다. | 기존 알림 이력과 호환되고, 테스트용 두 번째 그룹으로 점유 만료·인계 검증을 통과한다. |
+| 5 | `JobDeliveryStatusReader`와 RP-65~67, TR-08·FA-03의 전달 상태 판정과 경보를 연결한다. | 담당 그룹별로 판정한다. 격리 건을 우회하지 않고 `Suspected`는 원본 보존과 경보만 확인한다. |
 | 6 | `trash`와 분석 세 그룹의 처리기·업무 포트를 연결하고 FA-02의 유형 대조를 적용한다. | Worker 한 개에서 [같은 파일의 병렬 실행](#같은-파일의-병렬-실행-검증)을 확인한다. |
 
 ### 두 프로세스 검증
@@ -511,7 +520,6 @@ PostgreSQL과 Redis를 사용하고 `--worker` 프로세스는 하나만 띄운�
 
 ## 구현 단계에서 맞출 문서
 
-- [Worker Job 도메인](../../.llm/domains/worker-job.md)의 Core 계약과 Infrastructure 내부 실행 이력 저장소의 역할
 - [실행 이력 스키마](../../.llm/database/integration-operations.md#worker_job_executions)의 만료 시각·상태 제약·인덱스와 마이그레이션
 - [소비자 그룹](../events/consumer-groups.md)과 [파일 분석 이벤트](../events/file-analysis-events.md)의 검사·메타데이터 구독 배정
 - [이벤트 계약](../../contracts/events/README.md)의 `FileAnalysisPlanned` 소비자, DLQ 예시의 실패 그룹, 카탈로그 밖 종류의 처리와 오류 코드
