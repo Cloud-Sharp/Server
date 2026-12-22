@@ -3,8 +3,7 @@ using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases.Workers;
-using CloudSharp.Core.UseCases.Workers.Executions;
+using CloudSharp.Core.Workers;
 using FluentResults;
 
 namespace CloudSharp.Core.Tests.UseCases.Workers;
@@ -129,10 +128,10 @@ internal static class WorkerJobTestData
             new EventHeaders(), new EventPayload(AnalysisPublicId: analysisId, AnalysisType: analysisType));
     }
 
-    public static ExecuteWorkerJobCommand DefaultTrashCommand() => TrashCommand(
+    public static ReceivedJobMessage DefaultTrashMessage() => TrashMessage(
         EventId, TrashEventType, TrashRequested(EventId));
 
-    public static ExecuteWorkerJobCommand TrashCommand(
+    public static ReceivedJobMessage TrashMessage(
         Guid? eventId,
         string? eventType,
         StreamEvent? message,
@@ -141,10 +140,10 @@ internal static class WorkerJobTestData
         string sourceMessageId = DefaultMessageId) =>
         new(consumerGroup, consumerName, sourceMessageId, eventId, eventType, message);
 
-    public static ExecuteWorkerJobCommand DefaultNotificationCommand() => NotificationCommand(
+    public static ReceivedJobMessage DefaultNotificationMessage() => NotificationMessage(
         EventId, NotificationEventType, FileScanFailed(EventId));
 
-    public static ExecuteWorkerJobCommand NotificationCommand(
+    public static ReceivedJobMessage NotificationMessage(
         Guid? eventId,
         string? eventType,
         StreamEvent? message,

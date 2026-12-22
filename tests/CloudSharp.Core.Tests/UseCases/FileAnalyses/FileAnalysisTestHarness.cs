@@ -223,7 +223,7 @@ internal sealed class FileAnalysisTestHarness
         this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RecoverFileAnalysesUseCase Recover => new(
-        this, this, this, this, this, Plan, UnitOfWork, Transaction, Clock, Settings, Deliveries.Guard);
+        this, this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings, Deliveries.Guard);
 
     public CancelPendingMalwareScansUseCase Cancel => new(
         this, this, this, this, UnitOfWork, Transaction, Clock, Settings);

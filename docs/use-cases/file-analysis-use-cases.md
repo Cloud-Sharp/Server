@@ -50,16 +50,16 @@ Space·Mount의 `ARCHIVED`는 `ACTIVE`와 같다. 파일 행은 그 파일의 �
 
 `S`는 `/api/v2/spaces/{spacePublicId}`, `M`은 `S/mounts/{mountPublicId}`다.
 
-| ID | 유즈케이스 | API·전달 | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| FA-01 | 분석 계획 (내부) | 없음. `FileCreated`로 만든 Worker Job | 시스템 | 유형별 첫 실행과 `FileAnalysisPlanned` |
-| FA-02 | 분석 실행 (내부) | 없음. `FileAnalysisPlanned`로 만든 Worker Job | 시스템 | 결과 기록과 파일 반영, 또는 실패 기록과 다음 실행 |
-| FA-03 | 실행 복구 (내부) | 없음. 주기 Worker | 시스템 | 전달이 끊긴 실행 재전달, 멈춘 실행의 시간 초과, 계획이 빠진 파일의 재계획 |
-| FA-04 | 스캔 중지 처리 (내부) | 없음. 스캔을 끈 설정 변경의 Worker Job | 시스템 | 끈 시각 전에 계획된 검사 취소와 파일 `SKIPPED` |
-| FA-05 | 실패 분석 조회 | `GET M/file-analyses` | `FILES_REANALYZE` | 200, `items`, `nextCursor` |
-| FA-06 | 분석 재시도 | `POST M/file-analyses/{analysisPublicId}/retry` | `FILES_REANALYZE`, 활성 Space·Mount, 끝난 최신 실행 | 202, 새 실행 |
-| FA-07 | 실패 분석 조회 (관리자) | `GET /api/v2/admin/file-analyses` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
-| FA-08 | 분석 재시도 (관리자) | `POST /api/v2/admin/file-analyses/{analysisPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, 끝난 최신 실행 | 202, 새 실행 |
+| ID | 유즈케이스 | 사용 주체 | API·전달 | 행위자·조건 | 성공 결과 |
+|---|---|---|---|---|---|
+| FA-01 | 분석 계획 (내부) | Worker | 없음. `FileCreated`로 만든 Worker Job | 시스템 | 유형별 첫 실행과 `FileAnalysisPlanned` |
+| FA-02 | 분석 실행 (내부) | Worker | 없음. `FileAnalysisPlanned`로 만든 Worker Job | 시스템 | 결과 기록과 파일 반영, 또는 실패 기록과 다음 실행 |
+| FA-03 | 실행 복구 (내부) | Worker | 없음. 주기 Worker | 시스템 | 전달이 끊긴 실행 재전달, 멈춘 실행의 시간 초과, 계획이 빠진 파일의 재계획 |
+| FA-04 | 스캔 중지 처리 (내부) | Worker | 없음. 스캔을 끈 설정 변경의 Worker Job | 시스템 | 끈 시각 전에 계획된 검사 취소와 파일 `SKIPPED` |
+| FA-05 | 실패 분석 조회 | API | `GET M/file-analyses` | `FILES_REANALYZE` | 200, `items`, `nextCursor` |
+| FA-06 | 분석 재시도 | API | `POST M/file-analyses/{analysisPublicId}/retry` | `FILES_REANALYZE`, 활성 Space·Mount, 끝난 최신 실행 | 202, 새 실행 |
+| FA-07 | 실패 분석 조회 (관리자) | API | `GET /api/v2/admin/file-analyses` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
+| FA-08 | 분석 재시도 (관리자) | API | `POST /api/v2/admin/file-analyses/{analysisPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, 끝난 최신 실행 | 202, 새 실행 |
 
 다른 문서가 정한 다음 단계는 이 문서의 유즈케이스가 자기 트랜잭션 안에서 부른다.
 
@@ -179,7 +179,7 @@ FA-03은 파일 또는 실행 행을 잠그고 [담당 그룹의 전달 상태](
 
 - **전달 누락.** `PENDING` 실행의 계획 시각에 최대 대기 시간과 유예를 더한 시각이 지나면 전달 이력을 확인한다. 위 조건을 충족하고 기존 전달로 진행할 수 없을 때만 공통 수집기에 새 EventId로 `FileAnalysisPlanned`를 등록한다. 기존 실행의 PublicId와 유형은 유지한다. 최대 대기 시간은 자동 재시도 backoff의 상한(jitter 포함)이고, 첫 실행과 재시도 요청은 0이다. 그래서 시도 수가 0인 실행(첫 실행·재시도 요청)과 1 이상인 실행(자동 재시도)에 서로 다른 기준을 적용하며, backoff를 기다리는 재시도는 건드리지 않는다. 다시 보낸 Job은 FA-02의 점유가 걸러 낸다.
 - **멈춘 실행.** `PROCESSING` 실행 중, 시작 시각에 유형의 시간 상한과 유예를 더한 시각이 지난 실행을 `Fail(ANALYSIS_TIMEOUT)`으로 끝내고, 같은 트랜잭션에서 [재시도](#실패와-재시도) 규칙을 적용한다. 원래 처리가 늦게 끝나면 FA-02 5단계에서 결과를 버린다.
-- **계획 누락(기본값 12).** 생성된 지 유예보다 오래됐는데 `METADATA` 실행이 하나도 없는 파일에 FA-01을 다시 실행한다. 실행이 없는 경우에도 `FileCreated`의 발행·처리 이력을 확인해 전달 중이거나 격리된 건은 제외한다. 최근 생성된 파일만 보며 `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일은 뺀다.
+- **계획 누락(기본값 12).** 생성된 지 유예보다 오래됐는데 `METADATA` 실행이 하나도 없는 파일을 FA-01과 같은 계획 흐름(`FileAnalysisPlanningWorkflow`)으로 다시 계획한다. 실행이 없는 경우에도 `FileCreated`의 발행·처리 이력을 확인해 전달 중이거나 격리된 건은 제외한다. 최근 생성된 파일만 보며 `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일은 뺀다.
 - 실행이나 파일마다 따로 커밋한다. 가용성 장애로 하나를 기록하지 못하면 남은 후보를 처리하지 않고 실패를 반환하며, 다음 주기가 이어서 처리한다(기본값 19). 실행 주기, batch 크기, 유예, 계획 누락을 볼 기간은 Worker 설정이다.
 
 ## 스캔 중지 처리 (FA-04)

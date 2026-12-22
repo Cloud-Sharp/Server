@@ -1,14 +1,14 @@
 using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
-using CloudSharp.Core.UseCases.Workers.Dtos;
-using CloudSharp.Core.UseCases.Workers.Executions;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     private static IEnumerable<TestCaseData> FinishedHistoryCases()
     {
@@ -41,11 +41,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         var handler = trash
             ? harness.RegisterTrashHandler()
             : harness.RegisterNotificationHandler();
-        var command = trash
-            ? TrashCommand(EventId, TrashEventType, TrashRequested(EventId))
-            : NotificationCommand(EventId, NotificationEventType, FileScanFailed(EventId));
+        var received = trash
+            ? TrashMessage(EventId, TrashEventType, TrashRequested(EventId))
+            : NotificationMessage(EventId, NotificationEventType, FileScanFailed(EventId));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.AlreadyCompleted);
         Assert.Multiple(() =>
@@ -101,11 +101,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         var handler = trash
             ? harness.RegisterTrashHandler()
             : harness.RegisterNotificationHandler();
-        var command = trash
-            ? TrashCommand(EventId, TrashEventType, TrashRequested(EventId))
-            : NotificationCommand(EventId, NotificationEventType, FileScanFailed(EventId));
+        var received = trash
+            ? TrashMessage(EventId, TrashEventType, TrashRequested(EventId))
+            : NotificationMessage(EventId, NotificationEventType, FileScanFailed(EventId));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         var failure = WorkerJobAssertions.AssertDeadLetter(result);
         Assert.Multiple(() =>
@@ -143,7 +143,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         harness.Repository.EnqueueRead(history);
         var handler = harness.RegisterTrashHandler();
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         WorkerJobAssertions.AssertHold(result, JobHoldReason.LeaseActive);
         Assert.Multiple(() =>

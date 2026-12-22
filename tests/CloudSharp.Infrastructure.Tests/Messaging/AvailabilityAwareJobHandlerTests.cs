@@ -1,7 +1,7 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using CloudSharp.Infrastructure.Messaging;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +21,7 @@ public sealed class AvailabilityAwareJobHandlerTests
         var result = await HandleAsync(sqlState);
 
         Assert.That(JobFailurePolicy.Classify(result, JobMode.Leased),
-            Is.EqualTo(new JobFailureClassification.Hold(Core.UseCases.Workers.Dtos.JobHoldReason.DependencyUnavailable)));
+            Is.EqualTo(new JobFailureClassification.Hold(JobHoldReason.DependencyUnavailable)));
     }
 
     [TestCase(PostgresErrorCodes.SyntaxError)]

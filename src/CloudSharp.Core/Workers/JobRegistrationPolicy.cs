@@ -2,7 +2,7 @@ using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Messaging;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers;
 
 public static class JobRegistrationPolicy
 {

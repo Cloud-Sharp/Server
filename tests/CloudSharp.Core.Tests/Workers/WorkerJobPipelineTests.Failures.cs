@@ -1,11 +1,13 @@
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     private static IEnumerable<TestCaseData> LeasedFailureCases()
     {
@@ -58,7 +60,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
                 throw new ArgumentOutOfRangeException(nameof(label));
         }
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         WorkerJobAssertions.AssertFailure(result, error);
         Assert.Multiple(() =>
@@ -135,7 +137,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
                 throw new ArgumentOutOfRangeException(nameof(label));
         }
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultNotificationCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultNotificationMessage());
 
         WorkerJobAssertions.AssertFailure(result, error);
         Assert.Multiple(() =>

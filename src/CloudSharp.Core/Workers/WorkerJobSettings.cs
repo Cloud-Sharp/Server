@@ -1,6 +1,6 @@
 using CloudSharp.Core.Abstractions.Messaging;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers;
 
 public sealed record WorkerJobGroupSettings(JobMode Mode, TimeSpan LeaseDuration)
 {

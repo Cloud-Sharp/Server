@@ -23,8 +23,9 @@
 |---|---|
 | Core / Domain/Workers | `WorkerJobExecution`이 점유 회차와 상태 전이를 검증한다. |
 | Core / Abstractions/Persistence/Workers | `IJobExecutionRepository`(RP-58~63)와 `IJobDeliveryStatusReader`(RP-64)를 정의한다. |
-| Core / UseCases | WK-01이 처리 순서를 정한다. WK-02는 알림을 등록하고, WK-03은 갱신, WK-04는 격리 완료를 담당한다. TR-08·FA-03이 잠금 조회(RP-65~67) 후 복구를 결정한다. |
-| Core / Messaging·Policies | 담당 그룹·중복·실패·업무 복구·처리기 등록을 판정한다. |
+| Core / Workers | WK-01 파이프라인이 처리 순서를 정하고 처리기로 업무 유즈케이스를 부른다. |
+| Core / UseCases | WK-02는 알림을 등록하고, WK-03은 갱신, WK-04는 격리 완료를 담당한다. TR-08·FA-03이 잠금 조회(RP-65~67) 후 복구를 결정한다. |
+| Core / Messaging·Workers·UseCases/Workers | `EventCatalog`가 담당 그룹을, 파이프라인 정책이 중복·실패·처리기 등록을, `JobDeliveryPolicy`가 업무 복구를 판정한다. |
 | Infrastructure / Persistence/Repositories/Workers | `JobExecutionRepository`와 `JobDeliveryStatusReader`가 조회·잠금·조건부 쓰기와 DB 시각을 제공한다. |
 | Infrastructure / Messaging | Redis 수신과 ACK, heartbeat의 주기 실행, 원문 DLQ 전송을 맡는다. |
 

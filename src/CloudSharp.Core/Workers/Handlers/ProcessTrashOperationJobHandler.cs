@@ -3,11 +3,12 @@ using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Messaging;
+using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using CloudSharp.Core.UseCases.Trash.Processing;
 using FluentResults;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers.Handlers;
 
 /// <summary>
 /// TR-06을 호출한다. TR-06이 업무 실패를 저장했으면 Job은 성공이고 재시도 여부는 TR-08이 정한다.

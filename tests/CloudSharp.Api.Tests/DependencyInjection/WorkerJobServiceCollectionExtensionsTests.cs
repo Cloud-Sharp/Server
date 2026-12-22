@@ -6,8 +6,8 @@ using CloudSharp.Core.UseCases.Notifications.Dtos;
 using CloudSharp.Core.UseCases.Notifications.Projections;
 using CloudSharp.Core.UseCases.Workers.DeadLetterConfirmations;
 using CloudSharp.Core.UseCases.Workers.Dtos;
-using CloudSharp.Core.UseCases.Workers.Executions;
 using CloudSharp.Core.UseCases.Workers.LeaseRenewals;
+using CloudSharp.Core.Workers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
@@ -51,7 +51,10 @@ public sealed class WorkerJobServiceCollectionExtensionsTests
     {
         using var first = services.CreateScope();
         using var second = services.CreateScope();
-        AssertLogged<ExecuteWorkerJobCommand, ExecuteWorkerJobResultDto, ExecuteWorkerJobUseCase>();
+        var pipeline = first.ServiceProvider.GetRequiredService<IWorkerJobPipeline>();
+        Assert.That(pipeline, Is.TypeOf<WorkerJobPipeline>());
+        Assert.That(first.ServiceProvider.GetServices<IWorkerJobPipeline>(), Is.EqualTo(new[] { pipeline }));
+        Assert.That(second.ServiceProvider.GetRequiredService<IWorkerJobPipeline>(), Is.Not.SameAs(pipeline));
         AssertLogged<ProjectNotificationsCommand, ProjectNotificationsResultDto, ProjectNotificationsUseCase>();
         AssertLogged<RenewJobLeaseCommand, RenewJobLeaseResultDto, RenewJobLeaseUseCase>();
         AssertLogged<ConfirmJobDeadLetterCommand, ConfirmJobDeadLetterResultDto, ConfirmJobDeadLetterUseCase>();

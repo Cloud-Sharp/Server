@@ -3,10 +3,9 @@ using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Messaging;
 using CloudSharp.Core.UseCases.Notifications;
 using CloudSharp.Core.UseCases.Notifications.Projections;
-using CloudSharp.Core.UseCases.Workers;
 using CloudSharp.Core.UseCases.Workers.DeadLetterConfirmations;
-using CloudSharp.Core.UseCases.Workers.Executions;
 using CloudSharp.Core.UseCases.Workers.LeaseRenewals;
+using CloudSharp.Core.Workers;
 using CloudSharp.TestSupport.Fakes;
 using FluentResults;
 using NUnit.Framework;
@@ -253,7 +252,7 @@ internal sealed class WorkerJobTestHarness
     public RecordingNotificationStore NotificationStore { get; }
     public FakeClock Clock { get; } = new(WorkerJobTestData.Now);
     public WorkerJobSettings Settings { get; } = WorkerJobTestData.Settings();
-    public ExecuteWorkerJobUseCase ExecuteWorkerJob { get; }
+    public WorkerJobPipeline Pipeline { get; }
     public ProjectNotificationsUseCase ProjectNotifications { get; }
     public RenewJobLeaseUseCase RenewJobLease { get; }
     public ConfirmJobDeadLetterUseCase ConfirmJobDeadLetter { get; }
@@ -266,7 +265,7 @@ internal sealed class WorkerJobTestHarness
         Handlers = new RecordingJobHandlerLookup(Log);
         Heartbeat = new RecordingJobHeartbeat(Log);
         NotificationStore = new RecordingNotificationStore(Log);
-        ExecuteWorkerJob = new ExecuteWorkerJobUseCase(
+        Pipeline = new WorkerJobPipeline(
             Repository, Transactions, UnitOfWork, Handlers, Heartbeat, Clock, Settings);
         ProjectNotifications = new ProjectNotificationsUseCase(NotificationStore, Clock);
         RenewJobLease = new RenewJobLeaseUseCase(Repository, Transactions);

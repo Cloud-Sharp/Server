@@ -1,12 +1,13 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Messaging;
+using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.Planning;
 using FluentResults;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers.Handlers;
 
 /// <summary>FA-01을 호출한다. 파일이 없거나 이미 계획된 유형뿐이면 FA-01이 빈 결과로 성공한다.</summary>
 public sealed class PlanFileAnalysesJobHandler(

@@ -55,7 +55,7 @@ flowchart TD
 | Infrastructure / Persistence | Repository 공통 저장 헬퍼, `DomainEventCollector` | 저장에 수락된 변경의 이벤트만 현재 트랜잭션 시도에 수집한다. |
 | Core / Messaging, Infrastructure / Persistence / Outbox | `EventCatalog.Map`, 직렬화기, `OutboxEventEntity` | 공개 계약과 버전을 적용하고 허용된 필드만 저장한다. |
 | Infrastructure / Persistence / Transactions | `EfCoreUnitOfWork`, `EfCoreTransactionExecutor` | 저장 배치, 커밋·롤백, 실행 시도별 상태 정리를 맡는다. |
-| Core / Workers | `WorkerJobExecution`, WK-01~04와 `IJobExecutionRepository` | 중복 판정, 실행 이력 상태 전이, 업무 호출과 트랜잭션 순서를 결정한다. |
+| Core / Domain·Workers·UseCases | `WorkerJobExecution`, WK-01 파이프라인, WK-02~04와 `IJobExecutionRepository` | 중복 판정, 실행 이력 상태 전이, 업무 호출과 트랜잭션 순서를 결정한다. |
 | Infrastructure / Persistence·Messaging | `JobExecutionRepository`, Relay와 Redis 어댑터 | 조건부 SQL과 잠금, 발행·수신·ACK, heartbeat 타이머와 DLQ 전송을 구현한다. |
 | API / Workers | Worker 실행 모드와 DI | 배치 소비를 요청하고 종료 신호를 전달한다. |
 | API / Realtime | SSE 엔드포인트와 연결 관리 | API 실행 모드에서 사용자별 연결을 관리하고 클라이언트에 이벤트를 전송한다. |

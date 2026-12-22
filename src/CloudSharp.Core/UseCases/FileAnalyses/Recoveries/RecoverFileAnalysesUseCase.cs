@@ -11,7 +11,6 @@ using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.MalwareScanCompletions;
-using CloudSharp.Core.UseCases.FileAnalyses.Planning;
 using CloudSharp.Core.UseCases.Workers;
 using FluentResults;
 
@@ -24,7 +23,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
     private IFileWriter FileWriter { get; }
     private IFileAccessReader FileAccessReader { get; }
     private IEventCollector Collector { get; }
-    private PlanFileAnalysesUseCase Planner { get; }
+    private FileAnalysisPlanningWorkflow PlanningWorkflow { get; }
     private IUnitOfWork UnitOfWork { get; }
     private ITransactionExecutor TransactionExecutor { get; }
     private IClock Clock { get; }
@@ -34,11 +33,13 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
 
     public RecoverFileAnalysesUseCase(
         IFileAnalysisMaintenanceReader maintenanceReader,
+        IAdminFileReader adminFileReader,
+        IFileAccessReader fileAccessReader,
+        IFileAnalysisReader analysisReader,
+        IMalwareScanPolicyReader scanPolicyReader,
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
-        IFileAccessReader fileAccessReader,
         IEventCollector collector,
-        PlanFileAnalysesUseCase planner,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
@@ -51,7 +52,9 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         FileWriter = fileWriter;
         FileAccessReader = fileAccessReader;
         Collector = collector;
-        Planner = planner;
+        PlanningWorkflow = new FileAnalysisPlanningWorkflow(
+            adminFileReader, fileAccessReader, analysisReader, scanPolicyReader,
+            analysisWriter, fileWriter, unitOfWork, clock, settings);
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -141,8 +144,12 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
             var allowed = await Delivery.CanRecoverAsync("FileCreated", id, ct);
             if (allowed.IsFailed || !allowed.Value) return allowed;
 
-            var result = await Planner.PlanLockedAsync(id, ct);
-            return result.IsFailed ? Result.Fail<bool>(result.Errors) : Result.Ok(result.Value.PlannedTypes.Any());
+            var prepared = await PlanningWorkflow.PrepareAsync(id, ct);
+            if (prepared.IsFailed) return Result.Fail<bool>(prepared.Errors);
+            if (prepared.Value is not { } plan) return Result.Ok(false);
+
+            var saved = await PlanningWorkflow.SaveAsync(plan, ct);
+            return saved.IsFailed ? Result.Fail<bool>(saved.Errors) : Result.Ok(plan.Analyses.Count > 0);
         }, cancellationToken: cancellationToken);
 
     private Task<Result<bool>> RecoverAnalysisAsync(

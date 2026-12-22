@@ -1,11 +1,12 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Messaging;
+using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using FluentResults;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers.Handlers;
 
 /// <summary>
 /// 배정받은 그룹에서 FA-02를 호출한다. 회차가 바뀌어도 JobId가 같으므로 인계한 쪽이 같은 실행을 이어서 처리한다.

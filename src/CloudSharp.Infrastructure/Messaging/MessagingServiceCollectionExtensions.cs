@@ -6,6 +6,8 @@ using CloudSharp.Core.UseCases.Notifications;
 using CloudSharp.Core.UseCases.Notifications.Dtos;
 using CloudSharp.Core.UseCases.Notifications.Projections;
 using CloudSharp.Core.UseCases.Workers;
+using CloudSharp.Core.Workers;
+using CloudSharp.Core.Workers.Handlers;
 using CloudSharp.Infrastructure.Messaging.OutboxRelay;
 using CloudSharp.Infrastructure.Messaging.RedisStreams;
 using CloudSharp.Infrastructure.Notifications;

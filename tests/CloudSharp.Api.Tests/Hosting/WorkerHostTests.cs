@@ -6,7 +6,7 @@ using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Messaging;
 using CloudSharp.Core.UseCases.Trash.Processing;
-using CloudSharp.Core.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

@@ -1,14 +1,16 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.FileAnalyses;
+using CloudSharp.Core.Tests.UseCases.Workers;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
-using CloudSharp.Core.UseCases.Workers;
+using CloudSharp.Core.Workers;
+using CloudSharp.Core.Workers.Handlers;
 using FluentResults;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers.Handlers;
 
 [TestFixture]
 public sealed class ExecuteFileAnalysisJobHandlerTests

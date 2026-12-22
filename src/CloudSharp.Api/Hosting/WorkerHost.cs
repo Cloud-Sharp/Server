@@ -9,7 +9,7 @@ using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Recoveries;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using CloudSharp.Core.UseCases.Trash.Recoveries;
-using CloudSharp.Core.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using CloudSharp.Infrastructure.Auth.Sessions;
 using CloudSharp.Infrastructure.Messaging;
 using CloudSharp.Infrastructure.Persistence.DbContext;

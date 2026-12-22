@@ -42,19 +42,19 @@ stateDiagram-v2
 
 ## 유즈케이스 목록
 
-| ID | 유즈케이스 | API | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| TR-01 | 휴지통 목록 조회 | `GET M/trash`(기본값 1) | `FILES_READ` | 200, `items`, `nextCursor` |
-| TR-02 | 휴지통으로 이동 요청 | `POST M/trash-operations`, `operationType: TRASH` | `FILES_WRITE`, 활성 Space·Mount, `Idempotency-Key` | 202, 작업, `Location: O` |
-| TR-03 | 복원 요청 | `POST M/trash-operations`, `operationType: RESTORE` | TR-02와 같다 | 202, 작업, `Location: O` |
-| TR-04 | 영구 삭제 요청 | `POST M/trash-operations`, `operationType: PURGE` | TR-02와 같다 | 202, 작업, `Location: O` |
-| TR-05 | 작업 조회 | `GET O` | Space 기본 접근 자격, 본인 요청 또는 `OPERATIONS_MANAGE` | 200, 작업 |
-| TR-06 | 작업 처리 (내부) | 없음. `TrashOperationRequested`로 만든 Worker Job | 시스템 | 하위 항목 처리, 루트 최종 전이, 작업 `COMPLETED` |
-| TR-07 | 보존 기간 만료 영구 삭제 (내부) | 없음. 주기 Worker | 시스템 | 보존 기간이 지난 루트의 PURGE 작업 |
-| TR-08 | 작업 재시도·복구 (내부) | 없음. 주기 Worker | 시스템 | 실패 작업 재시도, lease 만료·전달 누락 작업 재전달 |
-| TR-09 | 영구 삭제 항목 정리 (내부) | 없음. 주기 cleanup job | 시스템 | `PURGED` 메타데이터와 끝난 작업의 hard delete |
-| TR-10 | 실패 작업 조회 (관리자) | `GET /api/v2/admin/trash-operations` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
-| TR-11 | 작업 재시작 (관리자) | `POST /api/v2/admin/trash-operations/{operationPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, `FAILED` 작업 | 200, 작업 |
+| ID | 유즈케이스 | 사용 주체 | API | 행위자·조건 | 성공 결과 |
+|---|---|---|---|---|---|
+| TR-01 | 휴지통 목록 조회 | API | `GET M/trash`(기본값 1) | `FILES_READ` | 200, `items`, `nextCursor` |
+| TR-02 | 휴지통으로 이동 요청 | API | `POST M/trash-operations`, `operationType: TRASH` | `FILES_WRITE`, 활성 Space·Mount, `Idempotency-Key` | 202, 작업, `Location: O` |
+| TR-03 | 복원 요청 | API | `POST M/trash-operations`, `operationType: RESTORE` | TR-02와 같다 | 202, 작업, `Location: O` |
+| TR-04 | 영구 삭제 요청 | API | `POST M/trash-operations`, `operationType: PURGE` | TR-02와 같다 | 202, 작업, `Location: O` |
+| TR-05 | 작업 조회 | API | `GET O` | Space 기본 접근 자격, 본인 요청 또는 `OPERATIONS_MANAGE` | 200, 작업 |
+| TR-06 | 작업 처리 (내부) | Worker | 없음. `TrashOperationRequested`로 만든 Worker Job | 시스템 | 하위 항목 처리, 루트 최종 전이, 작업 `COMPLETED` |
+| TR-07 | 보존 기간 만료 영구 삭제 (내부) | Worker | 없음. 주기 Worker | 시스템 | 보존 기간이 지난 루트의 PURGE 작업 |
+| TR-08 | 작업 재시도·복구 (내부) | Worker | 없음. 주기 Worker | 시스템 | 실패 작업 재시도, lease 만료·전달 누락 작업 재전달 |
+| TR-09 | 영구 삭제 항목 정리 (내부) | Worker | 없음. 주기 cleanup job | 시스템 | `PURGED` 메타데이터와 끝난 작업의 hard delete |
+| TR-10 | 실패 작업 조회 (관리자) | API | `GET /api/v2/admin/trash-operations` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
+| TR-11 | 작업 재시작 (관리자) | API | `POST /api/v2/admin/trash-operations/{operationPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, `FAILED` 작업 | 200, 작업 |
 
 파일·폴더의 `DELETE` endpoint는 두지 않는다. 휴지통 이동·복원·영구 삭제는 세 유형을 받는 작업 생성 endpoint 하나로만 하며, 파일 하나도 같은 비동기 흐름으로 처리한다. 요청 직후 대상이 중간 상태가 되므로, 화면은 Worker를 기다리지 않고 바로 반영할 수 있다. 구현은 기획서 로드맵의 trash·purge(P2-09, P0)에 맞추며, Folder·File metadata(P2-02)와 Outbox(P1-07) 뒤에 진행한다. 공유 링크 폐기는 작업과 같은 트랜잭션에서 저장한다. 파생 자산 삭제와 감사 기록은 관련 포트 구현이 남아 있다.
 
