@@ -1,0 +1,156 @@
+contracts:
+  - entrypoint: IUnitOfWork.SaveChangesAsync
+    provider: PostgreSQL
+    use_case: MB-04
+    source: docs/use-cases/space-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Transactions/IUnitOfWork.cs
+    cases:
+      - id: OB-DB-01
+        given: 활성 멤버가 있고 Outbox는 비어 있다.
+        when: 정지 변경을 등록하고 두 번 저장한 다음 활성화 변경을 등록해 다시 저장하고 커밋한다.
+        then:
+          - 새 scope에서 멤버 버전은 두 번 증가하고 정지와 활성화의 event_id가 각각 한 건이다.
+          - 커밋 전 마지막 저장 이후 등록하지 않은 변경은 원본 객체에 남는다.
+      - id: OB-DB-02
+        given: 등록할 정지 이벤트와 event_id가 같은 행이 이미 존재한다.
+        when: 멤버 변경을 등록하고 저장한다.
+        then:
+          - 고유 제약 위반으로 실패하고 새 scope에서 멤버가 활성 상태이며 기존 행만 보인다.
+      - id: OB-DB-03
+        given: 새 태그와 해당 이벤트가 트랜잭션 안에서 중간 저장되었다.
+        when: 후속 파일 연결에 실패해 트랜잭션을 롤백한다.
+        then:
+          - 독립 연결에서 태그와 Outbox 행이 모두 보이지 않는다.
+      - id: OB-DB-04
+        given: 조건부 갱신 대상이 없는 경우와 있는 경우를 별도로 준비한다.
+        when: Dapper로 조건부 갱신하고 같은 트랜잭션에서 저장한다.
+        then:
+          - 영향받은 행이 있을 때만 원본 이벤트가 Outbox에 한 건 남는다.
+      - id: OB-DB-05
+        given: 첫 시도의 저장 직후 일시적인 연결 실패가 발생한다.
+        when: ITransactionExecutor의 두 오버로드에서 각각 재시도한다.
+        then:
+          - 재시도에서 만든 이벤트만 남는다. 내부 전용 이벤트는 없다.
+      - id: OB-DB-07
+        given: 현재 트랜잭션이 없다.
+        when: 공유 링크·휴지통·파일 분석 등록과 영구 삭제에 따른 공유 링크 폐기를 요청한다.
+        then:
+          - 각 쓰기가 거절되고 이후 저장해도 변경이나 이벤트가 없다.
+  - entrypoint: IShareLinkWriter.AddAsync
+    provider: PostgreSQL
+    use_case: SH-02
+    source: docs/use-cases/share-link-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkWriter.cs
+    cases:
+      - id: OB-SH-01
+        given: 생성한 링크의 내부 ID와 Space·Mount 공개 ID가 비어 있다.
+        when: 등록한 뒤 두 번 저장하고 커밋한다.
+        then:
+          - 등록 시 받은 ID와 링크 및 Outbox의 내부 ID가 같다. 커밋 전 외부 연결에서는 두 행 모두 보이지 않는다.
+          - ShareLinkCreated 한 건에 Mount 공개 ID가 있고 토큰 해시와 제목은 없다.
+  - entrypoint: IShareLinkWriter.UpdateAsync
+    provider: PostgreSQL
+    use_case: SH-04
+    source: docs/use-cases/share-link-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkWriter.cs
+    cases:
+      - id: OB-SH-02
+        given: 조회 후 별도 연결에서 다운로드 수와 접근 시각을 갱신했다.
+        when: 낮은 다운로드 한도 설정, 비활성화, 예전 버전의 폐기를 차례대로 저장한다.
+        then:
+          - 한도 위반은 SHARE_DOWNLOAD_LIMIT_TOO_SMALL, 버전 충돌은 PRECONDITION_FAILED다.
+          - 비활성화와 그 이벤트만 추가되고 다운로드 수와 최근 접근 시각은 보존된다.
+  - entrypoint: IShareLinkRevoker.RevokeForPurgedTargetsAsync
+    provider: PostgreSQL
+    use_case: SH-13
+    source: docs/use-cases/share-link-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs
+    cases:
+      - id: OB-SH-03
+        given: 서로 다른 폴더를 대상으로 하는 두 링크가 있다.
+        when: 한 대상의 폐기를 저장 후 롤백하고 같은 대상 목록을 반복해 폐기한다.
+        then:
+          - 롤백 시 두 링크가 모두 활성 상태이며 폐기 이벤트가 없다.
+          - 지정한 대상만 폐기되고 TARGET_PURGED 사유의 ShareLinkRevoked 한 건이 남는다.
+  - entrypoint: ITrashOperationWriter.AddAsync
+    provider: PostgreSQL
+    use_case: TR-02
+    source: docs/use-cases/trash-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationWriter.cs
+    cases:
+      - id: OB-TR-01
+        given: 작업을 요청할 폴더가 있다.
+        when: 등록 시 받은 작업 ID로 폴더의 휴지통 이동을 시작하고 한 번 저장한다.
+        then:
+          - 폴더와 작업이 서로 참조하고 TrashOperationRequested의 내부 ID가 해당 작업과 같다.
+  - entrypoint: ITrashOperationWriter.TryUpdateAsync
+    provider: PostgreSQL
+    use_case: TR-06
+    source: docs/use-cases/trash-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationWriter.cs
+    cases:
+      - id: OB-TR-02
+        given: 작업을 점유한 Worker가 진행 위치와 처리 수를 저장했다.
+        when: 예전 스냅샷으로 완료를 시도하고 최신 상태로 완료한 뒤 롤백하고 다시 커밋한다.
+        then:
+          - 오래된 쓰기는 false이고 이벤트가 없다. 롤백한 완료 이벤트는 원본에 남는다.
+          - 커밋 후 요청자 공개 ID를 담은 TreePurged는 한 건이며 cursor는 노출되지 않는다.
+      - id: OB-TR-03
+        given: 같은 파일과 작업 유형에 대해 활성 작업 하나만 허용한다.
+        when: 중복 요청을 저장하고 이어서 실패한 작업을 다른 활성 작업과 동시에 재시도한다.
+        then:
+          - 신규 등록과 재시도 모두 TRASH_OPERATION_CONFLICT를 반환하고 추가 요청 이벤트가 없다.
+  - entrypoint: IFileAnalysisWriter.AddAsync
+    provider: PostgreSQL
+    use_case: FA-01
+    source: docs/use-cases/file-analysis-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisWriter.cs
+    cases:
+      - id: OB-FA-01
+        given: 예약 시각이 지정된 분석 실행이 있다.
+        when: 실행을 저장하고 같은 파일·분석 유형·실행 순번을 다시 등록한다.
+        then:
+          - 중복은 ANALYSIS_INVALID_STATE이며 FileAnalysisPlanned 한 건만 예약된 available_at으로 남는다.
+  - entrypoint: IFileAnalysisWriter.UpdateAsync
+    provider: PostgreSQL
+    use_case: FA-02
+    source: docs/use-cases/file-analysis-use-cases.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisWriter.cs
+    cases:
+      - id: OB-FA-02
+        given: 분석 실행이 JobId를 할당받아 처리 중이다.
+        when: 다른 상태와 비어 있거나 다른 JobId로 종료를 시도한 뒤 올바른 값으로 실패와 재예약을 저장한다.
+        then:
+          - 경합한 종료는 PRECONDITION_FAILED로 롤백된다.
+          - FileAnalysisFailed와 다음 실행의 FileAnalysisPlanned가 각 한 건이고 파일 공개 ID와 다음 예약 시각이 보존된다.
+  - entrypoint: IOutboxRelay.PublishBatchAsync
+    provider: PostgreSQL and Redis
+    source: docs/adr/outbox-worker.md
+    interface: src/CloudSharp.Core/Abstractions/Messaging/IOutboxRelay.cs
+    cases:
+      - id: OB-RELAY-01
+        given: 멤버 정지가 커밋되었고 대상 사용자가 SSE에 연결했다.
+        when: 두 scope의 Relay가 동시에 발행하고 알림 Worker가 소비한다.
+        then:
+          - 한 Relay만 선점하고 cloudsharp:events에 한 건이 추가된다.
+          - 대상자가 space.access.changed 신호를 받고 개인 알림 한 건이 저장된다.
+      - id: OB-RELAY-02
+        given: 예약된 분석 또는 만료 전 점유 행이 있다.
+        when: 기한 전 조회한 뒤 점유 만료와 손상된 payload를 재현하고 다시 조회한다.
+        then:
+          - 기한 전 선점은 0건이고 손상 행만 DEAD로 격리되어 더 이상 발행되지 않는다.
+      - id: OB-RELAY-03
+        given: 첫 XADD 직후 결과 저장 전 선점자가 바뀐다.
+        when: 이전 Relay가 발행 결과를 저장한다.
+        then:
+          - 새 소유자의 점유와 시도 횟수가 그대로이고 이전 Stream ID가 기록되지 않는다.
+      - id: OB-RELAY-04
+        given: 첫 XADD를 수락한 뒤 발행 결과를 잃고 점유가 만료되었다.
+        when: 다음 Relay가 회수해 발행하고 알림 Worker가 재수신한다.
+        then:
+          - 두 Stream 항목의 EventId가 같고 알림과 그룹 실행 이력은 한 건씩이다.
+      - id: OB-RELAY-05
+        given: Redis가 중단된 상태에서 PostgreSQL 업무 이벤트를 저장한다.
+        when: 발행에 실패한 뒤 Redis가 복구되고 다음 발행 시각에 재조회한다.
+        then:
+          - 저장은 성공하며 대기 행의 available_at이 증가하고 복구 후 PUBLISHED가 된다.

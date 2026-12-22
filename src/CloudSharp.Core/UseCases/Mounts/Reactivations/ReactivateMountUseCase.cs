@@ -47,7 +47,7 @@ public sealed class ReactivateMountUseCase : IUseCase<ReactivateMountCommand, Mo
         return await MutationWorkflow.ExecuteAsync(
             command.Mount,
             command.ExpectedVersion,
-            (mount, now) => mount.Reactivate(now),
+            (mount, now) => mount.Reactivate(now, command.Mount.Space.SpacePublicId),
             cancellationToken);
     }
 }

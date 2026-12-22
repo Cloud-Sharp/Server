@@ -1,9 +1,9 @@
 using System.Data;
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Files.Event;
 using CloudSharp.Core.Tests.UseCases.Folders;
 using CloudSharp.Core.UseCases.Files.AdminDetails;
 using CloudSharp.Core.UseCases.Files.AdminListings;
@@ -17,7 +17,6 @@ namespace CloudSharp.Core.Tests.UseCases.Files;
 
 internal sealed record RecordedAdminFileUpdate(ContentFile File, long ExpectedVersion);
 internal sealed record RecordedMalwareReleaseAudit(FileMalwareReleaseAudit Audit);
-internal sealed record RecordedMalwareReleasedEvent(Guid FilePublicId, DateTimeOffset ReleasedAt);
 
 internal sealed class AdminFileTestHarness
 {
@@ -31,12 +30,11 @@ internal sealed class AdminFileTestHarness
         ScanPolicy = new RecordingAdminMalwareScanPolicyReader(this, _session);
         FileWriter = new RecordingAdminFileWriter(this, _session);
         AuditWriter = new RecordingMalwareReleaseAuditWriter(this, _session);
-        ReleasedEventWriter = new RecordingMalwareReleasedEventWriter(this, _session);
         UnitOfWork = new FakeUnitOfWork(_session);
         UnitOfWork.BeforeSaveChanges = _ =>
         {
             Record("save");
-            WritesAtSave.Add((FileWriter.Updates.Count, AuditWriter.Audits.Count, ReleasedEventWriter.Events.Count));
+            WritesAtSave.Add((FileWriter.Updates.Count, AuditWriter.Audits.Count, ReleasedEvents.Count));
         };
         TransactionExecutor = new RecordingAdminTransactionExecutor(this, new FakeTransactionExecutor(_session));
     }
@@ -47,7 +45,7 @@ internal sealed class AdminFileTestHarness
     public RecordingAdminMalwareScanPolicyReader ScanPolicy { get; }
     public RecordingAdminFileWriter FileWriter { get; }
     public RecordingMalwareReleaseAuditWriter AuditWriter { get; }
-    public RecordingMalwareReleasedEventWriter ReleasedEventWriter { get; }
+    public List<FileMalwareReleased> ReleasedEvents { get; } = [];
     public FakeUnitOfWork UnitOfWork { get; }
     public RecordingAdminTransactionExecutor TransactionExecutor { get; }
     public FakeClock Clock { get; } = new(AdminFileTestData.Now);
@@ -57,7 +55,7 @@ internal sealed class AdminFileTestHarness
     public ListAdminFilesUseCase List => new(Files);
     public GetAdminFileUseCase Get => new(Files, Ancestry, Annotations, ScanPolicy);
     public ReleaseFileMalwareUseCase Release => new(
-        Files, Ancestry, Annotations, ScanPolicy, FileWriter, AuditWriter, ReleasedEventWriter,
+        Files, Ancestry, Annotations, ScanPolicy, FileWriter, AuditWriter,
         UnitOfWork, TransactionExecutor, Clock);
 
     public void Seed(AdminFileReadSnapshot snapshot) => Files.Seed(snapshot);
@@ -73,7 +71,7 @@ internal sealed class AdminFileTestHarness
     {
         Assert.That(FileWriter.Updates, Is.Empty);
         Assert.That(AuditWriter.Audits, Is.Empty);
-        Assert.That(ReleasedEventWriter.Events, Is.Empty);
+        Assert.That(ReleasedEvents, Is.Empty);
         Assert.That(UnitOfWork.SaveChangesCallCount, Is.Zero);
     }
 
@@ -233,6 +231,10 @@ internal sealed class RecordingAdminFileWriter(AdminFileTestHarness owner, FakeP
         RequireTransaction(session);
         owner.Record("file.update");
         Updates.Add(new RecordedAdminFileUpdate(FileTestData.Copy(file), expectedVersion));
+        if (Failure is null)
+        {
+            owner.ReleasedEvents.AddRange(file.DomainEvents.OfType<FileMalwareReleased>());
+        }
         return Task.FromResult(Failure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
@@ -266,32 +268,6 @@ internal sealed class RecordingMalwareReleaseAuditWriter(AdminFileTestHarness ow
         if (!session.IsTransactionActive)
         {
             throw new InvalidOperationException("The audit record requires an active transaction.");
-        }
-    }
-}
-
-internal sealed class RecordingMalwareReleasedEventWriter(AdminFileTestHarness owner, FakePersistenceSession session)
-    : IFileMalwareReleasedEventWriter
-{
-    public List<RecordedMalwareReleasedEvent> Events { get; } = [];
-    public IError? Failure { get; set; }
-
-    public Task<Result> AddAsync(
-        Guid filePublicId,
-        DateTimeOffset releasedAt,
-        CancellationToken cancellationToken = default)
-    {
-        RequireTransaction(session);
-        owner.Record("outbox.add");
-        Events.Add(new RecordedMalwareReleasedEvent(filePublicId, releasedAt));
-        return Task.FromResult(Failure is { } failure ? Result.Fail(failure) : Result.Ok());
-    }
-
-    private static void RequireTransaction(FakePersistenceSession session)
-    {
-        if (!session.IsTransactionActive)
-        {
-            throw new InvalidOperationException("The Outbox record requires an active transaction.");
         }
     }
 }

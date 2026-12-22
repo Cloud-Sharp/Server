@@ -31,7 +31,7 @@ public sealed class FileAnalysisConfiguration : IEntityTypeConfiguration<FileAna
         builder.HasKey(analysis => analysis.Id).HasName("pk_file_analyses");
         builder.HasAlternateKey(analysis => new { analysis.Id, analysis.FileId }).HasName("ak_file_analyses_id_file");
         builder.Property(analysis => analysis.Id).HasColumnName("id").UseIdentityByDefaultColumn();
-        builder.Property(analysis => analysis.PublicId).HasColumnName("public_id");
+        builder.Property(analysis => analysis.PublicId).HasColumnName("public_id").IsConcurrencyToken();
         builder.Property(analysis => analysis.FileId).HasColumnName("file_id");
         builder.Property(analysis => analysis.MountId).HasColumnName("mount_id");
         builder.Property(analysis => analysis.AnalysisType)
@@ -41,7 +41,7 @@ public sealed class FileAnalysisConfiguration : IEntityTypeConfiguration<FileAna
             .HasColumnName("status")
             .HasColumnType(PersistenceServiceCollectionExtensions.AnalysisStatusEnumName)
             .HasDefaultValue(FileAnalysisStatus.Pending)
-            .ValueGeneratedNever();
+            .ValueGeneratedNever().IsConcurrencyToken();
         builder.Property(analysis => analysis.SchemaVersion).HasColumnName("schema_version");
         builder.Property(analysis => analysis.Provider).HasColumnName("provider").HasMaxLength(100);
         builder.Property(analysis => analysis.ModelVersion).HasColumnName("model_version").HasMaxLength(100);
@@ -49,7 +49,7 @@ public sealed class FileAnalysisConfiguration : IEntityTypeConfiguration<FileAna
             .HasColumnName("execution_sequence")
             .HasDefaultValue(1)
             .ValueGeneratedNever();
-        builder.Property(analysis => analysis.JobId).HasColumnName("job_id");
+        builder.Property(analysis => analysis.JobId).HasColumnName("job_id").IsConcurrencyToken();
         builder.Property(analysis => analysis.ResultJson).HasColumnName("result_json").HasColumnType("jsonb");
         builder.Property(analysis => analysis.ErrorCode).HasColumnName("error_code").HasMaxLength(100);
         builder.Property(analysis => analysis.Attempt)

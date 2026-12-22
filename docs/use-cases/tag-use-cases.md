@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 Space의 태그 정의를 관리하고 파일에 태그를 연결하는 유즈케이스를 다룬다. 태그 정의의 목록·상세·생성·수정·삭제·병합, 파일의 태그 전체 교체, Magika가 판별한 파일 유형으로 태그를 자동으로 붙이는 적용이 대상이다. 사용자가 붙인 태그와 자동으로 붙인 태그는 구분하지 않고 같은 일반 태그로 다룬다. 파일 상세·목록·검색에서 태그를 표시하고 태그로 거르는 규칙은 [File 유즈케이스](file-use-cases.md#목록-항목)와 [Content 유즈케이스](content-use-cases.md#일치-규칙)가 맡으며, 이 문서는 그 데이터를 만드는 쪽을 다룬다. 설계는 Seafile 13.0의 태그와 비교해 정했다([Seafile 비교](#seafile-비교)). [Tag 도메인 설계](../../.llm/domains/tag.md) · [휴지통·태그 API 설계](../../.llm/api/trash-tags.md#4-tag) · [콘텐츠 테이블](../../.llm/database/content.md#tags) · [권한 계약](../../contracts/permissions/README.md#휴지통태그공유-endpoint) · [Tag 도메인 코드](../../src/CloudSharp.Core/Domain/Tags/Tag.cs)
 
-현재 Core에는 이 문서에 맞춘 도메인 모델과 테스트가 있다. `Tag`는 이름·색상 동시 변경, 병합, 자동 태그 키를 가진 시스템 생성과 기존 Tag의 키 붙이기를 지원하고, `FileTag`는 출처 없는 연결이며, `File.MarkTagsChanged`가 있다. 파일 응답의 `FileTagDto`와 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`), 분석 결과와 태그를 함께 읽는 `IFileAnnotationReader` 포트도 있다. TG-01~07 유즈케이스와 포트(`ITagReader`·`ITagListReader`·`ITagNameConflictReader`·`ITagWriter`·`IFileTagReader`·`IFileTagWriter`)는 구현되어 API DI에 등록되어 있다. Infrastructure에 `tags`·`file_tags`의 EF 매핑이 있다. Tag 저장소와 endpoint, 기존 DB용 migration, `IFileAnnotationReader`의 태그 조회, Magika 연동은 남아 있다. TG-08은 FA-02가 받는 포트와 FA-02 테스트만 있고 구현은 없다. 아래 계약을 구현 기준으로 삼는다. `.llm` 설계가 정하지 않았던 동작은 [태그 기본값](#태그-기본값)에서 정했고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 아직 정하지 않은 것은 [추가로 정할 항목](#추가로-정할-항목)에 있다.
+현재 Core에는 이 문서에 맞춘 도메인 모델과 테스트가 있다. `Tag`는 이름·색상 동시 변경, 병합, 자동 태그 키를 가진 시스템 생성과 기존 Tag의 키 붙이기를 지원하고, `FileTag`는 출처 없는 연결이며, `File.MarkTagsChanged`가 있다. 파일 응답의 `FileTagDto`와 태그 표시 규칙(`FileUseCaseSupport.ProjectTags`), 분석 결과와 태그를 함께 읽는 `IFileAnnotationReader` 포트도 있다. TG-01~07 유즈케이스와 포트(`ITagReader`·`ITagListReader`·`ITagNameConflictReader`·`ITagWriter`·`IFileTagReader`·`IFileTagWriter`)는 구현되어 API DI에 등록되어 있다. Infrastructure에 `tags`·`file_tags`의 EF 매핑이 있다. Tag 저장소와 endpoint, `IFileAnnotationReader`의 태그 조회, Magika 연동은 남아 있다. TG-08은 FA-02가 받는 포트와 FA-02 테스트만 있고 구현은 없다. 아래 계약을 구현 기준으로 삼는다. `.llm` 설계가 정하지 않았던 동작은 [태그 기본값](#태그-기본값)에서 정했고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 아직 정하지 않은 것은 [추가로 정할 항목](#추가로-정할-항목)에 있다.
 
 ## 공통 규칙
 
@@ -75,7 +75,7 @@ API 설계가 태그의 추가·교체·제거 endpoint를 집합 전체 교체 
 1. **처리 순서.** 트랜잭션에서 Space 상태를 재확인하고, Tag를 행 잠금(`FOR NO KEY UPDATE`)과 함께 읽는다. 없거나 `DELETED`이면 404(기본값 3), 버전이 `If-Match`와 다르면 412다.
 2. **삭제.** `Tag.Delete`로 `DELETED`와 삭제 시각을 기록하고 버전을 올린다. 자동 태그 키는 지우지 않는다. 같은 트랜잭션에서 그 Tag의 삭제되지 않은 연결을 모두 제거한다. Tag 상태 변경과 연결 제거는 함께 커밋되거나 함께 취소된다.
 3. **일괄 제거.** 한 Tag가 많은 파일에 붙어 있을 수 있으므로, 연결을 도메인 객체로 하나씩 읽지 않고 저장소가 Tag 내부 ID 기준의 집합 갱신으로 `deleted_at`을 기록한다. 영향받은 파일의 버전은 올리지 않는다. 그래서 삭제 전에 받은 파일 ETag로 TG-07이나 이름 변경을 보내도 412가 되지 않는다. 삭제된 Tag는 다시 붙일 수 없으므로(404), 삭제 전 화면을 기준으로 한 교체가 제거된 연결을 되살리지 않는다.
-4. **응답.** 204다. 삭제 후 같은 이름으로 새 Tag를 만들 수 있지만 PublicId가 다른 별개의 Tag이며, 이전 연결은 돌아오지 않는다. 같은 삭제를 반복하면 404다(기본값 3). 자동 태그 키가 있는 Tag를 지우면 키가 삭제된 Tag에 남으므로, 같은 그룹의 파일이 올라와도 Tag를 다시 만들거나 붙이지 않는다. 삭제가 그 그룹의 자동 태그를 끄는 방법이다(기본값 12). `TagDeleted` 이벤트는 Outbox를 구현한 뒤 같은 트랜잭션에 기록한다.
+4. **응답.** 204다. 삭제 후 같은 이름으로 새 Tag를 만들 수 있지만 PublicId가 다른 별개의 Tag이며, 이전 연결은 돌아오지 않는다. 같은 삭제를 반복하면 404다(기본값 3). 자동 태그 키가 있는 Tag를 지우면 키가 삭제된 Tag에 남으므로, 같은 그룹의 파일이 올라와도 Tag를 다시 만들거나 붙이지 않는다. 삭제가 그 그룹의 자동 태그를 끄는 방법이다(기본값 12). 태그 삭제는 `TagDeleted` 한 건으로 기록한다. 연결을 집합 정리한 파일별로 `FileTagsChanged`를 추가하지 않는다.
 
 ### 병합 (TG-06)
 
@@ -94,7 +94,7 @@ API 설계가 태그의 추가·교체·제거 endpoint를 집합 전체 교체 
 3. **연결 이동.** 원본 Tag의 삭제되지 않은 연결 중 같은 파일에 대상 Tag 연결이 없는 것은 대상 Tag로 옮기며, 처음 붙인 사람과 시각은 그대로 둔다. 같은 파일에 이미 대상 연결이 있으면 원본 연결은 제거한다. TG-05처럼 저장소가 Tag 내부 ID 기준의 집합 갱신으로 처리하며, 옮긴 연결은 행을 그대로 두고 `tag_id`만 바꾼다([Tag Repository 기본값 3](../repositories/tag-repositories.md#저장소-기본값)). 파일당 태그 수는 늘지 않으므로 20개 상한(기본값 5)을 넘지 않는다.
 4. **원본 삭제.** 원본 Tag는 `Tag.MergeInto`로 `DELETED`와 삭제 시각을 기록하고 이름을 놓는다. 대상 Tag의 이름·색상·버전은 바뀌지 않는다. 원본에 자동 태그 키가 있고 대상에 키가 없으면 `MergeInto`가 키를 대상으로 옮기므로, 이후 그 그룹의 파일에는 대상 Tag가 붙는다(기본값 12). 키는 Space 안에서 유일하므로 저장할 때 원본의 키를 먼저 비우고 대상에 붙인다. 대상에 이미 키가 있으면 원본의 키는 삭제된 원본에 남아, TG-05처럼 그 그룹의 자동 태그가 꺼진다. 원본은 잠근 순서(내부 ID 순서)로 병합하므로 키가 있는 원본이 여럿이면 첫 원본의 키만 옮겨진다.
 5. **파일 버전.** 연결이 옮겨지거나 제거된 파일의 버전은 올리지 않는다. 원본 Tag는 다시 붙일 수 없으므로(404), TG-05와 같이 이전 ETag로 보낸 교체가 병합 결과를 되돌리지 않는다.
-6. **응답.** 200과 대상 Tag를 반환하며, 대상 버전이 그대로이므로 ETag도 그대로다. 같은 병합을 반복하면 원본이 이미 `DELETED`라 404다. `TagsMerged` 이벤트는 Outbox를 구현한 뒤 같은 트랜잭션에 기록한다.
+6. **응답.** 200과 대상 Tag를 반환하며, 대상 버전이 그대로이므로 ETag도 그대로다. 같은 병합을 반복하면 원본이 이미 `DELETED`라 404다. 원본과 대상 PublicId를 담은 `TagsMerged` 한 건을 기록한다. `TagDeleted`와 연결 변경 이벤트를 중복 생성하지 않는다.
 
 ## 파일 태그
 
@@ -135,9 +135,9 @@ METADATA 분석이 [Magika](https://github.com/google/magika)로 판별한 파�
    - 둘 다 없으면 `Tag.CreateForAutoTag`로 시스템 Tag를 만든다(기본값 2). 생성자가 없고, 이름은 그룹 값 그대로이며, 색상은 그룹마다 정한 고정값이다(기본값 13).
    - 키 붙이기와 시스템 생성은 사용자 요청이 아니므로 `TAGS_MANAGE`와 멱등 키를 쓰지 않는다. 시스템 생성은 사용자 생성과 같은 `TagCreated` 이벤트를 남기고, 키 붙이기는 Tag 버전을 올리지 않는다. 만든 Tag와 키를 붙인 Tag는 일반 Tag라 TG-04~07로 바꾸거나 지울 수 있다.
 6. **추가.** 파일에 그 Tag의 연결이 없을 때만 `FileTag.Attach`에 파일, Tag, 생성자 없음, `IClock.UtcNow`를 넘겨 붙인다. 이미 붙은 연결은 그대로 두고 어떤 연결도 지우지 않는다. 파일당 상한은 보지 않으므로, 사용자가 20개를 붙인 파일은 21개가 된다(기본값 5).
-7. **파일 버전.** 붙였으면 `File.MarkTagsChanged`로 파일 버전과 `updatedAt`을 올리고, 관찰한 파일 버전을 원본 값으로 저장한다. TG-07이 태그 집합 전체를 교체하기 때문이다. 버전을 올리지 않으면 자동 태그가 붙기 전에 받은 ETag로 보낸 교체가 412 없이 통과해, 사용자가 본 적 없는 자동 태그를 지운다. 버전이 충돌하면 분석 반영 전체를 롤백한 뒤 같은 판별 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 Worker가 같은 job을 다시 처리한다(FL-04와 같은 방식, [FileAnalysis 기본값 14](file-analysis-use-cases.md#분석-기본값)). 시스템 Tag 생성이나 연결 추가가 동시 처리와 겹쳐 유일성 위반으로 실패할 때도 같은 방식으로 반영만 다시 시도한다([동시성](#동시성)).
+7. **파일 버전.** 붙였으면 `File.MarkTagsChanged`로 파일 버전과 `updatedAt`을 올리고, 관찰한 파일 버전을 원본 값으로 저장한다. TG-07이 태그 집합 전체를 교체하기 때문이다. 버전을 올리지 않으면 자동 태그가 붙기 전에 받은 ETag로 보낸 교체가 412 없이 통과해, 사용자가 본 적 없는 자동 태그를 지운다. 버전이 충돌하면 분석 반영 전체를 롤백한 뒤 같은 판별 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 Worker가 해당 그룹의 실패를 DLQ에 격리한다(FL-04와 같은 방식, [FileAnalysis 기본값 14](file-analysis-use-cases.md#분석-기본값)). 시스템 Tag 생성이나 연결 추가가 동시 처리와 겹쳐 유일성 위반으로 실패할 때도 같은 방식으로 반영만 다시 시도한다([동시성](#동시성)).
 8. **멱등.** 같은 분석의 적용은 멱등하다. 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
-9. **잠금과 이벤트.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 같은 파일의 분석 완료끼리는 최신 METADATA 결과를 갱신하는 FileAnalysis 흐름이 직렬화한다. 태그를 붙였으면 사용자 교체와 같은 `FileTagsChanged` 이벤트를 Outbox에 기록한다.
+9. **잠금과 이벤트.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 같은 파일의 분석 완료끼리는 최신 METADATA 결과를 갱신하는 FileAnalysis 흐름이 직렬화한다. 태그를 붙였으면 `File.MarkTagsChanged`가 사용자 교체와 같은 `FileTagsChanged`를 남긴다. 새 Tag는 [중간 저장](../adr/outbox-worker.md#두-번-저장하는-예)에서 `TagCreated`를 한 번만 기록한다.
 
 ## 동시성
 
@@ -206,7 +206,6 @@ Space 필터는 Space 접근 자격, Space 상태, 요구 권한 순서로 확�
 | `IFileTagReader` | 파일 내부 ID로 삭제되지 않은 연결을 읽는다. TG-08은 이미 붙은 연결을 이것으로 확인한다. |
 | `IFileTagWriter` | 연결의 추가·제거를 등록한다. Tag 하나의 삭제되지 않은 연결을 집합 갱신으로 제거하거나(TG-05), 대상 Tag로 옮기고 겹치는 연결을 제거한다(TG-06). |
 | `IFileAnalysisAutoTagReader` | TG-08 전용 조회로 FA-02가 받는다. 자동 태그 키로 Tag를 상태와 관계없이 공유 잠금과 함께 읽고, 없으면 비교 이름이 같은 `ACTIVE` Tag를 행 잠금(`FOR NO KEY UPDATE`)과 함께 읽는다. 둘 다 독립 snapshot이며 없으면 null이다. |
-| `ITagCreatedEventWriter` | 새 Tag의 `TagCreated`를 현재 트랜잭션의 Outbox에 등록한다. TG-08의 시스템 생성이 쓰고, TG-01도 Outbox를 구현할 때 같은 포트를 쓴다. |
 | `IFileAnalysisAutoTagColorSelector` | TG-08이 만드는 시스템 Tag의 색상을 Magika 그룹으로 정한다(기본값 13). FA-02의 미리보기 종류 선택처럼 Core 정책이다. |
 
 `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), `IFileReader`, `IFolderAncestryReader`, `IFileAnnotationReader`와 `FileUseCaseSupport.ProjectTags`를 재사용한다. TG-07·TG-08의 파일 버전 변경은 FL-02와 같은 `IFileWriter`로 등록한다. TG-03~06의 Space 상태 재확인은 초대 폐기처럼 기존 Space 조회 포트를 쓰고, 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 쓴다. TG-08의 파일은 FA-02가 `IFileAccessReader`의 내부 ID 조회(RP-39)로 읽어 넘긴다. 각 포트의 PostgreSQL 저장소 계약은 [Tag Repository](../repositories/tag-repositories.md)에 있다. [Repository 공통 계약](../repositories/persistence-repositories.md)
@@ -219,7 +218,7 @@ Space 필터는 Space 접근 자격, Space 상태, 요구 권한 순서로 확�
 - **FileTag 도메인(반영함).** `FileTag`에서 `Source`·`AnalysisId`·`Confidence`·`Provider`, `AttachAuto`, `FileTagSource`를 지웠다. `AttachManual`은 생성자를 선택값으로 받는 `Attach(file, tag, createdByUserId?, now)`로 바꿨고, 자동으로 붙인 연결은 생성자가 null이다. `Reconstitute`와 도메인 테스트도 함께 고쳤다. [FileTag 코드](../../src/CloudSharp.Core/Domain/Tags/FileTag.cs)
 - **File 도메인(반영함).** `File`에 태그 집합 변경을 기록하는 `MarkTagsChanged(now)`를 추가했다. `PURGING`·`PURGED` 파일에는 허용하지 않으며, 검사 판정 같은 다른 행위처럼 버전과 `updatedAt`을 한 번 올린다. TG-08은 휴지통 파일에도 태그를 붙이므로 도메인 규칙은 TG-07보다 넓게 두고, TG-07의 `ACTIVE`·조상 확인(기본값 6)은 유즈케이스가 맡는다.
 - **표시(반영함).** `FileTagDto`와 `FileTagReadSnapshot`에서 `Source`·`Confidence`를 지웠다. `ProjectTags`는 같은 Tag를 한 번만 담고, 출처 그룹 없이 비교 이름·PublicId 순서로 정렬한다. 이를 기대하던 File·Content 유즈케이스 테스트도 고쳤다. [태그 표시 코드](../../src/CloudSharp.Core/UseCases/Files/FileUseCaseSupport.cs)
-- **스키마.** [테이블 설계](../../.llm/database/content.md#tags)에 따라 `tags`·`file_tags`의 EF 엔티티와 `tag_status_t`를 등록했다. 기존 DB용 migration은 남아 있다. `tags.created_by_user_id`는 시스템이 만든 Tag에서 null이다. `file_tags`에는 출처·분석·신뢰도·provider 열이 없고, `created_by_user_id`는 자동으로 붙인 연결에서 null이다. 삭제되지 않은 연결은 `(file_id, tag_id)`가 유일하다. 출처 ENUM `file_tag_source_t`는 만들지 않으며, 아직 어떤 migration에도 없으므로 ENUM 값 삭제 금지 규칙에 걸리지 않는다. 두 테이블은 `directory_entries`·`files` 다음에 만든다. 목록의 `CREATED_AT` 정렬 인덱스 `(space_id, status, created_at, public_id)`는 [Tag Repository 기본값 2](../repositories/tag-repositories.md#저장소-기본값)에서 정해 `.llm/database/content.md`와 EF Configuration, [기존 테이블용 인덱스 SQL](../../ops/migrations/add_listing_indexes.sql)에 반영했다. 자동 태그 키를 위해 `tags.auto_tag_key`(null 허용)와, 삭제된 Tag까지 포함하는 `(space_id, auto_tag_key)` 부분 유일 인덱스를 더했다(기본값 12).
+- **스키마.** [테이블 설계](../../.llm/database/content.md#tags)에 따라 `tags`·`file_tags`의 EF 엔티티와 `tag_status_t`를 등록했다. `tags.created_by_user_id`는 시스템이 만든 Tag에서 null이다. `file_tags`에는 출처·분석·신뢰도·provider 열이 없고, `created_by_user_id`는 자동으로 붙인 연결에서 null이다. 삭제되지 않은 연결은 `(file_id, tag_id)`가 유일하다. 출처 ENUM `file_tag_source_t`는 만들지 않는다. 배포한 적이 없으므로 ENUM 값 삭제 금지 규칙에 걸리지 않는다. 두 테이블은 `directory_entries`·`files` 다음에 만든다. 목록의 `CREATED_AT` 정렬 인덱스 `(space_id, status, created_at, public_id)`는 [Tag Repository 기본값 2](../repositories/tag-repositories.md#저장소-기본값)에서 정해 `.llm/database/content.md`와 EF Configuration에 반영했다. 자동 태그 키를 위해 `tags.auto_tag_key`(null 허용)와, 삭제된 Tag까지 포함하는 `(space_id, auto_tag_key)` 부분 유일 인덱스를 더했다(기본값 12).
 - **읽기 연결.** `IFileAnnotationReader`의 태그 조회와 검색 저장소의 `tagPublicId` 조건을 두 테이블로 구현한다. [Content 유즈케이스의 남은 작업](content-use-cases.md#선행-변경)
 - **설계 문서.** 이 문서의 결정을 다음 문서에 반영했다.
   - `.llm` 도메인: [Tag 도메인](../../.llm/domains/tag.md)(출처 제거, 병합, 자동 태그와 시스템 Tag 생성, 자동 태그 키, 삭제 Tag, 파일 버전 규칙), [File 도메인](../../.llm/domains/file.md)(`MarkTagsChanged`와 버전 규칙), [FileAnalysis 도메인](../../.llm/domains/file-analysis.md)(`AI_METADATA` 삭제, METADATA의 Magika 판별과 자동 태그 조건).
@@ -276,7 +275,6 @@ Seafile 13.0의 메타데이터 기반 태그와 비교했고, 차이마다 다�
 - **자동 태그 색상표.** 그룹마다 쓸 고정 색상(기본값 13)과, Magika 모델이 새 그룹을 더했을 때 쓸 색상을 `IFileAnalysisAutoTagColorSelector`를 구현할 때 정해 이 문서에 표로 남긴다.
 - **자동 태그 다시 켜기.** 키가 있는 Tag를 지우거나, 이미 키가 있는 대상으로 병합하면 그 그룹의 자동 태그가 꺼진다. v1에는 다시 켜는 방법이 없으므로, 필요하면 삭제된 Tag에 남은 키를 지우는 관리 기능을 정한다.
 - **감사.** AuditEvent 도메인의 v1 범위에는 태그가 없다. 태그 생성·수정·삭제·병합과 파일 태그 교체를 감사할지 정한다. 기획서의 v1→v2 대응표도 태그 수정의 감사 여부를 이 항목으로 미룬다.
-- **이벤트.** TG-05·TG-06이 영향받은 파일마다 `FileTagsChanged`를 남길지 정한다. 남기면 이벤트가 파일 수만큼 늘어난다.
 - **Space당 Tag 수.** 상한이 없다. 상한을 둘지 정하고, 두면 생성 거부에 쓸 오류 코드와, 시스템이 만드는 Tag를 상한에 넣을지를 함께 정한다.
 - **태그 찾기.** Tag가 많으면 선택 화면이 여러 페이지를 읽어야 한다. TG-01에 이름 접두 조건(`q`)을 둘지 정한다.
 - **이름 문자와 정규화.** 이름은 공백만 아니면 제어 문자도 받는다. 콘텐츠 이름처럼 제어 문자를 막을지, Folder 유즈케이스의 NFC 정규화 결정에 맞출지 정한다.

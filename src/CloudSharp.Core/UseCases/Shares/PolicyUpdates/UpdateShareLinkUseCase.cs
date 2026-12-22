@@ -1,5 +1,4 @@
 using CloudSharp.Core.Abstractions.Auth;
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Abstractions.Persistence.Spaces;
@@ -20,7 +19,6 @@ public sealed class UpdateShareLinkUseCase : IUseCase<UpdateShareLinkCommand, Sh
     private IShareLinkReader Reader { get; } = null!;
     private IPasswordHasher PasswordHasher { get; } = null!;
     private IShareLinkWriter Writer { get; } = null!;
-    private IShareLinkEventWriter Events { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; }
@@ -33,7 +31,6 @@ public sealed class UpdateShareLinkUseCase : IUseCase<UpdateShareLinkCommand, Sh
         IShareLinkReader reader,
         IPasswordHasher passwordHasher,
         IShareLinkWriter writer,
-        IShareLinkEventWriter events,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock)
@@ -43,7 +40,6 @@ public sealed class UpdateShareLinkUseCase : IUseCase<UpdateShareLinkCommand, Sh
         Reader = reader;
         PasswordHasher = passwordHasher;
         Writer = writer;
-        Events = events;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -62,7 +58,7 @@ public sealed class UpdateShareLinkUseCase : IUseCase<UpdateShareLinkCommand, Sh
         }
 
         if (TreeLock is null || SpaceReader is null || Reader is null || PasswordHasher is null || Writer is null
-            || Events is null || UnitOfWork is null || TransactionExecutor is null || Clock is null)
+            || UnitOfWork is null || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<ShareLinkResultDto>(CommonError.DependencyUnavailable());
         }
@@ -148,12 +144,6 @@ public sealed class UpdateShareLinkUseCase : IUseCase<UpdateShareLinkCommand, Sh
             if (writeResult.IsFailed)
             {
                 return Result.Fail<ShareLinkResultDto>(writeResult.Errors);
-            }
-
-            var eventResult = await Events!.AddAsync(ShareLinkEventKind.ShareLinkUpdated, link.PublicId, cancellationToken);
-            if (eventResult.IsFailed)
-            {
-                return Result.Fail<ShareLinkResultDto>(eventResult.Errors);
             }
 
             var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);

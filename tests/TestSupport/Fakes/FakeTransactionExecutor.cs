@@ -16,6 +16,7 @@ public sealed class FakeTransactionExecutor(FakePersistenceSession? session = nu
 
     /// <summary>커밋 직후 호출되는 hook. 커밋과 후속 작업 사이의 시각 흐름을 시뮬레이션할 때 사용한다.</summary>
     public Action? OnCommitted { get; set; }
+    public Action? OnRolledBack { get; set; }
 
     public IError? CommitFailure { get; set; }
 
@@ -53,6 +54,7 @@ public sealed class FakeTransactionExecutor(FakePersistenceSession? session = nu
         {
             session?.Rollback();
             _rollbackCount++;
+            OnRolledBack?.Invoke();
             throw;
         }
     }
@@ -87,6 +89,7 @@ public sealed class FakeTransactionExecutor(FakePersistenceSession? session = nu
         {
             session?.Rollback();
             _rollbackCount++;
+            OnRolledBack?.Invoke();
             throw;
         }
     }
@@ -97,6 +100,7 @@ public sealed class FakeTransactionExecutor(FakePersistenceSession? session = nu
         {
             session?.Rollback();
             _rollbackCount++;
+            OnRolledBack?.Invoke();
             return;
         }
 

@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.Spaces.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using FluentResults;
@@ -9,7 +11,7 @@ namespace CloudSharp.Core.Domain.Spaces;
 /// 독립된 파일공간의 소유자, 수명주기와 용량 집계를 관리하는 Aggregate.
 /// 사용자 활성 상태·Membership·권한 조회와 트랜잭션은 UseCase에서 검증한다.
 /// </summary>
-public sealed class Space
+public sealed class Space : AggregateRoot
 {
     /// <summary>내부 PK. 신규 객체는 0이며 외부 응답에 노출하지 않는다.</summary>
     public long Id { get; private set; }
@@ -75,7 +77,7 @@ public sealed class Space
             return Result.Fail<Space>(quotaValidation.Errors);
         }
 
-        return Result.Ok(new Space
+        var space = new Space
         {
             PublicId = Guid.CreateVersion7(),
             OwnerUserId = ownerUserId,
@@ -86,7 +88,9 @@ public sealed class Space
             Version = 1,
             CreatedAt = now,
             UpdatedAt = now,
-        });
+        };
+        space.Raise(new SpaceCreated(space.PublicId, now));
+        return Result.Ok(space);
     }
 
     /// <summary>
@@ -236,7 +240,7 @@ public sealed class Space
         {
             Name = normalizedName;
             Description = normalizedDescription;
-        });
+        }, () => new SpaceUpdated(PublicId, now));
     }
 
     /// <summary>사용량과 예약량의 합 이상으로 quota를 변경한다. null은 무제한이다.</summary>
@@ -261,7 +265,7 @@ public sealed class Space
 
         return AllowedBytes == allowedBytes
             ? Result.Ok()
-            : ApplyChange(now, () => AllowedBytes = allowedBytes);
+            : ApplyChange(now, () => AllowedBytes = allowedBytes, () => new SpaceQuotaChanged(PublicId, now));
     }
 
     /// <summary>신규 업로드 용량을 예약한다. 무제한 quota도 long 집계 범위를 넘길 수 없다.</summary>
@@ -385,7 +389,7 @@ public sealed class Space
         {
             Status = SpaceStatus.Archived;
             ArchivedAt = now;
-        });
+        }, () => new SpaceArchived(PublicId, Version, now));
     }
 
     /// <summary>보관된 Space를 재활성화한다.</summary>
@@ -406,7 +410,7 @@ public sealed class Space
         {
             Status = SpaceStatus.Active;
             ArchivedAt = null;
-        });
+        }, () => new SpaceReactivated(PublicId, Version, now));
     }
 
     /// <summary>삭제를 시작해 신규 쓰기를 막는다. 실제 리소스 정리 전까지 용량 집계는 유지한다.</summary>
@@ -428,7 +432,7 @@ public sealed class Space
             Status = SpaceStatus.Deleting;
             ArchivedAt = null;
             DeletingAt = now;
-        });
+        }, () => new SpaceDeletionStarted(PublicId, Version, now));
     }
 
     /// <summary>사용·예약 용량의 정리가 끝난 DELETING Space를 최종 삭제 상태로 전환한다.</summary>
@@ -454,14 +458,15 @@ public sealed class Space
         {
             Status = SpaceStatus.Deleted;
             DeletedAt = now;
-        });
+        }, () => new SpaceDeleted(PublicId, now));
     }
 
     /// <summary>
     /// 소유자를 교체한다. 동일한 소유자는 멱등 성공한다. 새 소유자의 활성 계정·동일 Space 활성
     /// Membership 확인, 새 소유자 Membership 제거와 이전 소유자 ADMIN 부여는 UseCase의 원자 작업이다.
     /// </summary>
-    public Result TransferOwnership(long newOwnerUserId, DateTimeOffset now)
+    public Result TransferOwnership(long newOwnerUserId, DateTimeOffset now,
+        Guid previousOwnerPublicId = default, Guid newOwnerPublicId = default)
     {
         var validation = EnsureActive(now);
         if (validation.IsFailed)
@@ -476,7 +481,8 @@ public sealed class Space
 
         return OwnerUserId == newOwnerUserId
             ? Result.Ok()
-            : ApplyChange(now, () => OwnerUserId = newOwnerUserId);
+            : ApplyChange(now, () => OwnerUserId = newOwnerUserId,
+                () => new SpaceOwnershipTransferred(PublicId, Version, previousOwnerPublicId, newOwnerPublicId, now));
     }
 
     private Result EnsureActive(DateTimeOffset now) =>
@@ -495,7 +501,7 @@ public sealed class Space
         return Result.Ok();
     }
 
-    private Result ApplyChange(DateTimeOffset now, Action change)
+    private Result ApplyChange(DateTimeOffset now, Action change, Func<IDomainEvent>? createEvent = null)
     {
         if (Version == long.MaxValue)
         {
@@ -505,6 +511,10 @@ public sealed class Space
         change();
         Version++;
         UpdatedAt = now;
+        if (createEvent is not null)
+        {
+            Raise(createEvent());
+        }
         return Result.Ok();
     }
 

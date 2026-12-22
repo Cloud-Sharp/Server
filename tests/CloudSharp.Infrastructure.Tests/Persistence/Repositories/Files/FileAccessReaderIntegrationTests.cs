@@ -3,6 +3,7 @@ using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
+using CloudSharp.Infrastructure.Tests.Persistence.Repositories.Tags;
 using Dapper;
 using FluentResults;
 using NUnit.Framework;
@@ -230,6 +231,36 @@ public sealed class FileAccessReaderIntegrationTests
             Assert.That(second.File.ScanStatus, Is.EqualTo(FileScanStatus.Malicious));
             Assert.That(second.File, Is.Not.SameAs(first.File));
         });
+    }
+
+    [Test]
+    [Property("CaseId", "RP-39-DB-07")]
+    public async Task FindByIdForUpdateAsync_ShouldReadTheWinningCommitAndProtectFileAndSpace()
+    {
+        var file = await database!.InsertFileAsync(database.MountId, null, "image", version: 1);
+        await using var scope = database.CreateScope();
+        Assert.ThrowsAsync<InvalidOperationException>(() => scope.FileAccess.FindByIdForUpdateAsync(file.Id));
+        await using var writer = await database.OpenConnectionAsync();
+        await using var transaction = await writer.BeginTransactionAsync();
+        await writer.ExecuteAsync("""
+            UPDATE directory_entries SET version = 2 WHERE id = @Id;
+            UPDATE files SET scan_status = 'PASSED' WHERE id = @Id;
+            """, new { file.Id }, transaction);
+
+        await using var observer = await database.OpenConnectionAsync();
+        await using var waiter = await TagRepositoryLocking.StartWaiterAsync(
+            scope, ct => scope.FileAccess.FindByIdForUpdateAsync(file.Id, ct));
+        await TagRepositoryLocking.WaitUntilBlockedByAsync(observer, waiter, writer.ProcessID);
+        await transaction.CommitAsync();
+
+        var snapshot = FolderRepositoryAssertions.RequireSuccess(
+            await waiter.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout));
+        Assert.That((snapshot!.File.Version, snapshot.File.ScanStatus), Is.EqualTo((2L, FileScanStatus.Passed)));
+        Assert.That(await observer.QueryAsync<long>(
+            "SELECT id FROM directory_entries WHERE id = @Id FOR NO KEY UPDATE SKIP LOCKED", new { file.Id }), Is.Empty);
+        Assert.That(await observer.QueryAsync<long>(
+            "SELECT id FROM spaces WHERE id = @SpaceId FOR NO KEY UPDATE SKIP LOCKED", new { snapshot.File.SpaceId }), Is.Empty);
+        await waiter.CommitAsync();
     }
 
     private static Task<Result<FileAccessReadSnapshot?>> FindAsync(

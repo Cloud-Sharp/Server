@@ -7,7 +7,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Invites;
 
@@ -20,22 +19,16 @@ public sealed class SpaceInviteTargetReaderIntegrationTests
     private const string UpdateSpaceSql = "UPDATE spaces SET owner_user_id = 42, status = 'ARCHIVED' WHERE id = 7";
     private static readonly Guid PublicId = Guid.CreateVersion7();
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
     private NpgsqlConnection? writer;
     private ServiceProvider? provider;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase("cloudsharp_invite_target_tests")
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync("cloudsharp_invite_target_tests");
 
-        writer = new NpgsqlConnection(postgres.GetConnectionString());
+        writer = new NpgsqlConnection(postgres.ConnectionString);
         await writer.OpenAsync();
         await writer.ExecuteAsync("""
             CREATE TYPE space_status_t AS ENUM ('ACTIVE', 'ARCHIVED', 'DELETING', 'DELETED');
@@ -51,7 +44,7 @@ public sealed class SpaceInviteTargetReaderIntegrationTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PostgreSql"] = postgres.GetConnectionString(),
+                ["ConnectionStrings:PostgreSql"] = postgres.ConnectionString,
             })
             .Build();
         provider = new ServiceCollection()
@@ -70,6 +63,7 @@ public sealed class SpaceInviteTargetReaderIntegrationTests
     [OneTimeTearDown]
     public async Task OneTimeTearDown()
     {
+        await using var database = postgres;
         if (provider is not null)
         {
             await provider.DisposeAsync();
@@ -78,11 +72,6 @@ public sealed class SpaceInviteTargetReaderIntegrationTests
         if (writer is not null)
         {
             await writer.DisposeAsync();
-        }
-
-        if (postgres is not null)
-        {
-            await postgres.DisposeAsync();
         }
     }
 

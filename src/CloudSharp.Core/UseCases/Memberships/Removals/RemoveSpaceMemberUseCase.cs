@@ -107,7 +107,7 @@ public sealed class RemoveSpaceMemberUseCase : IUseCase<RemoveSpaceMemberCommand
         }
 
         var observedVersion = membership.Version;
-        var removal = membership.Remove(Clock.UtcNow);
+        var removal = membership.Remove(Clock.UtcNow, space.PublicId);
         if (removal.IsFailed)
         {
             return Result.Fail<RemoveSpaceMemberResultDto>(removal.Errors);

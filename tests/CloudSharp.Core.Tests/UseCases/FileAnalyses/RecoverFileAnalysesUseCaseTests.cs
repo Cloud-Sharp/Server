@@ -1,7 +1,9 @@
+using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.Files;
-using CloudSharp.Core.UseCases.FileAnalyses.Planning;
+using CloudSharp.Core.Domain.Workers;
+using CloudSharp.Core.Messaging;
 using CloudSharp.Core.UseCases.FileAnalyses.Recoveries;
 using NUnit.Framework;
 using ContentFile = CloudSharp.Core.Domain.Files.File;
@@ -159,7 +161,6 @@ public sealed class RecoverFileAnalysesUseCaseTests
             createdAt: new DateTimeOffset(2026, 12, 1, 11, 58, 0, TimeSpan.Zero));
         harness.SeedFile(file);
         harness.UnplannedFilePublicIds = [file.PublicId];
-        harness.Planner = harness.Plan;
 
         var result = await harness.Recover.ExecuteAsync(new RecoverFileAnalysesCommand());
 
@@ -189,8 +190,8 @@ public sealed class RecoverFileAnalysesUseCaseTests
         harness.PendingRecoveryCandidates = [first, second, third];
         harness.TimedOutRecoveryCandidates = [Processing(4, FileAnalysisType.Metadata, FileAnalysisTestData.Now.AddMinutes(-10))];
         harness.UnplannedFilePublicIds = [PublicId(450_101)];
-        harness.PlannedEventOutcomes.Enqueue(null);
-        harness.PlannedEventOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
+        harness.SaveOutcomes.Enqueue(null);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
 
         var result = await harness.Recover.ExecuteAsync(new RecoverFileAnalysesCommand());
 
@@ -200,10 +201,10 @@ public sealed class RecoverFileAnalysesUseCaseTests
         Assert.That(harness.PlannedEvents.Select(item => item.AnalysisPublicId), Does.Not.Contain(third.PublicId));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
-        Assert.That(harness.Saves, Has.Count.EqualTo(1));
+        Assert.That(harness.Saves, Has.Count.EqualTo(2));
         Assert.That(harness.TimedOutReads, Is.Empty);
         Assert.That(harness.UnplannedReads, Is.Empty);
-        Assert.That(harness.RecordingPlanner.FilePublicIds, Is.Empty);
+        Assert.That(harness.UnplannedReads, Is.Empty);
         Assert.That(harness.CommittedCalls, Does.Contain("analysis.event-planned"));
         Assert.That(harness.RolledBackCalls, Does.Contain("analysis.event-planned"));
     }
@@ -224,6 +225,72 @@ public sealed class RecoverFileAnalysesUseCaseTests
         Assert.That(harness.UnplannedReads, Has.Count.EqualTo(1));
         harness.AssertNoWrites();
         Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+    }
+
+    [TestCase(JobPublicationStatus.Processing, null, 0)]
+    [TestCase(JobPublicationStatus.Published, JobExecutionStatus.Processing, 0)]
+    [TestCase(JobPublicationStatus.Published, JobExecutionStatus.Dead, 0)]
+    [TestCase(JobPublicationStatus.Published, null, 3)]
+    public async Task ExecuteAsync_ShouldGateRedeliveryTimeoutAndPlanning(
+        JobPublicationStatus publication, JobExecutionStatus? status, int alertCount)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var now = FileAnalysisTestData.Now;
+        var pending = Pending(1, now.AddMinutes(-10));
+        var processing = Processing(2, FileAnalysisType.Metadata, now.AddMinutes(-10));
+        var file = FileAnalysisTestData.File(scanStatus: FileScanStatus.Skipped);
+        harness.SeedFile(file);
+        harness.PendingRecoveryCandidates = [pending];
+        harness.TimedOutRecoveryCandidates = [processing];
+        harness.UnplannedFilePublicIds = [file.PublicId];
+        harness.Deliveries.Snapshot = (type, id) => new(id, type, 1, "METADATA",
+            publication, now.AddMinutes(-2), now, status is null ? [] :
+                [new(type == "FileCreated" ? Consumers.FileAnalysis : Consumers.Metadata, status.Value, null)]);
+
+        var result = FileAnalysisTestData.Success(await harness.Recover.ExecuteAsync(new()));
+        Assert.That(result.RedeliveredCount + result.TimedOutCount + result.ReplannedFileCount, Is.Zero);
+        Assert.That(harness.Deliveries.Reads, Is.EqualTo(new[]
+        {
+            ("FileAnalysisPlanned", pending.PublicId), ("FileAnalysisPlanned", processing.PublicId),
+            ("FileCreated", file.PublicId),
+        }));
+        Assert.That(harness.Deliveries.Alerts, Has.Count.EqualTo(alertCount));
+        Assert.That(harness.AnalysisAdds, Is.Empty);
+        Assert.That(harness.AnalysisUpdates, Is.Empty);
+        Assert.That(harness.PlannedEvents, Is.Empty);
+        Assert.That(harness.Saves, Is.Empty);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldStopBeforeRedeliveryOnDeliveryReadFailure()
+    {
+        var harness = new FileAnalysisTestHarness();
+        harness.PendingRecoveryCandidates = [Pending(1, FileAnalysisTestData.Now.AddMinutes(-10))];
+        harness.Deliveries.Error = CommonError.DependencyUnavailable();
+        var result = await harness.Recover.ExecuteAsync(new());
+        Assert.That(result.Errors.Single(), Is.SameAs(harness.Deliveries.Error));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.TimedOutReads, Is.Empty);
+        Assert.That(harness.PlannedEvents, Is.Empty);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldContinuePastQuarantinedPage()
+    {
+        var harness = new FileAnalysisTestHarness
+        {
+            Settings = FileAnalysisTestData.Settings(maintenanceBatchSize: 1),
+        };
+        var now = FileAnalysisTestData.Now;
+        var blocked = Pending(1, now.AddMinutes(-10));
+        var ready = Pending(2, now.AddMinutes(-10));
+        harness.PendingRecoveryCandidates = [blocked, ready];
+        harness.Deliveries.Snapshot = (type, id) => id == blocked.PublicId
+            ? new(id, type, 1, "METADATA", JobPublicationStatus.Dead, null, now, []) : null;
+        var result = FileAnalysisTestData.Success(await harness.Recover.ExecuteAsync(new()));
+        Assert.That(result.RedeliveredCount, Is.EqualTo(1));
+        Assert.That(harness.PlannedEvents.Single().AnalysisPublicId, Is.EqualTo(ready.PublicId));
+        Assert.That(harness.PendingMaintenanceReads, Has.Count.EqualTo(2));
     }
 
     private static FileAnalysis Pending(int suffix, DateTimeOffset createdAt, int attempt = 0) =>

@@ -15,6 +15,7 @@ internal sealed class TagWriter(AppDbContext dbContext) : ITagWriter
         RequireActiveTransaction();
 
         dbContext.Tags.Add(TagEntity.FromDomain(tag));
+        dbContext.Events.Capture(tag);
         return Task.FromResult(Result.Ok());
     }
 
@@ -45,6 +46,7 @@ internal sealed class TagWriter(AppDbContext dbContext) : ITagWriter
         versionEntry.OriginalValue = expectedVersion;
         versionEntry.IsModified = true;
 
+        dbContext.Events.Capture(tag);
         return Task.FromResult(Result.Ok());
     }
 

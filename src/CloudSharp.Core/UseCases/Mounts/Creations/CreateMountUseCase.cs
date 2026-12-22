@@ -95,7 +95,7 @@ public sealed class CreateMountUseCase : IUseCase<CreateMountCommand, MountResul
             command.Name,
             command.Visibility,
             Clock.UtcNow,
-            overwritesResult.Value);
+            overwritesResult.Value, space.PublicId);
         if (creation.IsFailed)
         {
             return Result.Fail<MountResultDto>(creation.Errors);

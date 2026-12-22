@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -39,7 +38,6 @@ internal sealed class FileAnalysisManualRetryWorkflow(
     IMalwareScanPolicyReader scanPolicyReader,
     IFileAnalysisWriter analysisWriter,
     IFileWriter fileWriter,
-    IFileAnalysisEventWriter eventWriter,
     IFileAnalysisAuditWriter auditWriter,
     IUnitOfWork unitOfWork,
     ITransactionExecutor transactionExecutor,
@@ -202,16 +200,6 @@ internal sealed class FileAnalysisManualRetryWorkflow(
         if (added.IsFailed)
         {
             return added;
-        }
-
-        var planned = await eventWriter.AddPlannedAsync(
-            attempt.Analysis.PublicId,
-            attempt.Analysis.AnalysisType,
-            attempt.Now,
-            cancellationToken);
-        if (planned.IsFailed)
-        {
-            return planned;
         }
 
         var (spaceId, spacePublicId) = entryPoint.SelectAuditSpace(attempt.Target);

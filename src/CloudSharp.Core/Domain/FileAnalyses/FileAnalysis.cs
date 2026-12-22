@@ -1,3 +1,5 @@
+using CloudSharp.Core.Domain.Common.Event;
+using CloudSharp.Core.Domain.FileAnalyses.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using FluentResults;
@@ -6,13 +8,15 @@ using FluentValidation;
 namespace CloudSharp.Core.Domain.FileAnalyses;
 
 /// <summary>파일 분석 한 번의 실행과 그 결과를 관리한다.</summary>
-public sealed class FileAnalysis
+public sealed class FileAnalysis : AggregateRoot
 {
     private static readonly CreationValidator CreateValidator = new();
     private static readonly FileAnalysisResultValidator ResultValidator = new();
     private static readonly ErrorCodeValidator OutcomeCodeValidator = new();
 
     public long Id { get; private set; }
+    public ContentLocation Location { get; private init; }
+    public Guid FilePublicId { get; private init; }
     public Guid PublicId { get; private set; }
     public long FileId { get; private set; }
     public long SpaceId { get; private set; }
@@ -33,12 +37,22 @@ public sealed class FileAnalysis
 
     private FileAnalysis() { }
 
+    public static bool SupportsSchemaVersion(int schemaVersion) => schemaVersion == 1;
+
     public static Result<FileAnalysis> Create(
         long fileId, long spaceId, long mountId, FileAnalysisType analysisType, int schemaVersion,
-        DateTimeOffset now, int executionSequence = 1, string? provider = null, string? modelVersion = null)
+        DateTimeOffset now, int executionSequence = 1, string? provider = null, string? modelVersion = null,
+        DateTimeOffset? availableAt = null, ContentLocation location = default, Guid filePublicId = default)
     {
+        if (availableAt is { } due && (due.Offset != TimeSpan.Zero || due < now))
+        {
+            return Result.Fail<FileAnalysis>(InvalidState("Availability must be UTC and cannot precede creation."));
+        }
+
         var analysis = new FileAnalysis
         {
+            Location = location,
+            FilePublicId = filePublicId,
             FileId = fileId,
             SpaceId = spaceId,
             MountId = mountId,
@@ -58,6 +72,7 @@ public sealed class FileAnalysis
         }
 
         analysis.PublicId = Guid.CreateVersion7(now);
+        analysis.Raise(new FileAnalysisPlanned(analysis.PublicId, analysisType, availableAt ?? now, now));
         return Result.Ok(analysis);
     }
 
@@ -66,7 +81,8 @@ public sealed class FileAnalysis
         long id, Guid publicId, long fileId, long spaceId, long mountId, FileAnalysisType analysisType,
         FileAnalysisStatus status, int schemaVersion, string? provider, string? modelVersion, int executionSequence,
         Guid? jobId, string? resultJson, string? errorCode, int attempt, DateTimeOffset createdAt,
-        DateTimeOffset? startedAt, DateTimeOffset? completedAt)
+        DateTimeOffset? startedAt, DateTimeOffset? completedAt,
+        ContentLocation location = default, Guid filePublicId = default)
     {
         if (id < 0 || publicId.Version != 7 || publicId.Variant is < 8 or > 11
             || fileId <= 0 || spaceId <= 0 || mountId <= 0 || !Enum.IsDefined(analysisType)
@@ -92,6 +108,8 @@ public sealed class FileAnalysis
         {
             Id = id,
             PublicId = publicId,
+            Location = location,
+            FilePublicId = filePublicId,
             FileId = fileId,
             SpaceId = spaceId,
             MountId = mountId,
@@ -173,7 +191,7 @@ public sealed class FileAnalysis
     }
 
     /// <summary>시도 횟수를 이어받는 새 실행을 계획한다. 기존 실행의 상태와 결과는 보존한다.</summary>
-    public Result<FileAnalysis> ScheduleRetry(DateTimeOffset now)
+    public Result<FileAnalysis> ScheduleRetry(DateTimeOffset now, DateTimeOffset? availableAt = null)
     {
         if (Status is not (FileAnalysisStatus.Partial or FileAnalysisStatus.Failed) || ErrorCode == ErrorCodes.FileAnalysis.ScanDisabled
             || !IsValidTransitionTime(now) || now < CompletedAt)
@@ -186,7 +204,8 @@ public sealed class FileAnalysis
             return Result.Fail<FileAnalysis>(RetryExhausted());
         }
 
-        return Create(FileId, SpaceId, MountId, AnalysisType, SchemaVersion, now, ExecutionSequence + 1, Provider, ModelVersion)
+        return Create(FileId, SpaceId, MountId, AnalysisType, SchemaVersion, now, ExecutionSequence + 1, Provider, ModelVersion,
+            availableAt, Location, FilePublicId)
             .Map(retry =>
             {
                 retry.Attempt = Attempt;
@@ -226,6 +245,16 @@ public sealed class FileAnalysis
         ResultJson = resultJson;
         ErrorCode = errorCode;
         CompletedAt = now;
+        Raise(status switch
+        {
+            FileAnalysisStatus.Completed => new FileAnalysisCompleted(
+                PublicId, Location.SpacePublicId, Location.MountPublicId, FilePublicId, AnalysisType, now),
+            FileAnalysisStatus.Partial => new FileAnalysisPartiallyCompleted(
+                PublicId, Location.SpacePublicId, Location.MountPublicId, FilePublicId, AnalysisType, errorCode!, now),
+            FileAnalysisStatus.Failed => new FileAnalysisFailed(
+                PublicId, Location.SpacePublicId, Location.MountPublicId, FilePublicId, AnalysisType, errorCode!, now),
+            _ => throw new InvalidOperationException()
+        });
     }
 
     private bool CanFinish(DateTimeOffset now) => Status == FileAnalysisStatus.Processing && IsValidTransitionTime(now);
@@ -246,7 +275,7 @@ public sealed class FileAnalysis
             RuleFor(analysis => analysis.SpaceId).GreaterThan(0).WithErrorCode(ErrorCodes.Content.InvalidReference);
             RuleFor(analysis => analysis.MountId).GreaterThan(0).WithErrorCode(ErrorCodes.Content.InvalidReference);
             RuleFor(analysis => analysis.AnalysisType).IsInEnum().WithErrorCode(ErrorCodes.FileAnalysis.InvalidState);
-            RuleFor(analysis => analysis.SchemaVersion).Must(FileAnalysisResultValidator.SupportsVersion)
+            RuleFor(analysis => analysis.SchemaVersion).Must(SupportsSchemaVersion)
                 .WithErrorCode(ErrorCodes.FileAnalysis.SchemaInvalid).WithMessage("The analysis result schema version is unsupported.");
             RuleFor(analysis => analysis.ExecutionSequence).GreaterThan(0).WithErrorCode(ErrorCodes.FileAnalysis.InvalidState);
             RuleFor(analysis => analysis.Provider).MaximumLength(100).WithErrorCode(ErrorCodes.FileAnalysis.InvalidState);

@@ -1,7 +1,17 @@
-# Auth API Docker Integration Tests
+# API Docker Integration Tests
 
-현재 구현된 Auth·내 계정 API 4개를 실제 PostgreSQL, Redis, ASP.NET Core HTTP pipeline으로 검증한다.
-이 문서는 2026-10-21 실행 결과와 테스트 기반 구성을 기록한다.
+## SSE와 알림
+
+[EventStreamEndpointTests](Realtime/EventStreamEndpointTests.cs)는 별도 PostgreSQL·Redis 환경에서 `GET /api/v2/events/stream`과 `notification` 그룹을 검증한다. 입력은 공개 매퍼를 거쳐 Redis에 넣으며, 아직 연결되지 않은 업무별 Outbox 적재와 Relay는 검증 범위에서 제외한다.
+
+- 세션 인증, 활성 멤버의 Mount 갱신, 접근이 사라진 당사자의 갱신과 식별자 노출 범위
+- Redis 재시작 후 같은 SSE 연결의 후속 신호, 기준점 유실 시 `realtime.reset`
+- 사용자별 알림 전송·보충, 다른 사용자의 커서 거절, 관리자 알림과 중복 수신
+- 미지원 버전 격리와 중복 수신 시 실행 이력·DLQ·ACK 확인
+
+## Auth와 내 계정
+
+아래에는 2026-10-21 기준 Auth·내 계정 API 4개의 검증 범위와 테스트 기반을 기록한다.
 
 ## 범위
 

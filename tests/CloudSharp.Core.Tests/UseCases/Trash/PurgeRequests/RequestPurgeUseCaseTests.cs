@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -42,7 +42,7 @@ public class RequestPurgeUseCaseTests
         Assert.That(update.Entry.PurgedAt, Is.Null);
         Assert.That(update.ExpectedVersion, Is.EqualTo(file.File.Version));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationRequested, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationRequested), operation.PublicId) }));
         Assert.That(harness.Effects.Audits,
             Is.EqualTo(new[] { (operation.PublicId, (long?)harness.Context.Space.UserId, (string?)null) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (1, 0, 1, 1, 1) }));

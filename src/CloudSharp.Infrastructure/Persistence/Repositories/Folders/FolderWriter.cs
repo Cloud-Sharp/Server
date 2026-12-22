@@ -15,6 +15,7 @@ internal sealed class FolderWriter(AppDbContext dbContext) : IFolderWriter
         RequireActiveTransaction();
 
         dbContext.Folders.Add(FolderEntity.FromDomain(folder));
+        dbContext.Events.Capture(folder);
         return Task.FromResult(Result.Ok());
     }
 
@@ -48,6 +49,7 @@ internal sealed class FolderWriter(AppDbContext dbContext) : IFolderWriter
         versionEntry.OriginalValue = expectedVersion;
         versionEntry.IsModified = true;
 
+        dbContext.Events.Capture(folder);
         return Task.FromResult(Result.Ok());
     }
 

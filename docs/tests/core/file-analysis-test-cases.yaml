@@ -74,10 +74,11 @@ use_cases:
     source: docs/use-cases/file-analysis-use-cases.md
     cases:
       - id: FA-02-01
-        given: AnalysisPublicId 또는 JobId가 Guid.Empty, UUIDv4 또는 RFC variant가 아닌 UUIDv7이다.
+        given: AnalysisPublicId 또는 JobId가 Guid.Empty, UUIDv4 또는 RFC variant가 아닌 UUIDv7이거나, AnalysisType이 정의되지 않은 값이다.
         when: 각 필드의 잘못된 값으로 ExecuteFileAnalysisCommand를 실행한다.
         then:
           - ErrorCode=CONTENT_INVALID_REFERENCE와 해당 PropertyName인 AnalysisPublicId 또는 JobId를 반환한다.
+          - AnalysisType은 ErrorCode=JOB_SCHEMA_UNSUPPORTED, PropertyName=AnalysisType이다.
           - IFileAnalysisReader, ITransactionExecutor와 유형별 처리 포트 호출은 0회다.
       - id: FA-02-02
         given: IFileAnalysisReader가 요청한 실행 PublicId에 대해 null을 반환한다.
@@ -172,7 +173,7 @@ use_cases:
           - 실행의 완료 결과와 FileAnalysisCompleted는 기록하고 파일 포인터·버전·UpdatedAt을 보존한다. 태그 또는 새 THUMBNAIL 등록은 0건이다.
       - id: FA-02-15
         given: 정상 판별 뒤 반영 시점에 파일이 PURGING·PURGED이거나 Space가 DELETING·DELETED로 바뀌었다.
-        when: METADATA 결과를 기록한다.
+        when: METADATA 결과를 저장하는 트랜잭션에서 파일 항목과 Space를 잠근 뒤 최신 상태를 읽는다.
         then:
           - METADATA 실행을 COMPLETED로, 부분 결과면 PARTIAL로 기록하고 해당 분석 이벤트와 함께 커밋한다. 성공 결과의 Status는 기록한 상태다.
           - 최신 파일·Space 상태를 적용해 포인터 전진, 자동 태그, 새 THUMBNAIL 등록은 0회다.
@@ -184,7 +185,7 @@ use_cases:
           - 파일 버전·UpdatedAt 및 이전 분석의 자산을 보존한다. 자산 key와 파일 내용이 분석 이벤트 payload에 포함된 건수는 0건이다.
       - id: FA-02-17
         given: THUMBNAIL 자산을 만든 뒤 최신 파일이 PURGING·PURGED이거나 Space가 DELETING·DELETED가 된다.
-        when: 썸네일 결과를 반영하려 한다.
+        when: 썸네일 결과를 저장하는 트랜잭션에서 파일 항목과 Space를 잠근 뒤 최신 상태를 읽는다.
         then:
           - 실행을 FAILED와 ANALYSIS_TARGET_UNAVAILABLE로 FileAnalysisFailed와 함께 저장·커밋하고 포인터·파일 변경 등록은 0회다.
           - 커밋 뒤 이번 실행의 자산만 삭제 요청한다. 삭제 실패 시에도 커밋한 실행 결과는 보존한다.
@@ -239,10 +240,10 @@ use_cases:
           - 충돌한 반영 트랜잭션은 롤백한다. 같은 결과로 반영만 재시도하며 처리 포트 호출은 1회다.
           - 최신 버전을 원본으로 등록하고 중간에 커밋된 이름·태그 변경을 보존한다. 반영 커밋은 1회다.
       - id: FA-02-24
-        given: METADATA 완료와 자동 태그 변경을 등록한 뒤 분석 이벤트 등록에서 DEPENDENCY_UNAVAILABLE이 반환된다.
+        given: METADATA 완료와 자동 태그 변경을 등록한 뒤 Outbox와 함께 저장할 때 DEPENDENCY_UNAVAILABLE이 반환된다.
         when: 결과를 기록한다.
         then:
-          - DEPENDENCY_UNAVAILABLE을 반환한다. 해당 반영 트랜잭션의 후속 저장·커밋은 0회다.
+          - DEPENDENCY_UNAVAILABLE을 반환한다. 결과 반영 트랜잭션의 저장 시도는 1회이고 커밋은 0회다.
           - 완료, 포인터, 태그, 새 계획과 이벤트의 등록분을 함께 롤백한다. 앞서 커밋한 점유는 보존한다.
       - id: FA-02-25
         given: >-
@@ -349,6 +350,11 @@ use_cases:
         then:
           - 충돌한 반영 트랜잭션을 롤백하고 같은 판별 결과로 반영만 다시 시도한다. 처리 포트 호출은 1회다.
           - 재시도는 이미 붙은 연결을 보고 연결 추가, FileTagsChanged와 파일 변경 없이 분석 완료와 포인터를 커밋한다.
+      - id: FA-02-38
+        given: 저장된 실행은 MALWARE_SCAN이고 상태는 PENDING, 같은 JobId의 PROCESSING, COMPLETED 중 하나다.
+        when: AnalysisType=METADATA로 실행한다.
+        then:
+          - ErrorCode=JOB_SCHEMA_UNSUPPORTED인 실패를 반환한다. 저장된 실행을 한 번 읽는 것 외에 트랜잭션, 점유, 처리 포트와 저장 호출은 0회다.
 
   - id: FA-03
     entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync
@@ -581,10 +587,10 @@ use_cases:
           - ANALYSIS_INVALID_STATE를 반환한다. 파일 재검사 전이·새 실행·이벤트·감사를 함께 롤백한다.
           - 파일 버전 충돌 전용 재시도와 해당 요청의 커밋은 0회다.
       - id: FA-06-11
-        given: 재검사의 파일과 새 실행을 등록한 뒤 FileAnalysisPlanned 등록에서 DEPENDENCY_UNAVAILABLE이 반환된다.
+        given: 재검사 파일과 새 실행을 등록한 뒤 FileAnalysisPlanned와 함께 저장할 때 DEPENDENCY_UNAVAILABLE이 반환된다.
         when: 검사 재시도를 요청한다.
         then:
-          - DEPENDENCY_UNAVAILABLE을 반환하고 이번 등록분을 롤백한다. 해당 트랜잭션에서 후속 저장과 커밋은 0회다.
+          - 저장을 한 번 시도하고 DEPENDENCY_UNAVAILABLE을 반환한다. 이번 등록분을 롤백하며 커밋은 0회다.
 
   - id: FA-07
     entrypoint: ListAdminFailedFileAnalysesUseCase.ExecuteAsync

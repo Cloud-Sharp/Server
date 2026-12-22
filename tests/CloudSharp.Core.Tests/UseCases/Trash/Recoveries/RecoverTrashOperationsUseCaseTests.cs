@@ -1,7 +1,11 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
+using CloudSharp.Core.Abstractions.Persistence.Workers;
+using CloudSharp.Core.Domain.Workers;
+using CloudSharp.Core.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.TrashOperations;
+using CloudSharp.Core.Tests.UseCases.Workers;
 using CloudSharp.Core.UseCases.Trash.Recoveries;
 using FluentResults;
 using NUnit.Framework;
@@ -56,9 +60,9 @@ public class RecoverTrashOperationsUseCaseTests
         Assert.That(update.Change.LastErrorCode, Is.EqualTo(due.LastErrorCode));
         Assert.That(harness.Effects.Events, Is.EquivalentTo(new[]
         {
-            (TrashOperationEventKind.TrashOperationRequested, due.PublicId),
-            (TrashOperationEventKind.TrashOperationRequested, expired.PublicId),
-            (TrashOperationEventKind.TrashOperationRequested, delayed.PublicId),
+            (typeof(TrashOperationRequested), due.PublicId),
+            (typeof(TrashOperationRequested), expired.PublicId),
+            (typeof(TrashOperationRequested), delayed.PublicId),
         }));
         Assert.That(harness.UpdatedEntryIds, Is.Empty);
         Assert.That(harness.Transaction.RollbackCount, Is.Zero);
@@ -85,12 +89,56 @@ public class RecoverTrashOperationsUseCaseTests
         Assert.That(harness.UnitOfWork.SaveChangesCallCount, Is.Zero);
     }
 
+    [TestCase(JobPublicationStatus.Pending, null, 0)]
+    [TestCase(JobPublicationStatus.Dead, null, 0)]
+    [TestCase(JobPublicationStatus.Published, JobExecutionStatus.Dead, 0)]
+    [TestCase(JobPublicationStatus.Published, JobExecutionStatus.Failed, 0)]
+    [TestCase(JobPublicationStatus.Published, JobExecutionStatus.Processing, 0)]
+    [TestCase(JobPublicationStatus.Published, null, 1)]
+    public async Task ExecuteAsync_ShouldPreserveUnresolvedDelivery(
+        JobPublicationStatus publication, JobExecutionStatus? status, int alertCount)
+    {
+        var harness = new TrashWriteHarness();
+        var candidate = TrashTestData.Operation(TrashTestData.Target(Snapshot(101)), 101,
+            status: TrashOperationStatus.Failed) with { LastErrorCode = ErrorCodes.Trash.StorageDeleteFailed };
+        var reader = new MaintenanceReader(candidate);
+        reader.Deliveries.Snapshot = (type, _) => new(PublicId(800), type, 1, null, publication,
+            Now.AddMinutes(-2), Now, status is null ? [] : [new(Consumers.Trash, status.Value, null)]);
+
+        var result = await UseCase(harness, reader).ExecuteAsync(new());
+
+        Assert.That(result.IsSuccess, Is.True);
+        Assert.That(reader.Deliveries.Reads, Is.EqualTo(new[] { ("TrashOperationRequested", candidate.PublicId) }));
+        Assert.That(reader.Deliveries.Alerts, Has.Count.EqualTo(alertCount));
+        Assert.That(harness.Operations.Updates, Is.Empty);
+        Assert.That(harness.Effects.Events, Is.Empty);
+        Assert.That(harness.UnitOfWork.SaveChangesCallCount, Is.Zero);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRollBackOnDeliveryReadFailure()
+    {
+        var harness = new TrashWriteHarness();
+        var reader = new MaintenanceReader(TrashTestData.Operation(TrashTestData.Target(Snapshot(101)), 101));
+        reader.Deliveries.Error = CommonError.DependencyUnavailable();
+        var result = await UseCase(harness, reader).ExecuteAsync(new());
+        Assert.That(result.Errors.Single(), Is.SameAs(reader.Deliveries.Error));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.Effects.Events, Is.Empty);
+    }
+
     private static RecoverTrashOperationsUseCase UseCase(TrashWriteHarness harness, MaintenanceReader reader) =>
-        new(reader, harness.Operations, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock);
+        new(reader, harness.Operations, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock,
+            reader.Deliveries.Guard, new TrashRecoverySettings());
 
     private sealed class MaintenanceReader(params TrashOperationSnapshot[] due) : ITrashMaintenanceReader
     {
         public List<DateTimeOffset> ReadTimes { get; } = [];
+        public RecordingDeliveries Deliveries { get; } = new();
+
+        public Task<Result<TrashOperationSnapshot?>> ReadForUpdateAsync(
+            Guid operationPublicId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Ok(due.SingleOrDefault(x => x.PublicId == operationPublicId)));
 
         public Task<Result<IReadOnlyList<TrashOperationSnapshot>>> ReadDueAsync(
             DateTimeOffset now, CancellationToken cancellationToken = default)

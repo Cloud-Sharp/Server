@@ -4,8 +4,8 @@ namespace CloudSharp.Core.UseCases.FileAnalyses;
 
 public sealed record FileAnalysisExecutorSettings(
     int SchemaVersion,
-    string Provider,
-    string ModelVersion,
+    string? Provider,
+    string? ModelVersion,
     int MaxAttempts,
     TimeSpan Timeout);
 

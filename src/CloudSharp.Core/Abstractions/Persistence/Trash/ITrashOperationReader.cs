@@ -32,8 +32,8 @@ public interface ITrashOperationReader
         TrashOperationSnapshot operation, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 지정 작업보다 나중에 만들어졌고 루트가 지정 작업의 루트를 트리 안에 품는 PENDING 작업을 읽는다.
-    /// 앞선 작업이 끝나는 트랜잭션에서 기다리던 작업을 다시 전달할 때 쓴다.
+    /// 지정 작업보다 나중에 만들어졌고 루트가 지정 작업의 루트를 트리 안에 품는 PENDING 작업을
+    /// 현재 트랜잭션에서 ID 순으로 잠그고 읽는다. 호출자는 잠금 후 각 작업의 전달 상태를 다시 확인한다.
     /// </summary>
     Task<Result<IReadOnlyList<TrashOperationSnapshot>>> ReadWaitingOnAsync(
         TrashOperationSnapshot operation, CancellationToken cancellationToken = default);

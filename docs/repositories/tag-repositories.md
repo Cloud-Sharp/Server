@@ -2,7 +2,7 @@
 
 Tag 유즈케이스(TG-01~08)에 필요한 PostgreSQL 저장소 계약이다. Tag 목록·조회와 잠금 조회, 이름 점유 확인, Tag 변경 등록, 파일 연결의 조회·변경과 일괄 제거·이동, 자동 태그(TG-08)가 붙일 Tag 조회를 다룬다. 파일 응답의 태그 표시(RP-38)와 검색의 태그 조건(RP-47)도 같은 테이블을 읽지만, 각각 [File Repository](file-repositories.md#저장소-계약)와 [Content Repository](content-repositories.md#저장소-계약)에 있다. [Tag 유즈케이스](../use-cases/tag-use-cases.md#core-구현-계약) · [Tag 테이블](../../.llm/database/content.md#tags) · [공통 Repository 계약](persistence-repositories.md#공통-계약)
 
-Core 포트와 TG-01~07 유즈케이스는 있고, 유즈케이스는 API DI에 등록되어 있다. `tags`·`file_tags`의 EF 매핑과 `tag_status_t` enum 매핑도 있다. RP-48~57의 reader·writer를 Infrastructure에 구현했고 `AddPostgreSqlPersistence`에 scoped로 등록했으므로 TG-01~07이 사용할 수 있다. RP-38도 삭제되지 않은 연결의 `ACTIVE` Tag projection을 구현했다. TG-08은 FA-02 안의 단계라서 구현한 RP-53~55 writer를 FileAnalysis 저장소·Outbox와 함께 연결한다. Tag endpoint와 기존 DB용 migration도 남아 있다. [Repository 구현 규칙](../../src/CloudSharp.Infrastructure/Persistence/Repositories/README.md#contracts)
+Core 포트와 TG-01~07 유즈케이스는 있고, 유즈케이스는 API DI에 등록되어 있다. `tags`·`file_tags`의 EF 매핑과 `tag_status_t` enum 매핑도 있다. RP-48~57의 reader·writer를 Infrastructure에 구현했고 `AddPostgreSqlPersistence`에 scoped로 등록했으므로 TG-01~07이 사용할 수 있다. RP-38도 삭제되지 않은 연결의 `ACTIVE` Tag projection을 구현했다. TG-08은 FA-02 안의 단계라서 구현한 RP-53~55 writer를 FileAnalysis 저장소·Outbox와 함께 연결한다. Tag endpoint도 남아 있다. [Repository 구현 규칙](../../src/CloudSharp.Infrastructure/Persistence/Repositories/README.md#contracts)
 
 ## 유즈케이스별 포트
 
@@ -22,7 +22,7 @@ Core 포트와 TG-01~07 유즈케이스는 있고, 유즈케이스는 API DI에 
 - TG-02는 Tag가 없거나, 다른 Space의 Tag거나, `DELETED`이면 404다.
 - TG-03~06은 RP-08로 다시 읽은 Space가 `ARCHIVED`이면 409 `SPACE_ARCHIVED`, `ACTIVE`가 아니면 404로 끝나고 Tag 포트를 부르지 않는다. TG-04~06은 RP-50의 Tag가 없거나 `DELETED`이면 404, 버전이 `If-Match`와 다르면 412다.
 - TG-07은 범위 확인(409·404), 파일(404), 파일 버전(412), 파일과 조상의 상태(409), 요청한 Tag(404) 순서로 끝날 수 있다. 연결 집합이 같으면 저장하지 않고 RP-38만 읽어 응답한다.
-- TG-08은 키 Tag가 `DELETED`이거나, 같은 이름의 Tag에 다른 그룹의 키가 있거나, 파일에 이미 그 연결이 있으면 바꾸지 않고 끝난다. `TagCreated`·`FileTagsChanged`는 Outbox writer가 기록하고, 마지막 저장은 FA-02가 한다.
+- TG-08은 키 Tag가 `DELETED`이거나, 같은 이름의 Tag에 다른 그룹의 키가 있거나, 파일에 이미 그 연결이 있으면 바꾸지 않고 끝난다. `TagCreated`는 Tag 등록 시, `FileTagsChanged`는 파일 변경 등록 시 수집한다. [중간 저장과 마지막 저장](../adr/outbox-worker.md#두-번-저장하는-예)이 모두 FA-02의 한 트랜잭션에 속한다.
 
 RP-08·12·29·31·36·37·38은 다른 문서의 계약을 그대로 쓴다. TG-08의 파일은 FA-02가 RP-39의 내부 ID 조회로 읽어 넘긴다. [이 문서 밖의 포트](#이-문서-밖의-포트)
 
@@ -92,7 +92,6 @@ Tag 유즈케이스가 쓰지만 다른 문서나 후속 구현이 계약을 정
 | RP-36 `IFileReader`, RP-37 `IFileWriter` | TG-07(파일 조회와 버전), TG-08(RP-37) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
 | RP-38 `IFileAnnotationReader` | TG-07(응답의 `tags`) | [File Repository](file-repositories.md#저장소-계약) | 태그 projection 구현 · 분석 projection 후속 |
 | RP-39 `IFileAccessReader` | TG-08(FA-02가 내부 ID로 파일과 Space·Mount 상태를 읽음) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
-| `ITagCreatedEventWriter`, `IFileTagsChangedEventWriter` | TG-08. TG-03~07의 이벤트도 Outbox를 구현할 때 더한다 | Outbox(P1-07) | 구현 없음 |
 | Space·Mount 인가 서비스(RP-12, RP-23·12) | TG-01~06은 [Space 인가 필터](../../src/CloudSharp.Api/Endpoints/Spaces/SpaceAuthorizationFilter.cs), TG-07은 [Mount 인가 필터](../../src/CloudSharp.Api/Endpoints/Mounts/MountAuthorizationFilter.cs)가 유즈케이스 전에 호출 | [Space Repository](space-repositories.md#저장소-계약) · [Mount Repository](mount-repositories.md#저장-선행-조건과-트랜잭션) | 구현 · endpoint와 함께 연결 |
 | 멱등 저장소 `IIdempotencyStore` | TG-03(endpoint 필터) | [Idempotency-Key 사용법](../../src/CloudSharp.Api/README.md#idempotency-key) | 구현 |
 
@@ -108,12 +107,12 @@ Tag 유즈케이스와 `.llm` 설계가 정하지 않았거나, SQL 측정으로
 | 2 | `CREATED_AT` 목록 인덱스 | `tags`에 `idx_tags_space_status_created` `(space_id, status, created_at, public_id)`를 더한다. 기본 정렬이라 대부분의 첫 페이지가 이 순서다. `created_at`은 바뀌지 않고 Tag 쓰기는 드물어서 쓰기 비용이 작다. 이름 정렬은 별도 인덱스 없이 `ux_tags_space_name`을 쓴다(기본값 5). | 인덱스 없이 Space의 `ACTIVE` Tag를 모두 읽어 정렬한다. Tag가 적은 동안은 충분하지만, Space당 Tag 수에는 상한이 없다. |
 | 3 | 연결 이동 방식 | 한 `UPDATE`의 `CASE`로 겹치는 원본 연결은 `tag_id`를 유지하고 `deleted_at`을 기록하며, 나머지 원본 연결의 `tag_id`만 대상으로 바꾼다. 행과 생성자·시각이 그대로 남는다. | 원본 연결을 모두 제거하고 대상 연결을 새로 넣으며 생성자와 시각을 복사한다. 옮긴 수만큼 제거된 행이 더 쌓인다. |
 | 4 | 목록 cursor 조건 | 정렬 값과 PublicId를 행 값으로 비교한다. `CREATED_AT` 내림차순이면 `(created_at, public_id) < (@t, @id)`다. EF에서는 Npgsql의 `EF.Functions.LessThan`·`GreaterThan`에 `ValueTuple.Create(...)` 두 개를 넘긴다. PostgreSQL이 이 조건을 인덱스 범위 조건으로 써서 경계부터 한 페이지만 읽는다. Tag 2만 개인 Space의 중간·깊은 페이지가 1,179~8,788 버퍼에서 18~107 버퍼가 되었다. [Tag 포트 SQL 벤치마크](../../benchmarks/sql/README.md#tag-포트) | (a) `a < x OR (a = x AND b < y)`로 펼친다. 인덱스 범위 조건이 되지 못해 Index Cond가 `space_id`·`status`에 그치고, cursor 앞의 행을 모두 heap에서 읽어 필터로 버린다. (b) (a)에 `a <= x`를 중복해서 더한다. 범위는 생기지만 플래너가 Bitmap 스캔 뒤 정렬을 고를 수 있다(깊은 페이지 118 버퍼). |
-| 5 | `NAME` 목록 인덱스 | 활성 이름 부분 유일 인덱스 `ux_tags_space_name`을 쓰고, `idx_tags_space_status_name` `(space_id, status, normalized_name)`은 두지 않는다. `NAME` 목록과 RP-52·57의 이름 조회가 모두 `status = 'ACTIVE'`를 리터럴로 걸러 플래너가 부분 인덱스를 고른다. 이미 만든 DB에서는 [인덱스 제거 SQL](../../ops/migrations/drop_tag_status_name_index.sql)로 지운다. | 인덱스를 남긴다. 지워도 어떤 reader의 계획과 버퍼도 바뀌지 않았고, Tag 생성·이름 변경·삭제마다 갱신되며 Tag 12만 행에서 7.8 MB를 차지한다. |
+| 5 | `NAME` 목록 인덱스 | 활성 이름 부분 유일 인덱스 `ux_tags_space_name`을 쓰고, `idx_tags_space_status_name` `(space_id, status, normalized_name)`은 두지 않는다. `NAME` 목록과 RP-52·57의 이름 조회가 모두 `status = 'ACTIVE'`를 리터럴로 걸러 플래너가 부분 인덱스를 고른다. | 인덱스를 남긴다. 지워도 어떤 reader의 계획과 버퍼도 바뀌지 않았고, Tag 생성·이름 변경·삭제마다 갱신되며 Tag 12만 행에서 7.8 MB를 차지한다. |
 
 ## 선행 변경
 
 - **저장 오류 변환(반영함).** Tag 유즈케이스가 정한 세 유일성 위반의 변환을 [EfCoreUnitOfWork](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreUnitOfWork.cs)와 [저장 오류 변환](../../src/CloudSharp.Infrastructure/Persistence/Transactions/README.md#저장-오류-변환) 표에 반영했다. 오류 코드는 Core에 이미 있다. [Tag 선행 변경](../use-cases/tag-use-cases.md#선행-변경)
-- **스키마.** `tags`·`file_tags`의 EF 엔티티·Configuration과 `tag_status_t` 매핑은 있다. 기본값 2의 `idx_tags_space_status_created`를 [TagConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/TagConfiguration.cs)과 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)에 반영했다. 기본값 5대로 `idx_tags_space_status_name`을 TagConfiguration에서 뺐고, 그 인덱스가 있는 DB용 [제거 SQL](../../ops/migrations/drop_tag_status_name_index.sql)을 더했다. 두 테이블 자체를 만드는 migration은 남아 있다. [목록 SQL 벤치마크](../../benchmarks/sql/README.md#목록-인덱스)
+- **스키마.** `tags`·`file_tags`의 EF 엔티티·Configuration과 `tag_status_t` 매핑은 있다. 기본값 2의 `idx_tags_space_status_created`를 [TagConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/TagConfiguration.cs)에 반영했고, 기본값 5대로 `idx_tags_space_status_name`은 뺐다. [목록 SQL 벤치마크](../../benchmarks/sql/README.md#목록-인덱스)
 - **태그 표시(반영함).** TG-07은 저장한 뒤 RP-38로 응답의 태그를 읽는다. RP-38은 요청한 파일의 삭제되지 않은 연결을 `ACTIVE` Tag와 한 번의 조회로 조인하며, 같은 트랜잭션에서 저장하고 아직 커밋하지 않은 연결도 읽는다. 분석 projection은 후속 작업이다. [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)
 - **등록(반영함).** RP-48~57 reader·writer를 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록했다. RP-08·12·29·31·36~39, Unit of Work, 실행기, `IClock`도 등록되어 있다. 유즈케이스별 Tag 포트 등록 상태와 더 필요한 포트는 다음과 같다.
   - TG-01: RP-48(등록함)
@@ -122,7 +121,7 @@ Tag 유즈케이스와 `.llm` 설계가 정하지 않았거나, SQL 측정으로
   - TG-04: `ITagReader`·RP-52·53(등록함)
   - TG-05·06: `ITagReader`·RP-53·`IFileTagWriter`(등록함)
   - TG-07: `ITagReader`·RP-54·`IFileTagWriter`(등록함)과 RP-38의 태그 projection(구현함)
-  - TG-08: RP-57·RP-53~55(등록함). FA-02의 FileAnalysis 저장소·Outbox writer와 함께 연결한다(P3-09).
+  - TG-08: RP-57·RP-53~55(등록함). FA-02의 FileAnalysis 저장소와 공통 Outbox 수집기에 연결한다(P3-09).
 - **설계 문서(반영함).** 기본값 2·3·5를 [콘텐츠 테이블](../../.llm/database/content.md#tags)의 `tags` 인덱스와 `file_tags` 병합 설명에 반영했고, 기본값 4의 cursor 조건도 `tags` 인덱스 설명에 적었다. [Tag 유즈케이스](../use-cases/tag-use-cases.md#선행-변경)의 스키마 항목과 병합의 연결 이동에도 반영했다.
 
 ## 정할 것

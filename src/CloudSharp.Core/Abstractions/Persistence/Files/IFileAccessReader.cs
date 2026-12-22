@@ -20,4 +20,8 @@ public interface IFileAccessReader
 
     Task<Result<FileAccessReadSnapshot?>> FindByIdAsync(
         long fileId, CancellationToken cancellationToken = default);
+
+    /// <summary>현재 트랜잭션에서 파일의 수명 주기와 Space 상태가 바뀌지 않도록 잠근 뒤 최신 값을 읽는다.</summary>
+    Task<Result<FileAccessReadSnapshot?>> FindByIdForUpdateAsync(
+        long fileId, CancellationToken cancellationToken = default);
 }

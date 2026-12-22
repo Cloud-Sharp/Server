@@ -25,6 +25,7 @@ internal sealed class MountCreationWriter(AppDbContext dbContext) : IMountCreati
             dbContext.MountUserGrants.Add(MountUserGrantEntity.FromDomain(entity, overwrite));
         }
 
+        dbContext.Events.Capture(mount);
         return Task.FromResult(Result.Ok());
     }
 }

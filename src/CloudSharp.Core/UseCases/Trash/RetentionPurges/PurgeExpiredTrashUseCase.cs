@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
@@ -28,7 +27,6 @@ public sealed class PurgeExpiredTrashUseCase : IUseCase<PurgeExpiredTrashCommand
     private ITrashOperationWriter OperationWriter { get; } = null!;
     private IFolderWriter FolderWriter { get; } = null!;
     private IFileWriter FileWriter { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
     private ITrashOperationAuditWriter AuditWriter { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
@@ -48,7 +46,6 @@ public sealed class PurgeExpiredTrashUseCase : IUseCase<PurgeExpiredTrashCommand
         ITrashOperationWriter operationWriter,
         IFolderWriter folderWriter,
         IFileWriter fileWriter,
-        ITrashOperationEventWriter eventWriter,
         ITrashOperationAuditWriter auditWriter,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
@@ -65,7 +62,6 @@ public sealed class PurgeExpiredTrashUseCase : IUseCase<PurgeExpiredTrashCommand
         OperationWriter = operationWriter;
         FolderWriter = folderWriter;
         FileWriter = fileWriter;
-        EventWriter = eventWriter;
         AuditWriter = auditWriter;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -87,7 +83,7 @@ public sealed class PurgeExpiredTrashUseCase : IUseCase<PurgeExpiredTrashCommand
 
         if (RetentionReader is null || SpaceRepository is null || TreeLock is null || FolderReader is null
             || FileReader is null || AncestryReader is null || OperationReader is null || OperationWriter is null
-            || FolderWriter is null || FileWriter is null || EventWriter is null || AuditWriter is null
+            || FolderWriter is null || FileWriter is null || AuditWriter is null
             || UnitOfWork is null || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<PurgeExpiredTrashResultDto>(CommonError.DependencyUnavailable());
@@ -214,6 +210,6 @@ public sealed class PurgeExpiredTrashUseCase : IUseCase<PurgeExpiredTrashCommand
         }
 
         return await TrashRequestSupport.CommitRequestAsync(
-            operationResult.Value, EventWriter!, AuditWriter!, UnitOfWork!, isRestore: false, cancellationToken);
+            operationResult.Value, AuditWriter!, UnitOfWork!, isRestore: false, cancellationToken);
     }
 }

@@ -1,4 +1,3 @@
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Errors;
@@ -13,7 +12,6 @@ public sealed class DisableShareLinkUseCase : IUseCase<DisableShareLinkCommand, 
 {
     private IShareLinkReader Reader { get; } = null!;
     private IShareLinkWriter Writer { get; } = null!;
-    private IShareLinkEventWriter Events { get; } = null!;
     private IUnitOfWork UnitOfWork { get; } = null!;
     private ITransactionExecutor TransactionExecutor { get; } = null!;
     private IClock Clock { get; } = null!;
@@ -23,14 +21,12 @@ public sealed class DisableShareLinkUseCase : IUseCase<DisableShareLinkCommand, 
     public DisableShareLinkUseCase(
         IShareLinkReader reader,
         IShareLinkWriter writer,
-        IShareLinkEventWriter events,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock)
     {
         Reader = reader;
         Writer = writer;
-        Events = events;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -48,7 +44,7 @@ public sealed class DisableShareLinkUseCase : IUseCase<DisableShareLinkCommand, 
             return validation.ToFailureResult<ShareLinkResultDto>();
         }
 
-        if (Reader is null || Writer is null || Events is null || UnitOfWork is null
+        if (Reader is null || Writer is null || UnitOfWork is null
             || TransactionExecutor is null || Clock is null)
         {
             return Result.Fail<ShareLinkResultDto>(CommonError.DependencyUnavailable());
@@ -96,12 +92,6 @@ public sealed class DisableShareLinkUseCase : IUseCase<DisableShareLinkCommand, 
             if (writeResult.IsFailed)
             {
                 return Result.Fail<ShareLinkResultDto>(writeResult.Errors);
-            }
-
-            var eventResult = await Events!.AddAsync(ShareLinkEventKind.ShareLinkDisabled, link.PublicId, cancellationToken);
-            if (eventResult.IsFailed)
-            {
-                return Result.Fail<ShareLinkResultDto>(eventResult.Errors);
             }
 
             var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);

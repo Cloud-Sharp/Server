@@ -1,3 +1,5 @@
+using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using System.Data;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
@@ -21,7 +23,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
 
@@ -29,7 +30,7 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
 /// Folder·Content 저장소 계약 테스트가 공유하는 PostgreSQL 환경이다. 케이스마다 <see cref="ResetAsync"/>로
 /// Mount와 항목을 격리하고, scope와 독립 연결은 호출자가 각자 만든다.
 /// </summary>
-internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsyncDisposable
+internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAsyncDisposable
 {
     public const long SpaceId = 1;
     public const long OtherSpaceId = 2;
@@ -42,10 +43,10 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     public static readonly DateTimeOffset UpdatedAt = CreatedAt.AddHours(3);
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
     private ServiceProvider? services;
 
-    public string ConnectionString => postgres!.GetConnectionString();
+    public string ConnectionString => postgres!.ConnectionString;
 
     /// <summary>Space S의 ACTIVE Mount M이다.</summary>
     public long MountId { get; private set; }
@@ -58,13 +59,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
 
     public async Task StartAsync()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase(databaseName)
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync(applicationName);
         services = CreateServices(ConnectionString);
 
         await using var scope = CreateScope();
@@ -103,7 +98,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             WHERE id = ANY(@SpaceIds);
             """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
-            "TRUNCATE TABLE mount_user_grants, file_analyses, file_tags, tags, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
+            "TRUNCATE TABLE outbox_events, mount_user_grants, file_analyses, file_tags, tags, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
         var ids = (await sql.QueryAsync<(long Id, long SpaceId)>("""
             INSERT INTO mounts (public_id, space_id, name, visibility, created_at, updated_at)
             VALUES (@MountPublicId, @SpaceId, 'Mount M', 'PRIVATE', @CreatedAt, @CreatedAt),
@@ -212,7 +207,6 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             UpdatedAt = updatedAt ?? UpdatedAt,
             TrashedAt = trashed,
             PurgedAt = purged,
-            TrashOperationId = trashOperationId,
             StorageProvider = storageProvider,
             StorageObjectKey = storageObjectKey ?? $"files/{filePublicId:N}",
             SizeBytes = sizeBytes,
@@ -223,6 +217,17 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
             LatestMetadataAnalysisId = latestMetadataAnalysisId,
             LatestThumbnailAnalysisId = latestThumbnailAnalysisId,
         });
+        if (trashOperationId is { } operationId)
+        {
+            // 항목과 작업이 서로 참조하므로 대상 파일, 작업, 항목의 작업 ID 순으로 연결한다.
+            await sql.ExecuteAsync("""
+                INSERT INTO trash_operations
+                    (id, public_id, space_id, mount_id, operation_type, target_type, file_id, created_at, updated_at)
+                SELECT @operationId, @operationPublicId, space_id, mount_id, 'TRASH', 'FILE', id, created_at, updated_at
+                FROM directory_entries WHERE id = @id;
+                UPDATE directory_entries SET trash_operation_id = @operationId WHERE id = @id;
+                """, new { id, operationId, operationPublicId = Guid.CreateVersion7() });
+        }
         return new SeededEntry(id, filePublicId);
     }
 
@@ -364,7 +369,7 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
     };
 
     /// <summary>연결 문자열마다 저장소를 갖춘 컨테이너를 만든다. 케이스 전용 데이터베이스도 같은 구성을 쓴다.</summary>
-    internal static ServiceProvider CreateServices(string connectionString)
+    private static ServiceProvider CreateServices(string connectionString)
     {
         var services = new ServiceCollection();
         services.AddPostgreSqlPersistence(new ConfigurationBuilder()
@@ -385,14 +390,10 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
 
     public async ValueTask DisposeAsync()
     {
+        await using var database = postgres;
         if (services is not null)
         {
             await services.DisposeAsync();
-        }
-
-        if (postgres is not null)
-        {
-            await postgres.DisposeAsync();
         }
     }
 
@@ -435,10 +436,10 @@ internal sealed class FolderRepositoryTestDatabase(string databaseName) : IAsync
         WITH entry AS (
             INSERT INTO directory_entries
                 (public_id, space_id, mount_id, parent_folder_id, entry_type, name, normalized_name, lifecycle_status,
-                 created_by_user_id, version, created_at, updated_at, trashed_at, purged_at, trash_operation_id)
+                 created_by_user_id, version, created_at, updated_at, trashed_at, purged_at)
             VALUES (@PublicId, (SELECT space_id FROM mounts WHERE id = @MountId), @MountId, @ParentFolderId, 'FILE',
                     @Name, @NormalizedName, @Status::content_lifecycle_status_t, @UserId, @Version, @CreatedAt, @UpdatedAt,
-                    @TrashedAt, @PurgedAt, @TrashOperationId)
+                    @TrashedAt, @PurgedAt)
             RETURNING id
         )
         INSERT INTO files
@@ -494,6 +495,17 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFileTagReader FileTags => scope.ServiceProvider.GetRequiredService<IFileTagReader>();
     public IFileTagWriter FileTagWriter => scope.ServiceProvider.GetRequiredService<IFileTagWriter>();
     public IFileAnalysisAutoTagReader AutoTagReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisAutoTagReader>();
+    public IFileAnalysisWriter AnalysisWriter => scope.ServiceProvider.GetRequiredService<IFileAnalysisWriter>();
+    public IFileAnalysisReader AnalysisReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisReader>();
+    public IFileAnalysisMaintenanceReader AnalysisMaintenance =>
+        scope.ServiceProvider.GetRequiredService<IFileAnalysisMaintenanceReader>();
+    public IFileAnalysisResultPointerWriter ResultPointers =>
+        scope.ServiceProvider.GetRequiredService<IFileAnalysisResultPointerWriter>();
+    public IShareLinkWriter ShareLinks => scope.ServiceProvider.GetRequiredService<IShareLinkWriter>();
+    public IShareLinkRevoker Revoker => scope.ServiceProvider.GetRequiredService<IShareLinkRevoker>();
+    public ITrashOperationWriter Trash => scope.ServiceProvider.GetRequiredService<ITrashOperationWriter>();
+    public ITrashOperationReader TrashReader => scope.ServiceProvider.GetRequiredService<ITrashOperationReader>();
+    public ITrashTreeReader TrashTree => scope.ServiceProvider.GetRequiredService<ITrashTreeReader>();
     public IUnitOfWork UnitOfWork => scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
     public ITransactionExecutor Executor => scope.ServiceProvider.GetRequiredService<ITransactionExecutor>();
 

@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.ShareLinks.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.UseCases.Shares.Expirations;
@@ -33,7 +33,7 @@ public sealed class ExpireShareLinksUseCaseTests
         Assert.That(update.Link.ExpiresAt, Is.EqualTo(link.ExpiresAt));
         Assert.That(update.Link.UpdatedAt, Is.EqualTo(Now));
         Assert.That(update.Link.Version, Is.EqualTo(link.Version + 1));
-        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (ShareLinkEventKind.ShareLinkExpired, link.PublicId) }));
+        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (typeof(ShareLinkExpired), link.PublicId) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (0, 1, 1) }));
         harness.AssertCommitted();
     }

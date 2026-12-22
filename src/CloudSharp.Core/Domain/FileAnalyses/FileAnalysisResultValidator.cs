@@ -19,11 +19,9 @@ internal sealed class FileAnalysisResultValidator
             .OverridePropertyName(nameof(FileAnalysis.ResultJson));
     }
 
-    internal static bool SupportsVersion(int schemaVersion) => schemaVersion == 1;
-
     private static bool MatchesSchema(FileAnalysisType analysisType, int schemaVersion, string? json)
     {
-        if (json is null || !SupportsVersion(schemaVersion))
+        if (json is null || !FileAnalysis.SupportsSchemaVersion(schemaVersion))
         {
             return false;
         }

@@ -11,9 +11,20 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
 {
     public async Task<Result<int>> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
+        var events = dbContext.Events;
+        var standalone = !events.InAttempt && dbContext.Database.CurrentTransaction is null;
+        if (!events.InAttempt) events.ManualTransaction = dbContext.Database.CurrentTransaction?.TransactionId;
+        var saved = false;
         try
         {
+            var staged = await events.StageAsync(dbContext, cancellationToken);
             var result = await dbContext.TrySaveChangesAsync(cancellationToken);
+            if (result.IsSuccess)
+            {
+                events.Saved(staged);
+                saved = true;
+                if (standalone) events.Committed();
+            }
             return result.IsSuccess
                 ? result
                 : Result.Fail<int>(result.Errors.Select(TranslateConstraintError));
@@ -26,10 +37,25 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
         {
             return Result.Fail<int>(CommonError.DependencyUnavailable());
         }
+        finally
+        {
+            if (!saved)
+            {
+                if (standalone) events.Reset();
+                else events.SaveFailed();
+            }
+        }
     }
 
     private IError TranslateConstraintError(IError error) => error switch
     {
+        DbConstraintViolationError { Kind: DbConstraintKind.Check, ConstraintName: "chk_share_links_limit" }
+            => ShareLinkError.DownloadLimitTooSmall(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_file_analyses_execution" }
+            => new AnalysisExecutionConflictError(),
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique } constraint
+            when TrashOperationConflictError.IsActiveConstraint(constraint.ConstraintName)
+            => new TrashOperationConflictError(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_users_normalized_email" }
             => UserError.EmailConflict(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_users_normalized_user_name" }
@@ -42,8 +68,9 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
             => new TagAutoTagKeyConflictError(),
         DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_file_tags_file_tag_live" }
             => new FileTagConflictError(),
-        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_space_memberships_current_space_user" } conflict
-            when conflict.OriginalException.Entries.Any(entry => entry.State == EntityState.Added && entry.Entity is SpaceMembershipEntity)
+        // 여러 INSERT/UPDATE가 같은 배치에 있으면 Npgsql이 앞 명령의 Entry를 보고할 수 있다.
+        DbConstraintViolationError { Kind: DbConstraintKind.Unique, ConstraintName: "ux_space_memberships_current_space_user" }
+            when dbContext.ChangeTracker.Entries<SpaceMembershipEntity>().Any(entry => entry.State == EntityState.Added)
             => CommonError.PreconditionFailed(),
         DbConstraintViolationError constraintError when IsMembershipRoleWriteConflict(constraintError)
             => CommonError.PreconditionFailed(),
@@ -95,6 +122,10 @@ internal sealed class EfCoreUnitOfWork(AppDbContext dbContext) : IUnitOfWork
                 || (isUserConflict && entry.Entity is MountUserGrantEntity userGrant
                     && updatedMountIds.Contains(userGrant.MountId))));
     }
+
+    private sealed class AnalysisExecutionConflictError()
+        : CloudSharpError(new ErrorDefinition(ErrorCodes.FileAnalysis.InvalidState),
+            "This analysis execution sequence already exists.");
 
     private sealed class ContentNameConflictError()
         : CloudSharpError(

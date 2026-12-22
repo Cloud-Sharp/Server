@@ -421,7 +421,7 @@ public sealed class ActiveContentChildrenReaderIntegrationTests
     [Test]
     public async Task ReadActiveAsync_RP_46_DB_09_WithUnknownScanStatusLabel_ShouldPropagateConversionFailure()
     {
-        await using var unknown = await ContentUnknownScanDatabase.CreateAsync(database!);
+        await using var unknown = await ContentUnknownScanDatabase.CreateAsync();
         long rId;
         await using (var sql = await unknown.OpenConnectionAsync())
         {
@@ -431,7 +431,7 @@ public sealed class ActiveContentChildrenReaderIntegrationTests
                      lifecycle_status, created_by_user_id, version, created_at, updated_at)
                 VALUES (gen_random_uuid(), @SpaceId, @MountId, NULL, 'FOLDER', 'R', 'R', 'ACTIVE', 1, 1, @Now, @Now)
                 RETURNING id;
-                """, new { SpaceId = unknown.SpaceId, MountId = unknown.MountId, Now = FolderRepositoryTestDatabase.CreatedAt });
+                """, new { SpaceId = FolderRepositoryTestDatabase.SpaceId, MountId = unknown.MountId, Now = FolderRepositoryTestDatabase.CreatedAt });
             await sql.ExecuteAsync("INSERT INTO folders (id, mount_id) VALUES (@Id, @MountId)", new { Id = rId, MountId = unknown.MountId });
             await sql.ExecuteAsync("""
                 WITH entry AS (
@@ -447,7 +447,7 @@ public sealed class ActiveContentChildrenReaderIntegrationTests
                 FROM entry;
                 """, new
             {
-                SpaceId = unknown.SpaceId,
+                SpaceId = FolderRepositoryTestDatabase.SpaceId,
                 MountId = unknown.MountId,
                 RId = rId,
                 Now = FolderRepositoryTestDatabase.CreatedAt,
@@ -457,7 +457,7 @@ public sealed class ActiveContentChildrenReaderIntegrationTests
         await using var scope = unknown.CreateScope();
         var exception = Assert.ThrowsAsync<InvalidOperationException>(
             async () => await scope.ActiveChildren.ReadActiveAsync(
-                unknown.SpaceId, unknown.MountId, rId, null, 50,
+                FolderRepositoryTestDatabase.SpaceId, unknown.MountId, rId, null, 50,
                 ContentEntryTypeFilter.All, ContentChildrenSort.UpdatedAt, true));
         Assert.That(exception, Is.Not.InstanceOf<NotImplementedException>());
     }

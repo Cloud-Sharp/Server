@@ -1,11 +1,12 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Abstractions.Transactions;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.TrashOperations;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.UseCases.Trash.Dtos;
+using CloudSharp.Core.UseCases.Workers;
 using FluentResults;
 
 namespace CloudSharp.Core.UseCases.Trash.Recoveries;
@@ -13,26 +14,31 @@ namespace CloudSharp.Core.UseCases.Trash.Recoveries;
 public sealed class RecoverTrashOperationsUseCase
     : IUseCase<RecoverTrashOperationsCommand, RecoverTrashOperationsResultDto>
 {
-    private ITrashMaintenanceReader MaintenanceReader { get; } = null!;
-    private ITrashOperationWriter OperationWriter { get; } = null!;
-    private ITrashOperationEventWriter EventWriter { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
+    private ITrashMaintenanceReader MaintenanceReader { get; }
+    private ITrashOperationWriter OperationWriter { get; }
+    private IEventCollector Collector { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
 
-    public RecoverTrashOperationsUseCase() { }
+    private JobDeliveryGuard Delivery { get; }
+    private TrashRecoverySettings Settings { get; }
 
-    internal RecoverTrashOperationsUseCase(
+    public RecoverTrashOperationsUseCase(
         ITrashMaintenanceReader maintenanceReader,
         ITrashOperationWriter operationWriter,
-        ITrashOperationEventWriter eventWriter,
+        IEventCollector collector,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
-        IClock clock)
+        IClock clock,
+        JobDeliveryGuard delivery,
+        TrashRecoverySettings settings)
     {
+        Delivery = delivery;
+        Settings = settings;
         MaintenanceReader = maintenanceReader;
         OperationWriter = operationWriter;
-        EventWriter = eventWriter;
+        Collector = collector;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -50,12 +56,7 @@ public sealed class RecoverTrashOperationsUseCase
             return validation.ToFailureResult<RecoverTrashOperationsResultDto>();
         }
 
-        if (MaintenanceReader is null || OperationWriter is null || EventWriter is null || UnitOfWork is null
-            || TransactionExecutor is null || Clock is null)
-        {
-            return Result.Fail<RecoverTrashOperationsResultDto>(CommonError.DependencyUnavailable());
-        }
-
+        cancellationToken.ThrowIfCancellationRequested();
         var now = Clock.UtcNow;
         var dueResult = await MaintenanceReader.ReadDueAsync(now, cancellationToken);
         if (dueResult.IsFailed)
@@ -66,7 +67,7 @@ public sealed class RecoverTrashOperationsUseCase
         foreach (var operation in dueResult.Value)
         {
             var recoveryResult = await TransactionExecutor.ExecuteAsync(
-                ct => RecoverAsync(operation, now, ct),
+                ct => RecoverAsync(operation.PublicId, now, ct),
                 cancellationToken: cancellationToken);
             if (recoveryResult.IsFailed)
             {
@@ -82,21 +83,23 @@ public sealed class RecoverTrashOperationsUseCase
     /// 바꾸지 않고 Job만 다시 보낸다. 소진된 작업은 관리자 재시작까지 그대로 둔다.
     /// </summary>
     private async Task<Result> RecoverAsync(
-        TrashOperationSnapshot operation,
+        Guid operationPublicId,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        switch (operation.Status)
-        {
-            case TrashOperationStatus.Failed when operation.LastErrorCode == ErrorCodes.Trash.RetryExhausted:
-            case TrashOperationStatus.Processing when operation.LeaseExpiresAt > now:
-            case TrashOperationStatus.Completed:
-                return Result.Ok();
-            case TrashOperationStatus.Failed:
-                return await RetryAsync(operation, now, cancellationToken);
-            default:
-                return await RedeliverAsync(operation, cancellationToken);
-        }
+        var locked = await MaintenanceReader.ReadForUpdateAsync(operationPublicId, cancellationToken);
+        if (locked.IsFailed) return Result.Fail(locked.Errors);
+        if (locked.Value is not { } operation || !Settings.IsDue(operation, now)) return Result.Ok();
+
+        var allowed = await Delivery.CanRecoverAsync("TrashOperationRequested", operation.PublicId, cancellationToken);
+        if (allowed.IsFailed) return Result.Fail(allowed.Errors);
+        if (!allowed.Value) return Result.Ok();
+
+        if (operation.Status == TrashOperationStatus.Failed)
+            return await RetryAsync(operation, now, cancellationToken);
+
+        Collector.Add(new TrashOperationRequested(operation.PublicId, now));
+        return await SaveAsync(cancellationToken);
     }
 
     /// <summary>관찰한 상태가 여전히 FAILED일 때만 PENDING으로 되돌린다. 다른 처리자가 먼저 바꿨으면 아무것도 등록하지 않는다.</summary>
@@ -112,26 +115,20 @@ public sealed class RecoverTrashOperationsUseCase
             return retryResult;
         }
 
-        var change = TrashOperationSnapshot.FromDomain(domain);
-        var accepted = await OperationWriter!.TryUpdateAsync(change, operation, cancellationToken);
+        var accepted = await OperationWriter.TryUpdateAsync(domain, operation, cancellationToken);
         if (accepted.IsFailed)
         {
             return Result.Fail(accepted.Errors);
         }
 
-        return accepted.Value ? await RedeliverAsync(change, cancellationToken) : Result.Ok();
+        if (!accepted.Value) return Result.Ok();
+
+        return await SaveAsync(cancellationToken);
     }
 
-    private async Task<Result> RedeliverAsync(TrashOperationSnapshot operation, CancellationToken cancellationToken)
+    private async Task<Result> SaveAsync(CancellationToken cancellationToken)
     {
-        var eventResult = await EventWriter!.AddAsync(
-            TrashOperationEventKind.TrashOperationRequested, operation.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return eventResult;
-        }
-
-        var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);
+        var saveResult = await UnitOfWork.SaveChangesAsync(cancellationToken);
         return saveResult.IsSuccess ? Result.Ok() : Result.Fail(saveResult.Errors);
     }
 }

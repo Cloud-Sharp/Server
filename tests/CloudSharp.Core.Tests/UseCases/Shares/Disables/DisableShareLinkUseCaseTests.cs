@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.ShareLinks.Event;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.ShareLinks;
@@ -34,7 +34,7 @@ public sealed class DisableShareLinkUseCaseTests
         Assert.That(update.Link.DisabledAt, Is.EqualTo(Now));
         Assert.That(result.Value.Version, Is.EqualTo(link.Version + 1));
         Assert.That(result.Value.ShareLink.Status, Is.EqualTo(ShareLinkStatus.Disabled));
-        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (ShareLinkEventKind.ShareLinkDisabled, link.PublicId) }));
+        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (typeof(ShareLinkDisabled), link.PublicId) }));
         Assert.That(harness.Locks, Is.Empty);
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (0, 1, 1) }));
         harness.AssertCommitted();

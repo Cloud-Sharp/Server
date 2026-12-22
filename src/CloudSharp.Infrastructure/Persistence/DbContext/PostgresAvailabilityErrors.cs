@@ -24,6 +24,24 @@ internal static class PostgresAvailabilityErrors
         return IsAvailabilityFailure(exception);
     }
 
+    /// <summary>
+    /// 교착이나 직렬화 실패로 PostgreSQL이 트랜잭션을 되돌렸는지 확인한다. 가용성 장애는 아니지만 남은 변경이 없어
+    /// 같은 Job을 다시 처리해도 안전하다.
+    /// </summary>
+    internal static bool IsRolledBackByContention(Exception exception)
+    {
+        for (Exception? cause = exception; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is PostgresException
+                { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsAvailabilityFailure(Exception exception) => exception switch
     {
         OperationCanceledException or DbUpdateConcurrencyException => false,

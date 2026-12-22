@@ -6,56 +6,58 @@ using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.FileAnalyses;
+using CloudSharp.Core.Domain.FileAnalyses.Event;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.MalwareScanCompletions;
 using CloudSharp.Core.UseCases.FileAnalyses.Planning;
+using CloudSharp.Core.UseCases.Workers;
 using FluentResults;
 
 namespace CloudSharp.Core.UseCases.FileAnalyses.Recoveries;
 
 public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCommand, RecoverFileAnalysesResultDto>
 {
-    private IFileAnalysisMaintenanceReader MaintenanceReader { get; } = null!;
-    private IFileAnalysisWriter AnalysisWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private IFileAccessReader FileAccessReader { get; } = null!;
-    private IFileAnalysisEventWriter EventWriter { get; } = null!;
-    private IFileScanEventWriter ScanEventWriter { get; } = null!;
-    private IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> Planner { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private FileAnalysisWorkerSettings Settings { get; } = null!;
+    private IFileAnalysisMaintenanceReader MaintenanceReader { get; }
+    private IFileAnalysisWriter AnalysisWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private IFileAccessReader FileAccessReader { get; }
+    private IEventCollector Collector { get; }
+    private PlanFileAnalysesUseCase Planner { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private FileAnalysisWorkerSettings Settings { get; }
 
-    public RecoverFileAnalysesUseCase() { }
+    private JobDeliveryGuard Delivery { get; }
 
-    internal RecoverFileAnalysesUseCase(
+    public RecoverFileAnalysesUseCase(
         IFileAnalysisMaintenanceReader maintenanceReader,
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
         IFileAccessReader fileAccessReader,
-        IFileAnalysisEventWriter eventWriter,
-        IFileScanEventWriter scanEventWriter,
-        IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> planner,
+        IEventCollector collector,
+        PlanFileAnalysesUseCase planner,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
-        FileAnalysisWorkerSettings settings)
+        FileAnalysisWorkerSettings settings,
+        JobDeliveryGuard delivery)
     {
+        Delivery = delivery;
         MaintenanceReader = maintenanceReader;
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
         FileAccessReader = fileAccessReader;
-        EventWriter = eventWriter;
-        ScanEventWriter = scanEventWriter;
+        Collector = collector;
         Planner = planner;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
         Settings = settings;
     }
+
     public async Task<Result<RecoverFileAnalysesResultDto>> ExecuteAsync(
         RecoverFileAnalysesCommand command,
         CancellationToken cancellationToken = default)
@@ -68,110 +70,110 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
             return validation.ToFailureResult<RecoverFileAnalysesResultDto>();
         }
 
-        if (MaintenanceReader is null || AnalysisWriter is null || FileWriter is null || FileAccessReader is null
-            || EventWriter is null || ScanEventWriter is null || Planner is null || UnitOfWork is null
-            || TransactionExecutor is null || Clock is null || Settings is null)
-        {
-            return Result.Fail<RecoverFileAnalysesResultDto>(CommonError.DependencyUnavailable());
-        }
-
+        cancellationToken.ThrowIfCancellationRequested();
         var now = Clock.UtcNow;
         var maintenance = Settings.Maintenance;
-        var pending = await MaintenanceReader.ReadPendingForRedeliveryAsync(
-            now - maintenance.GracePeriod,
-            now - maintenance.GracePeriod - Settings.Retry.MaximumBackoff,
-            maintenance.BatchSize,
-            cancellationToken);
-        if (pending.IsFailed)
-        {
-            return Result.Fail<RecoverFileAnalysesResultDto>(pending.Errors);
-        }
-
-        var redeliveredCount = 0;
-        foreach (var analysis in pending.Value)
-        {
-            var redelivered = await TransactionExecutor.ExecuteAsync(
-                async ct =>
-                {
-                    var planned = await EventWriter.AddPlannedAsync(
-                        analysis.PublicId, analysis.AnalysisType, now, ct);
-                    if (planned.IsFailed)
-                    {
-                        return planned;
-                    }
-
-                    var saved = await UnitOfWork.SaveChangesAsync(ct);
-                    return saved.IsFailed ? Result.Fail(saved.Errors) : Result.Ok();
-                },
-                cancellationToken: cancellationToken);
-            if (redelivered.IsFailed)
-            {
-                return Result.Fail<RecoverFileAnalysesResultDto>(redelivered.Errors);
-            }
-
-            redeliveredCount++;
-        }
+        var cutoff = now - maintenance.GracePeriod;
+        var size = maintenance.BatchSize;
+        var pending = await RecoverBatchAsync(
+            after => MaintenanceReader.ReadPendingForRedeliveryAsync(
+                cutoff, cutoff - Settings.Retry.MaximumBackoff, size, after, cancellationToken),
+            analysis => analysis.PublicId,
+            analysis => RecoverAnalysisAsync(analysis, FileAnalysisStatus.Pending, now, cancellationToken));
+        if (pending.IsFailed) return Result.Fail<RecoverFileAnalysesResultDto>(pending.Errors);
 
         var timedOutCount = 0;
-        foreach (var analysisType in Enum.GetValues<FileAnalysisType>())
+        foreach (var type in Enum.GetValues<FileAnalysisType>())
         {
-            var executor = Settings.Executors[analysisType];
-            var timedOut = await MaintenanceReader.ReadTimedOutAsync(
-                analysisType,
-                now - executor.Timeout - maintenance.GracePeriod,
-                maintenance.BatchSize,
-                cancellationToken);
-            if (timedOut.IsFailed)
-            {
-                return Result.Fail<RecoverFileAnalysesResultDto>(timedOut.Errors);
-            }
-
-            foreach (var analysis in timedOut.Value)
-            {
-                var failed = await TransactionExecutor.ExecuteAsync(
-                    ct => FailTimedOutAsync(analysis, now, ct),
-                    cancellationToken: cancellationToken);
-                if (failed.IsFailed)
+            var before = cutoff - Settings.Executors[type].Timeout;
+            var timedOut = await RecoverBatchAsync(
+                after => MaintenanceReader.ReadTimedOutAsync(type, before, size, after, cancellationToken),
+                analysis => analysis.PublicId,
+                async analysis =>
                 {
-                    if (FileAnalysisExecutionPolicy.HasCode(failed.Errors, ErrorCodes.Common.PreconditionFailed))
-                    {
-                        continue;
-                    }
-
-                    return Result.Fail<RecoverFileAnalysesResultDto>(failed.Errors);
-                }
-
-                timedOutCount++;
-            }
+                    var result = await RecoverAnalysisAsync(analysis, FileAnalysisStatus.Processing, now, cancellationToken);
+                    return result.IsFailed && FileAnalysisExecutionPolicy.HasCode(
+                        result.Errors, ErrorCodes.Common.PreconditionFailed) ? Result.Ok(false) : result;
+                });
+            if (timedOut.IsFailed) return Result.Fail<RecoverFileAnalysesResultDto>(timedOut.Errors);
+            timedOutCount += timedOut.Value;
         }
 
-        var unplanned = await MaintenanceReader.ReadUnplannedFilePublicIdsAsync(
-            now - maintenance.UnplannedFileLookback,
-            now - maintenance.GracePeriod,
-            maintenance.BatchSize,
-            cancellationToken);
-        if (unplanned.IsFailed)
-        {
-            return Result.Fail<RecoverFileAnalysesResultDto>(unplanned.Errors);
-        }
+        var unplanned = await RecoverBatchAsync(
+            after => MaintenanceReader.ReadUnplannedFilePublicIdsAsync(
+                now - maintenance.UnplannedFileLookback, cutoff, size, after, cancellationToken),
+            id => id, id => ReplanAsync(id, cancellationToken));
+        if (unplanned.IsFailed) return Result.Fail<RecoverFileAnalysesResultDto>(unplanned.Errors);
 
-        var replannedFileCount = 0;
-        foreach (var filePublicId in unplanned.Value)
-        {
-            var planned = await Planner.ExecuteAsync(new PlanFileAnalysesCommand(filePublicId), cancellationToken);
-            if (planned.IsFailed)
-            {
-                return Result.Fail<RecoverFileAnalysesResultDto>(planned.Errors);
-            }
-
-            if (planned.Value.PlannedTypes.Any())
-            {
-                replannedFileCount++;
-            }
-        }
-
-        return Result.Ok(new RecoverFileAnalysesResultDto(redeliveredCount, timedOutCount, replannedFileCount));
+        return Result.Ok(new RecoverFileAnalysesResultDto(pending.Value, timedOutCount, unplanned.Value));
     }
+
+    // 격리·전달 중인 후보가 첫 페이지를 채워도 다음 복구 대상을 확인한다.
+    private async Task<Result<int>> RecoverBatchAsync<T>(
+        Func<Guid?, Task<Result<IReadOnlyList<T>>>> readPage, Func<T, Guid> publicId, Func<T, Task<Result<bool>>> recover)
+    {
+        var limit = Settings.Maintenance.BatchSize;
+        Guid? after = null;
+        var count = 0;
+        while (count < limit)
+        {
+            var page = await readPage(after);
+            if (page.IsFailed) return Result.Fail<int>(page.Errors);
+            foreach (var candidate in page.Value)
+            {
+                var result = await recover(candidate);
+                if (result.IsFailed) return Result.Fail<int>(result.Errors);
+                if (result.Value && ++count == limit) return Result.Ok(count);
+            }
+            if (page.Value.Count < limit) break;
+            after = publicId(page.Value[^1]);
+        }
+        return Result.Ok(count);
+    }
+
+    private Task<Result<bool>> ReplanAsync(Guid filePublicId, CancellationToken cancellationToken) =>
+        TransactionExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            var locked = await MaintenanceReader.ReadUnplannedFileForUpdateAsync(filePublicId, ct);
+            if (locked.IsFailed) return Result.Fail<bool>(locked.Errors);
+            if (locked.Value is not { } id) return Result.Ok(false);
+
+            var allowed = await Delivery.CanRecoverAsync("FileCreated", id, ct);
+            if (allowed.IsFailed || !allowed.Value) return allowed;
+
+            var result = await Planner.PlanLockedAsync(id, ct);
+            return result.IsFailed ? Result.Fail<bool>(result.Errors) : Result.Ok(result.Value.PlannedTypes.Any());
+        }, cancellationToken: cancellationToken);
+
+    private Task<Result<bool>> RecoverAnalysisAsync(
+        FileAnalysis candidate, FileAnalysisStatus expected, DateTimeOffset now, CancellationToken cancellationToken) =>
+        TransactionExecutor.ExecuteAsync<bool>(async ct =>
+        {
+            var locked = await MaintenanceReader.ReadAnalysisForUpdateAsync(candidate.PublicId, ct);
+            if (locked.IsFailed) return Result.Fail<bool>(locked.Errors);
+            if (locked.Value is not { } analysis || analysis.Status != expected
+                || analysis.AnalysisType != candidate.AnalysisType)
+                return Result.Ok(false);
+
+            var cutoff = now - Settings.Maintenance.GracePeriod;
+            var due = expected == FileAnalysisStatus.Pending
+                ? analysis.CreatedAt < cutoff - (analysis.Attempt == 0 ? TimeSpan.Zero : Settings.Retry.MaximumBackoff)
+                : analysis.StartedAt < cutoff - Settings.Executors[analysis.AnalysisType].Timeout;
+            if (!due) return Result.Ok(false);
+
+            var allowed = await Delivery.CanRecoverAsync("FileAnalysisPlanned", analysis.PublicId, ct);
+            if (allowed.IsFailed || !allowed.Value) return allowed;
+
+            if (expected == FileAnalysisStatus.Processing)
+            {
+                var failed = await FailTimedOutAsync(analysis, now, ct);
+                return failed.IsFailed ? Result.Fail<bool>(failed.Errors) : Result.Ok(true);
+            }
+
+            Collector.Add(new FileAnalysisPlanned(analysis.PublicId, analysis.AnalysisType, now, now));
+            var saved = await UnitOfWork.SaveChangesAsync(ct);
+            return saved.IsFailed ? Result.Fail<bool>(saved.Errors) : Result.Ok(true);
+        }, cancellationToken: cancellationToken);
 
     private async Task<Result> FailTimedOutAsync(
         FileAnalysis analysis,
@@ -191,14 +193,6 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
             return updated;
         }
 
-        var outcome = await EventWriter.AddOutcomeAsync(
-            analysis.PublicId, analysis.AnalysisType, FileAnalysisStatus.Failed,
-            ErrorCodes.FileAnalysis.Timeout, cancellationToken);
-        if (outcome.IsFailed)
-        {
-            return outcome;
-        }
-
         var failureSaved = await UnitOfWork.SaveChangesAsync(cancellationToken);
         if (failureSaved.IsFailed)
         {
@@ -208,7 +202,8 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         var retryScheduled = false;
         if (FileAnalysisExecutionPolicy.CanRetry(analysis, ErrorCodes.FileAnalysis.Timeout, Settings))
         {
-            var retry = analysis.ScheduleRetry(now);
+            var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
+            var retry = analysis.ScheduleRetry(now, availableAt);
             if (retry.IsSuccess)
             {
                 var added = await AnalysisWriter.AddAsync(retry.Value, cancellationToken);
@@ -217,21 +212,13 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
                     return added;
                 }
 
-                var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
-                var planned = await EventWriter.AddPlannedAsync(
-                    retry.Value.PublicId, retry.Value.AnalysisType, availableAt, cancellationToken);
-                if (planned.IsFailed)
-                {
-                    return planned;
-                }
-
                 retryScheduled = true;
             }
         }
 
         if (!retryScheduled && analysis.AnalysisType == FileAnalysisType.MalwareScan)
         {
-            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, ScanEventWriter, now)
+            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
                 .ExecuteAsync(analysis.FileId, FileScanStatus.Failed, cancellationToken);
             if (applied.IsFailed)
             {

@@ -8,12 +8,16 @@ using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
+using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
+using CloudSharp.Core.Domain.FileAnalyses.Event;
 using CloudSharp.Core.Domain.Files;
+using CloudSharp.Core.Domain.Files.Event;
 using CloudSharp.Core.Domain.Mounts;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Tags;
+using CloudSharp.Core.Domain.Tags.Event;
 using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.FileAnalyses;
 using CloudSharp.Core.UseCases.FileAnalyses.AdminListings;
@@ -23,6 +27,7 @@ using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.FailedListings;
 using CloudSharp.Core.UseCases.FileAnalyses.MalwareScanCancellations;
 using CloudSharp.Core.UseCases.FileAnalyses.Planning;
+using CloudSharp.Core.Tests.UseCases.Workers;
 using CloudSharp.Core.UseCases.FileAnalyses.Recoveries;
 using CloudSharp.Core.UseCases.FileAnalyses.Retries;
 using CloudSharp.TestSupport.Fakes;
@@ -93,11 +98,8 @@ internal sealed class FileAnalysisTestHarness
       IFailedFileAnalysisReader,
       IFileAnalysisAuditWriter,
       IFileAnalysisMaintenanceReader,
-      IFileAnalysisEventWriter,
+      IEventCollector,
       IFileAnalysisAutoTagReader,
-      IFileScanEventWriter,
-      ITagCreatedEventWriter,
-      IFileTagsChangedEventWriter,
       IMalwareScanner,
       IMetadataExtractor,
       IThumbnailGenerator,
@@ -124,16 +126,13 @@ internal sealed class FileAnalysisTestHarness
     {
         Transaction = new RecordingFileAnalysisTransaction(this);
         UnitOfWork = new RecordingFileAnalysisUnitOfWork(this, Transaction);
-        RecordingPlanner = new RecordingFileAnalysisPlanner();
-        Planner = RecordingPlanner;
     }
 
     public RecordingFileAnalysisTransaction Transaction { get; }
     public RecordingFileAnalysisUnitOfWork UnitOfWork { get; }
     public FakeClock Clock { get; } = new(FileAnalysisTestData.Now);
     public FileAnalysisWorkerSettings Settings { get; set; } = FileAnalysisTestData.Settings();
-    public RecordingFileAnalysisPlanner RecordingPlanner { get; }
-    public IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> Planner { get; set; }
+    public RecordingDeliveries Deliveries { get; } = new();
 
     public List<string> Calls { get; } = [];
     public List<string> CommittedCalls { get; } = [];
@@ -182,11 +181,6 @@ internal sealed class FileAnalysisTestHarness
     public IError? AnalysisUpdateFailure { get; set; }
     public IError? FileUpdateFailure { get; set; }
     public Queue<IError?> FileUpdateOutcomes { get; } = new();
-    public IError? PlannedEventFailure { get; set; }
-    public Queue<IError?> PlannedEventOutcomes { get; } = new();
-    public IError? OutcomeEventFailure { get; set; }
-    public IError? ScanEventFailure { get; set; }
-    public IError? TagEventFailure { get; set; }
     public IError? TagAddFailure { get; set; }
     public IError? AuditFailure { get; set; }
     public IError? PointerFailure { get; set; }
@@ -222,26 +216,26 @@ internal sealed class FileAnalysisTestHarness
     public IReadOnlyList<Guid> UnplannedFilePublicIds { get; set; } = [];
 
     public PlanFileAnalysesUseCase Plan => new(
-        this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public ExecuteFileAnalysisUseCase Execute => new(
         this, this, this, this, this, this, this, this, this, this,
-        this, this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RecoverFileAnalysesUseCase Recover => new(
-        this, this, this, this, this, this, Planner, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, Plan, UnitOfWork, Transaction, Clock, Settings, Deliveries.Guard);
 
     public CancelPendingMalwareScansUseCase Cancel => new(
-        this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public ListFailedFileAnalysesUseCase ListFailed => new(this);
     public ListAdminFailedFileAnalysesUseCase ListAdminFailed => new(this);
 
     public RetryFileAnalysisUseCase Retry => new(
-        this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RetryAdminFileAnalysisUseCase RetryAdmin => new(
-        this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public void Seed(
         FileAnalysis analysis,
@@ -404,6 +398,13 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(Result.Ok(Copy(snapshot)));
     }
 
+    public Task<Result<FileAccessReadSnapshot?>> FindByIdForUpdateAsync(
+        long fileId, CancellationToken cancellationToken = default)
+    {
+        Transaction.RequireActive();
+        return FindByIdAsync(fileId, cancellationToken);
+    }
+
     public Task<Result<FileAccessReadSnapshot?>> FindByIdAsync(
         long fileId,
         CancellationToken cancellationToken = default)
@@ -515,6 +516,14 @@ internal sealed class FileAnalysisTestHarness
         var transactionId = Transaction.RequireActive();
         Record("analysis.add");
         AnalysisAdds.Add(new(FileAnalysisTestData.Copy(analysis), transactionId));
+        if (AnalysisAddFailure is null)
+        {
+            foreach (var planned in analysis.DomainEvents.OfType<FileAnalysisPlanned>())
+            {
+                Record("analysis.event-planned");
+                PlannedEvents.Add(new(planned.FileAnalysisPublicId, planned.AnalysisType, planned.AvailableAt, transactionId));
+            }
+        }
         return Task.FromResult(AnalysisAddFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
@@ -528,6 +537,15 @@ internal sealed class FileAnalysisTestHarness
         Record("analysis.update");
         AnalysisUpdates.Add(new(
             FileAnalysisTestData.Copy(analysis), expectedStatus, expectedJobId, transactionId));
+        if (AnalysisUpdateFailure is null)
+        {
+            foreach (var outcome in analysis.DomainEvents.Where(e =>
+                e is FileAnalysisCompleted or FileAnalysisPartiallyCompleted or FileAnalysisFailed))
+            {
+                Record("analysis.event-outcome");
+                OutcomeEvents.Add(new(analysis.PublicId, analysis.AnalysisType, analysis.Status, analysis.ErrorCode, transactionId));
+            }
+        }
         return Task.FromResult(AnalysisUpdateFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
@@ -591,10 +609,27 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(AuditFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
+    public Task<Result<FileAnalysis?>> ReadAnalysisForUpdateAsync(
+        Guid analysisPublicId, CancellationToken cancellationToken = default)
+    {
+        Record("analysis.lock");
+        var row = PendingRecoveryCandidates.Concat(TimedOutRecoveryCandidates)
+            .SingleOrDefault(x => x.PublicId == analysisPublicId);
+        return Task.FromResult(Result.Ok(Copy(row)));
+    }
+
+    public Task<Result<Guid?>> ReadUnplannedFileForUpdateAsync(
+        Guid filePublicId, CancellationToken cancellationToken = default)
+    {
+        Record("file.lock");
+        return Task.FromResult(Result.Ok<Guid?>(UnplannedFilePublicIds.Contains(filePublicId) ? filePublicId : null));
+    }
+
     public Task<Result<IReadOnlyList<FileAnalysis>>> ReadPendingForRedeliveryAsync(
         DateTimeOffset initialCreatedBefore,
         DateTimeOffset retryCreatedBefore,
         int batchSize,
+        Guid? afterPublicId = null,
         CancellationToken cancellationToken = default)
     {
         Record("maintenance.read-pending");
@@ -605,13 +640,15 @@ internal sealed class FileAnalysisTestHarness
         }
 
         return Task.FromResult(Result.Ok<IReadOnlyList<FileAnalysis>>(
-            PendingRecoveryCandidates.Select(FileAnalysisTestData.Copy).ToArray()));
+            PendingRecoveryCandidates.Where(x => x.PublicId.CompareTo(afterPublicId ?? Guid.Empty) > 0)
+                .OrderBy(x => x.PublicId).Take(batchSize).Select(FileAnalysisTestData.Copy).ToArray()));
     }
 
     public Task<Result<IReadOnlyList<FileAnalysis>>> ReadTimedOutAsync(
         FileAnalysisType analysisType,
         DateTimeOffset startedBefore,
         int batchSize,
+        Guid? afterPublicId = null,
         CancellationToken cancellationToken = default)
     {
         Record($"maintenance.read-timed-out:{analysisType}");
@@ -622,7 +659,8 @@ internal sealed class FileAnalysisTestHarness
         }
 
         return Task.FromResult(Result.Ok<IReadOnlyList<FileAnalysis>>(TimedOutRecoveryCandidates
-            .Where(item => item.AnalysisType == analysisType)
+            .Where(item => item.AnalysisType == analysisType && item.PublicId.CompareTo(afterPublicId ?? Guid.Empty) > 0)
+            .OrderBy(item => item.PublicId).Take(batchSize)
             .Select(FileAnalysisTestData.Copy)
             .ToArray()));
     }
@@ -631,6 +669,7 @@ internal sealed class FileAnalysisTestHarness
         DateTimeOffset createdAtOrAfter,
         DateTimeOffset createdBefore,
         int batchSize,
+        Guid? afterPublicId = null,
         CancellationToken cancellationToken = default)
     {
         Record("maintenance.read-unplanned");
@@ -640,33 +679,16 @@ internal sealed class FileAnalysisTestHarness
             return Task.FromResult(Result.Fail<IReadOnlyList<Guid>>(failure));
         }
 
-        return Task.FromResult(Result.Ok(UnplannedFilePublicIds));
+        return Task.FromResult(Result.Ok<IReadOnlyList<Guid>>(UnplannedFilePublicIds
+            .Where(x => x.CompareTo(afterPublicId ?? Guid.Empty) > 0).Order().Take(batchSize).ToArray()));
     }
 
-    public Task<Result> AddPlannedAsync(
-        Guid analysisPublicId,
-        FileAnalysisType analysisType,
-        DateTimeOffset availableAt,
-        CancellationToken cancellationToken = default)
+    public void Add(IDomainEvent domainEvent)
     {
         var transactionId = Transaction.RequireActive();
+        var planned = (FileAnalysisPlanned)domainEvent;
         Record("analysis.event-planned");
-        PlannedEvents.Add(new(analysisPublicId, analysisType, availableAt, transactionId));
-        var failure = PlannedEventOutcomes.Count > 0 ? PlannedEventOutcomes.Dequeue() : PlannedEventFailure;
-        return Task.FromResult(failure is null ? Result.Ok() : Result.Fail(failure));
-    }
-
-    public Task<Result> AddOutcomeAsync(
-        Guid analysisPublicId,
-        FileAnalysisType analysisType,
-        FileAnalysisStatus status,
-        string? errorCode,
-        CancellationToken cancellationToken = default)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("analysis.event-outcome");
-        OutcomeEvents.Add(new(analysisPublicId, analysisType, status, errorCode, transactionId));
-        return Task.FromResult(OutcomeEventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
+        PlannedEvents.Add(new(planned.FileAnalysisPublicId, planned.AnalysisType, planned.AvailableAt, transactionId));
     }
 
     public Task<Result<Tag?>> FindByKeyForShareAsync(
@@ -724,6 +746,11 @@ internal sealed class FileAnalysisTestHarness
         var transactionId = Transaction.RequireActive();
         Record("tag.add");
         TagCreates.Add(new(FileAnalysisTestData.Copy(tag), transactionId));
+        foreach (var created in tag.DomainEvents.OfType<TagCreated>())
+        {
+            Record("tag.event-created");
+            TagCreatedEvents.Add(new(created.TagPublicId, transactionId));
+        }
         return Task.FromResult(Result.Ok());
     }
 
@@ -732,14 +759,6 @@ internal sealed class FileAnalysisTestHarness
         var transactionId = Transaction.RequireActive();
         Record("tag.update");
         TagUpdates.Add(new(FileAnalysisTestData.Copy(tag), expectedVersion, transactionId));
-        return Task.FromResult(Result.Ok());
-    }
-
-    Task<Result> ITagCreatedEventWriter.AddAsync(Guid tagPublicId, CancellationToken cancellationToken)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("tag.event-created");
-        TagCreatedEvents.Add(new(tagPublicId, transactionId));
         return Task.FromResult(Result.Ok());
     }
 
@@ -778,25 +797,6 @@ internal sealed class FileAnalysisTestHarness
                 tag.NormalizedName, tag.Color, tag.Status, tag.Version, tag.CreatedAt, tag.UpdatedAt, tag.DeletedAt),
                 transactionId));
         }
-    }
-
-    public Task<Result> AddAsync(
-        Guid filePublicId,
-        FileScanStatus status,
-        CancellationToken cancellationToken = default)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("file.event-scan");
-        ScanEvents.Add(new(filePublicId, status, transactionId));
-        return Task.FromResult(ScanEventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
-    }
-
-    public Task<Result> AddAsync(Guid filePublicId, CancellationToken cancellationToken = default)
-    {
-        var transactionId = Transaction.RequireActive();
-        Record("file.event-tags-changed");
-        TagEvents.Add(new(filePublicId, transactionId));
-        return Task.FromResult(TagEventFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
     public Task<Result<MalwareScanResult>> ScanAsync(
@@ -891,6 +891,23 @@ internal sealed class FileAnalysisTestHarness
         Record("file.update");
         FileUpdates.Add(new(FileAnalysisTestData.Copy(file), expectedVersion, transactionId));
         var failure = FileUpdateOutcomes.Count > 0 ? FileUpdateOutcomes.Dequeue() : FileUpdateFailure;
+        if (failure is null)
+        {
+            foreach (var change in file.DomainEvents)
+            {
+                switch (change)
+                {
+                    case FileTagsChanged tags:
+                        Record("file.event-tags-changed");
+                        TagEvents.Add(new(tags.FilePublicId, transactionId));
+                        break;
+                    case FileScanPassed or FileScanFailed or FileMalwareDetected:
+                        Record("file.event-scan");
+                        ScanEvents.Add(new(file.PublicId, file.ScanStatus, transactionId));
+                        break;
+                }
+            }
+        }
         return Task.FromResult(failure is null ? Result.Ok() : Result.Fail(failure));
     }
 
@@ -1071,23 +1088,5 @@ internal sealed class RecordingFileAnalysisUnitOfWork(
         }
 
         return Task.FromResult(failure is null ? Result.Ok(0) : Result.Fail<int>(failure));
-    }
-}
-
-internal sealed class RecordingFileAnalysisPlanner
-    : IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto>
-{
-    public List<Guid> FilePublicIds { get; } = [];
-    public Queue<Result<PlanFileAnalysesResultDto>> Results { get; } = new();
-
-    public Task<Result<PlanFileAnalysesResultDto>> ExecuteAsync(
-        PlanFileAnalysesCommand command,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        FilePublicIds.Add(command.FilePublicId);
-        return Task.FromResult(Results.Count > 0
-            ? Results.Dequeue()
-            : Result.Ok(new PlanFileAnalysesResultDto([FileAnalysisType.Metadata], false)));
     }
 }

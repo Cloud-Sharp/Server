@@ -179,7 +179,7 @@ public sealed class TransferSpaceOwnershipUseCase : IUseCase<TransferSpaceOwners
         var observedSpaceVersion = space.Version;
         var observedMembershipVersion = newOwnerMembership.Version;
         var now = Clock.UtcNow;
-        var transferResult = space.TransferOwnership(newOwner.Id, now);
+        var transferResult = space.TransferOwnership(newOwner.Id, now, currentOwner.PublicId, newOwner.PublicId);
         if (transferResult.IsFailed)
         {
             return Result.Fail<SpaceResultDto>(transferResult.Errors);
@@ -190,7 +190,7 @@ public sealed class TransferSpaceOwnershipUseCase : IUseCase<TransferSpaceOwners
             currentOwner.Id,
             [managedAdminRole],
             currentOwner.Id,
-            now);
+            now, space.PublicId, currentOwner.PublicId);
         if (membershipCreation.IsFailed)
         {
             return Result.Fail<SpaceResultDto>(membershipCreation.Errors);

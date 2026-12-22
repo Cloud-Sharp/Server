@@ -1,3 +1,4 @@
+using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Trash;
@@ -21,13 +22,15 @@ public sealed record TrashOperationSnapshot(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
 {
+    public ContentLocation Location { get; init; }
+    public Guid? RequesterPublicId { get; init; }
     public string? WorkerId { get; init; }
     public DateTimeOffset? LeaseExpiresAt { get; init; }
     public string? Cursor { get; init; }
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; init; }
 
-    public TrashOperation ToDomain()
+    public TrashOperationTarget ToDomainTarget()
     {
         ArgumentNullException.ThrowIfNull(Target);
         var targetType = Target.Type switch
@@ -36,11 +39,16 @@ public sealed record TrashOperationSnapshot(
             ContentEntryType.File => TrashOperationTargetType.File,
             _ => throw new ArgumentOutOfRangeException(nameof(Target), "Unsupported trash operation target type."),
         };
+        return new TrashOperationTarget(TargetEntryId, targetType, Target.PublicId);
+    }
+
+    public TrashOperation ToDomain()
+    {
         return TrashOperation.Reconstitute(
             Id, PublicId, SpaceId, MountId, RequestedByUserId, OperationType,
-            new TrashOperationTarget(TargetEntryId, targetType, Target.PublicId), Status,
+            ToDomainTarget(), Status,
             Cursor, ProcessedCount, Attempt, WorkerId, LeaseExpiresAt, LastErrorCode,
-            CreatedAt, UpdatedAt, StartedAt, CompletedAt);
+            CreatedAt, UpdatedAt, StartedAt, CompletedAt, Location, RequesterPublicId);
     }
 
     public static TrashOperationSnapshot FromDomain(TrashOperation operation)
@@ -58,6 +66,8 @@ public sealed record TrashOperationSnapshot(
             operation.Status, operation.ProcessedCount, operation.Attempt, operation.LastErrorCode,
             operation.CreatedAt, operation.UpdatedAt)
         {
+            Location = operation.Location,
+            RequesterPublicId = operation.RequesterPublicId,
             WorkerId = operation.WorkerId,
             LeaseExpiresAt = operation.LeaseExpiresAt,
             Cursor = operation.Cursor,

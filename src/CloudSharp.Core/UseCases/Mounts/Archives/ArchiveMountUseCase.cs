@@ -47,7 +47,7 @@ public sealed class ArchiveMountUseCase : IUseCase<ArchiveMountCommand, MountRes
         return await MutationWorkflow.ExecuteAsync(
             command.Mount,
             command.ExpectedVersion,
-            (mount, now) => mount.Archive(now),
+            (mount, now) => mount.Archive(now, command.Mount.Space.SpacePublicId),
             cancellationToken);
     }
 }

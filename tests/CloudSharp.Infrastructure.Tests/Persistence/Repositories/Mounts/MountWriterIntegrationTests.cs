@@ -12,7 +12,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Mounts;
 
@@ -32,24 +31,18 @@ public sealed class MountWriterIntegrationTests
     private static readonly DateTimeOffset CreatedAt = new(2026, 11, 26, 1, 2, 3, TimeSpan.Zero);
     private static readonly DateTimeOffset ChangedAt = CreatedAt.AddHours(1);
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
     private ServiceProvider? services;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase("cloudsharp_mount_writer_tests")
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync("cloudsharp_mount_writer_tests");
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PostgreSql"] = postgres.GetConnectionString(),
+                ["ConnectionStrings:PostgreSql"] = postgres.ConnectionString,
             })
             .Build();
         services = new ServiceCollection()
@@ -60,21 +53,17 @@ public sealed class MountWriterIntegrationTests
         await scope.Context.Database.EnsureCreatedAsync();
 
         // Each test uses its own Mount. These shared grant targets are read-only.
-        await using var sql = new NpgsqlConnection(postgres.GetConnectionString());
+        await using var sql = new NpgsqlConnection(postgres.ConnectionString);
         await sql.ExecuteAsync(SeedGrantTargetsSql, new { SpaceId, OtherSpaceId, ForeignRoleId, CreatedAt });
     }
 
     [OneTimeTearDown]
     public async Task OneTimeTearDown()
     {
+        await using var database = postgres;
         if (services is not null)
         {
             await services.DisposeAsync();
-        }
-
-        if (postgres is not null)
-        {
-            await postgres.DisposeAsync();
         }
     }
 
@@ -386,7 +375,7 @@ public sealed class MountWriterIntegrationTests
     private async Task<Guid> SeedMountAsync()
     {
         var publicId = Guid.CreateVersion7();
-        await using var sql = new NpgsqlConnection(postgres!.GetConnectionString());
+        await using var sql = new NpgsqlConnection(postgres!.ConnectionString);
         await sql.ExecuteAsync("""
             WITH inserted_mount AS (
                 INSERT INTO mounts (public_id, space_id, name, visibility, status, version, created_at, updated_at)

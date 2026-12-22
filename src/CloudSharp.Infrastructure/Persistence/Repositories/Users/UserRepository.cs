@@ -89,6 +89,7 @@ internal sealed class UserRepository(AppDbContext dbContext) : IUserRepository
 
         // 도메인 객체가 아니라 별도 엔티티만 추적해 입력 객체의 Id를 변경하지 않는다.
         dbContext.Users.Add(UserEntity.FromDomain(user));
+        dbContext.Events.Capture(user);
         return Task.FromResult(Result.Ok());
     }
 
@@ -122,6 +123,7 @@ internal sealed class UserRepository(AppDbContext dbContext) : IUserRepository
         versionEntry.OriginalValue = expectedVersion;
         versionEntry.IsModified = true;
 
+        dbContext.Events.Capture(user);
         return Task.FromResult(Result.Ok());
     }
 }

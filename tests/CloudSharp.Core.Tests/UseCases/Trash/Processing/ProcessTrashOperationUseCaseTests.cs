@@ -1,16 +1,20 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
+using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.TrashOperations;
+using CloudSharp.Core.Domain.Workers;
+using CloudSharp.Core.Messaging;
 using CloudSharp.Core.Tests.TestSupport.Builders;
 using CloudSharp.Core.Tests.UseCases.Files;
 using CloudSharp.Core.Tests.UseCases.Folders;
+using CloudSharp.Core.Tests.UseCases.Workers;
 using CloudSharp.Core.UseCases.Trash.Dtos;
 using CloudSharp.Core.UseCases.Trash.Processing;
 using CloudSharp.TestSupport.Fakes;
@@ -31,10 +35,10 @@ public class ProcessTrashOperationUseCaseTests
     private const int MaxAttempts = 5;
     private const long OtherOperationId = 906;
 
-    [TestCase(TrashOperationType.Trash, ContentLifecycleStatus.Trashed, TrashOperationEventKind.TreeTrashed)]
-    [TestCase(TrashOperationType.Restore, ContentLifecycleStatus.Active, TrashOperationEventKind.TreeRestored)]
+    [TestCase(TrashOperationType.Trash, ContentLifecycleStatus.Trashed, typeof(TreeTrashed))]
+    [TestCase(TrashOperationType.Restore, ContentLifecycleStatus.Active, typeof(TreeRestored))]
     public async Task ExecuteAsync_ShouldAdvanceChildrenBeforeCompletingRoot(
-        TrashOperationType type, ContentLifecycleStatus finalStatus, TrashOperationEventKind completion)
+        TrashOperationType type, ContentLifecycleStatus finalStatus, Type completion)
     {
         // Arrange
         var harness = new TrashWriteHarness();
@@ -128,7 +132,7 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(completed.Attempt, Is.EqualTo(operation.Attempt + 1));
         Assert.That(completed.ProcessedCount, Is.EqualTo(2L));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TreeTrashed, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TreeTrashed), operation.PublicId) }));
     }
 
     [TestCase(TrashOperationType.Trash, ContentLifecycleStatus.Active, TrashTestData.ExistingOperationId)]
@@ -161,7 +165,7 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(ports.TreeReads, Is.Empty);
         Assert.That(harness.UpdatedEntryIds, Is.Empty);
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationFailed, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationFailed), operation.PublicId) }));
     }
 
     [Test]
@@ -280,7 +284,7 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(harness.UpdatedEntryIds, Is.Empty);
         Assert.That(ports.Spaces.UpdateCalls, Is.Empty);
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationFailed, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationFailed), operation.PublicId) }));
     }
 
     [Test]
@@ -315,7 +319,7 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(harness.UpdatedEntryIds, Is.Empty);
         Assert.That(ports.Spaces.UpdateCalls, Is.Empty);
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationFailed, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationFailed), operation.PublicId) }));
     }
 
     [Test]
@@ -348,7 +352,7 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(usageUpdate.ExpectedVersion, Is.EqualTo(space.Version));
         Assert.That(harness.Operations.Updates.Last().Change.Status, Is.EqualTo(TrashOperationStatus.Completed));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TreePurged, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TreePurged), operation.PublicId) }));
     }
 
     [Test]
@@ -390,7 +394,7 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(completed.Status, Is.EqualTo(TrashOperationStatus.Completed));
         Assert.That(completed.ProcessedCount, Is.EqualTo(2L));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TreePurged, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TreePurged), operation.PublicId) }));
         Assert.That(harness.Transaction.RollbackCount, Is.Zero);
     }
 
@@ -453,7 +457,7 @@ public class ProcessTrashOperationUseCaseTests
             Is.EqualTo(new[] { ShareLinkTarget.Folder(SpaceId, MountId, root.Folder.Id) }));
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
         Assert.That(harness.Effects.Events,
-            Is.EqualTo(new[] { (TrashOperationEventKind.TrashOperationFailed, operation.PublicId) }));
+            Is.EqualTo(new[] { (typeof(TrashOperationFailed), operation.PublicId) }));
     }
 
     [TestCase(TrashOperationType.Trash, ContentLifecycleStatus.Trashing)]
@@ -491,7 +495,8 @@ public class ProcessTrashOperationUseCaseTests
         harness.Operations.Seed(operation);
         var waiting = WaitingOperation(ancestor);
         harness.Operations.Waiting = [waiting];
-        var useCase = UseCase(harness, new WorkerPorts(harness));
+        var ports = new WorkerPorts(harness);
+        var useCase = UseCase(harness, ports);
 
         // Act
         var result = await useCase.ExecuteAsync(new(operation.PublicId, WorkerId));
@@ -503,11 +508,37 @@ public class ProcessTrashOperationUseCaseTests
         Assert.That(harness.Operations.Updates.Last().Change.Status, Is.EqualTo(TrashOperationStatus.Completed));
         Assert.That(harness.Operations.WaitingReads.Select(read => read.PublicId),
             Is.EqualTo(new[] { operation.PublicId }));
+        Assert.That(ports.Deliveries.Reads, Is.EqualTo(new[] { ("TrashOperationRequested", waiting.PublicId) }));
         Assert.That(harness.Effects.Events, Is.EquivalentTo(new[]
         {
-            (TrashOperationEventKind.TreeTrashed, operation.PublicId),
-            (TrashOperationEventKind.TrashOperationRequested, waiting.PublicId),
+            (typeof(TreeTrashed), operation.PublicId),
+            (typeof(TrashOperationRequested), waiting.PublicId),
         }));
+    }
+
+    [TestCase(JobPublicationStatus.Pending, null, 0)]
+    [TestCase(JobPublicationStatus.Published, JobExecutionStatus.Processing, 0)]
+    [TestCase(JobPublicationStatus.Published, null, 1)]
+    public async Task ExecuteAsync_ShouldFinishWithoutWakingAnAncestorWithUnresolvedDelivery(
+        JobPublicationStatus publication, JobExecutionStatus? status, int alertCount)
+    {
+        var harness = new TrashWriteHarness();
+        var ancestor = Snapshot(100, status: ContentLifecycleStatus.Trashing);
+        var root = Snapshot(101, parent: ancestor, status: ContentLifecycleStatus.Trashing);
+        harness.SeedFolders(ancestor, root);
+        var operation = TrashTestData.Operation(TrashTestData.Target(root), root.Folder.Id);
+        harness.Operations.Seed(operation);
+        harness.Operations.Waiting = [WaitingOperation(ancestor)];
+        var ports = new WorkerPorts(harness);
+        ports.Deliveries.Snapshot = (type, _) => new(PublicId(800), type, 1, null, publication,
+            publication == JobPublicationStatus.Published ? Now.AddMinutes(-2) : null, Now,
+            status is null ? [] : [new(Consumers.Trash, status.Value, null)]);
+
+        var result = await UseCase(harness, ports).ExecuteAsync(new(operation.PublicId, WorkerId));
+
+        Assert.That(result.Value.Status, Is.EqualTo(TrashOperationStatus.Completed));
+        Assert.That(ports.Deliveries.Alerts, Has.Count.EqualTo(alertCount));
+        Assert.That(harness.Effects.Events, Is.EqualTo(new[] { (typeof(TreeTrashed), operation.PublicId) }));
     }
 
     [TestCase("")]
@@ -532,8 +563,9 @@ public class ProcessTrashOperationUseCaseTests
     private static ProcessTrashOperationUseCase UseCase(
         TrashWriteHarness harness, WorkerPorts ports, IShareLinkRevoker? shareLinkRevoker = null) => new(
         harness.Operations, harness.Operations, ports, harness.Folders, harness.Files, harness, harness,
-        ports, ports.Spaces, harness.Effects, harness.UnitOfWork, harness.Transaction, harness.Clock, LeaseDuration,
-        MaxAttempts, shareLinkRevoker ?? new RecordingShareLinkRevoker(harness.Session));
+        ports, ports.Spaces, harness.Effects,
+        harness.UnitOfWork, harness.Transaction, harness.Clock, new TrashProcessingSettings(LeaseDuration, MaxAttempts),
+        shareLinkRevoker ?? new RecordingShareLinkRevoker(harness.Session), ports.Deliveries.Guard);
 
     private static TrashOperationSnapshot WaitingOperation(FolderReadSnapshot ancestor) =>
         TrashTestData.Operation(TrashTestData.Target(ancestor), ancestor.Folder.Id, id: 905);
@@ -560,6 +592,7 @@ public class ProcessTrashOperationUseCaseTests
         : ITrashTreeReader, ITrashFileStorageDeleter
     {
         private readonly Queue<TrashTreeBatch> _batches = new(batches);
+        public RecordingDeliveries Deliveries { get; } = new();
 
         public FakeSpaceRepository Spaces { get; } = new();
         public List<(TrashOperationSnapshot Operation, long? OriginalTrashOperationId)> TreeReads { get; } = [];

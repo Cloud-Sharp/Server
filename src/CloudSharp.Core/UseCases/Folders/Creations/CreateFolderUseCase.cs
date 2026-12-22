@@ -150,7 +150,8 @@ public sealed class CreateFolderUseCase : IUseCase<CreateFolderCommand, FolderRe
             parent?.Folder.Id,
             command.Mount.Space.UserId,
             command.Name,
-            Clock!.UtcNow);
+            Clock!.UtcNow,
+            new(command.Mount.Space.SpacePublicId, command.Mount.MountPublicId));
         if (createResult.IsFailed)
         {
             return FolderUseCaseSupport.TranslateDomainFailure<FolderResultDto>(createResult.Errors);

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using Dapper;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +18,19 @@ internal sealed class DapperDbSession(AppDbContext dbContext)
     /// 호출자는 이 연결을 직접 폐기하면 안 된다.
     /// </summary>
     public DbConnection Connection => dbContext.Database.GetDbConnection();
+
+    /// <summary>조건부 단일 Aggregate 쓰기의 성공이 확인된 뒤에만 이벤트를 등록한다.</summary>
+    public async Task<int> ExecuteMutationAsync(
+        AggregateRoot source, string sql, object? parameters, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (dbContext.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("A mutation requires an active transaction.");
+
+        var affected = await Connection.ExecuteAsync(CreateCommand(sql, parameters, cancellationToken: cancellationToken));
+        if (affected > 0) dbContext.Events.Capture(source);
+        return affected;
+    }
 
     /// <summary>
     /// 현재 EF Core 트랜잭션을 자동으로 결합한 Dapper 명령을 만든다.

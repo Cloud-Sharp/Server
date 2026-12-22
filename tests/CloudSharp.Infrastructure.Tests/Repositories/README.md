@@ -1,6 +1,40 @@
 # Repositories
 
-Repository contract tests with real PostgreSQL. Every suite below runs by default with `dotnet test`, and so in PR CI. Each suite has its own `TestCategory`, so `--filter 'TestCategory=<category>'` runs one suite alone. The tests use Docker `postgres:17-alpine` through `Testcontainers.PostgreSql`; Docker, PostgreSQL, or contract failures are reported rather than skipped or treated as success.
+Repository contract tests use real PostgreSQL. The suites below run by default with `dotnet test` and in PR CI. Use `--filter 'TestCategory=<category>'` to run a suite alone. Setup and contract failures fail the test run.
+
+## Database lifetime and isolation
+
+By default, the first call to `RepositoryDatabase.CreateAsync` starts one `postgres:17-alpine` Testcontainer. The repository fixtures and `TagEntityPersistenceTests` share it. NUnit disposes it when the `Persistence` namespace finishes. GitHub Actions uses this mode even if a local connection string is present. Fixtures with their own servers, including the API tests, keep managing them independently.
+
+Each fixture gets a database named `cs_repo_<run GUID>_<sequence>`. Cases that add enum labels get an extra database. Cleanup drops only databases created by that run. Concurrent `dotnet test` processes can use the same server. Cases within a fixture still share its database and keep their existing reset or seed logic. Keep these fixtures nonparallel because some tests record all Npgsql commands in the process.
+
+## Optional local PostgreSQL
+
+For repeated local runs, set `CLOUDSHARP_REPOSITORY_TEST_POSTGRES` in the test process environment. Use a **dedicated test server** on `127.0.0.1`, `localhost`, or `::1` with a role that can create databases. The configured database is used for administration only and defaults to `postgres`. Both `CI=true` and `GITHUB_ACTIONS=true` independently disable this option.
+
+For example, run the following in PowerShell from the repository root. Start the container once and repeat the test command as needed.
+
+```powershell
+$password = [guid]::NewGuid().ToString('N')
+docker run --detach --rm --name cloudsharp-repository-tests --publish 127.0.0.1:55432:5432 --env "POSTGRES_PASSWORD=$password" postgres:17-alpine
+if ($LASTEXITCODE) { throw 'Could not start the repository test server' }
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    docker exec cloudsharp-repository-tests pg_isready -q -h 127.0.0.1 -U postgres
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Seconds 1
+}
+if ($LASTEXITCODE) { throw 'PostgreSQL is not ready' }
+$env:CLOUDSHARP_REPOSITORY_TEST_POSTGRES = "Host=127.0.0.1;Port=55432;Database=postgres;Username=postgres;Password=$password"
+
+dotnet test tests/CloudSharp.Infrastructure.Tests -c Release --filter 'TestCategory=FileRepositoryContract'
+```
+
+Unset the variable to return to Testcontainers. Stopping this disposable local server removes any databases left by a forcibly interrupted run. Wait for other runs using it to finish first.
+
+```powershell
+Remove-Item Env:CLOUDSHARP_REPOSITORY_TEST_POSTGRES
+docker stop cloudsharp-repository-tests
+```
 
 ## Folder·Content repository contract suite
 

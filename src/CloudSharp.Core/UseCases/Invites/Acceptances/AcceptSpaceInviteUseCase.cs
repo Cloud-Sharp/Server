@@ -206,7 +206,7 @@ public sealed class AcceptSpaceInviteUseCase : IUseCase<AcceptSpaceInviteCommand
             user.Id,
             [viewers[0]],
             invite.CreatedByUserId,
-            now);
+            now, space.PublicId, user.PublicId);
         if (membershipCreation.IsFailed)
         {
             return Result.Fail<AcceptSpaceInviteResultDto>(membershipCreation.Errors);
@@ -214,7 +214,7 @@ public sealed class AcceptSpaceInviteUseCase : IUseCase<AcceptSpaceInviteCommand
 
         var membership = membershipCreation.Value;
         var observedVersion = invite.Version;
-        var acceptance = invite.RecordAcceptance(now);
+        var acceptance = invite.RecordAcceptance(now, space.PublicId);
         if (acceptance.IsFailed)
         {
             return Result.Fail<AcceptSpaceInviteResultDto>(acceptance.Errors);

@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Idempotency;
+using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
@@ -6,9 +7,12 @@ using CloudSharp.Core.Abstractions.Persistence.Folders;
 using CloudSharp.Core.Abstractions.Persistence.Invites;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
 using CloudSharp.Core.Abstractions.Persistence.Mounts;
+using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Abstractions.Persistence.Spaces;
 using CloudSharp.Core.Abstractions.Persistence.Tags;
+using CloudSharp.Core.Abstractions.Persistence.Trash;
 using CloudSharp.Core.Abstractions.Persistence.Users;
+using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Abstractions.Transactions;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
@@ -16,9 +20,12 @@ using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Invites;
 using CloudSharp.Core.Domain.Memberships;
 using CloudSharp.Core.Domain.Mounts;
+using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Tags;
+using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Domain.Users;
+using CloudSharp.Core.UseCases.Trash.Recoveries;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
@@ -27,10 +34,13 @@ using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Repositories.Folders;
 using CloudSharp.Infrastructure.Persistence.Repositories.Invites;
 using CloudSharp.Infrastructure.Persistence.Repositories.Memberships;
+using CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
 using CloudSharp.Infrastructure.Persistence.Repositories.Mounts;
 using CloudSharp.Infrastructure.Persistence.Repositories.Spaces;
+using CloudSharp.Infrastructure.Persistence.Repositories.Trash;
 using CloudSharp.Infrastructure.Persistence.Repositories.Tags;
 using CloudSharp.Infrastructure.Persistence.Repositories.Users;
+using CloudSharp.Infrastructure.Persistence.Repositories.Workers;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -81,6 +91,12 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<ContentLifecycleStatus>(ContentLifecycleStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<TagStatus>(TagStatusEnumName, nameTranslator: EnumNameTranslator)
+                    .MapEnum<OutboxStatus>("outbox_status_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<WorkerExecutionStatus>("worker_execution_status_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<ContentTargetType>("target_type_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<ShareLinkStatus>("share_link_status_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<TrashOperationType>("trash_operation_type_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<TrashOperationStatus>("trash_operation_status_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisType>(AnalysisTypeEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<FileAnalysisStatus>(AnalysisStatusEnumName, nameTranslator: EnumNameTranslator)));
         services.AddScoped<ITransactionExecutor, EfCoreTransactionExecutor>();
@@ -88,6 +104,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IIdempotencyTransactionContext>(provider =>
             provider.GetRequiredService<IdempotencyTransactionContext>());
         services.AddScoped<IUnitOfWork, EfCoreUnitOfWork>();
+        services.AddScoped<IEventCollector>(sp => sp.GetRequiredService<AppDbContext>().Events);
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<ISpaceRepository, SpaceRepository>();
         services.AddScoped<ISpaceDetailsReader, SpaceDetailsReader>();
@@ -131,7 +148,29 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFileTagReader, FileTagReader>();
         services.AddScoped<IFileTagWriter, FileTagWriter>();
         services.AddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
+        services.AddScoped<IFileAnalysisWriter, FileAnalysisWriter>();
+        services.AddScoped<IFileAnalysisResultPointerWriter, FileAnalysisResultPointerWriter>();
+        services.AddScoped<IFileAnalysisReader, FileAnalysisReader>();
+        services.AddScoped<IFileAnalysisMaintenanceReader, FileAnalysisReader>();
+        services.AddScoped<IShareLinkWriter, ShareLinkWriter>();
+        services.AddScoped<IShareLinkRevoker, ShareLinkRevoker>();
+        services.AddScoped<ITrashOperationWriter, TrashOperationWriter>();
+        services.AddScoped<ITrashOperationReader, TrashOperationReader>();
+        var trashBatchSize = configuration.GetValue("Workers:Trash:BatchSize", 100);
+        if (trashBatchSize < 1) throw new InvalidOperationException("Invalid worker trash batch size.");
+        services.AddScoped<ITrashTreeReader>(provider =>
+            new TrashTreeReader(provider.GetRequiredService<AppDbContext>(), trashBatchSize));
+        var recovery = configuration.GetSection("Workers:TrashRecovery").Get<TrashRecoverySettings>()
+            ?? new TrashRecoverySettings();
+        if (recovery.MaxAttempts < 1 || recovery.PendingDelay < TimeSpan.Zero
+            || recovery.InitialBackoff < TimeSpan.Zero || recovery.MaximumBackoff < recovery.InitialBackoff
+            || recovery.Jitter < TimeSpan.Zero)
+            throw new InvalidOperationException("Invalid worker trash recovery settings.");
+        services.AddSingleton(recovery);
+        services.AddScoped<ITrashMaintenanceReader, TrashMaintenanceReader>();
         services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
+        services.AddScoped<IJobExecutionRepository, JobExecutionRepository>();
+        services.AddScoped<IJobDeliveryStatusReader, JobDeliveryStatusReader>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();

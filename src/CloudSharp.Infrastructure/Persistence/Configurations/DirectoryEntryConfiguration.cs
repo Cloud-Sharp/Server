@@ -68,6 +68,12 @@ public sealed class DirectoryEntryConfiguration : IEntityTypeConfiguration<Direc
             .HasForeignKey(entry => entry.CreatedByUserId)
             .OnDelete(DeleteBehavior.Restrict)
             .HasConstraintName("fk_entries_created_by");
+        builder.HasOne<TrashOperationEntity>()
+            .WithMany()
+            .HasForeignKey(entry => new { entry.TrashOperationId, entry.MountId })
+            .HasPrincipalKey(operation => new { operation.Id, operation.MountId })
+            .OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_entries_trash_operation");
 
         builder.HasIndex(entry => entry.PublicId).IsUnique().HasDatabaseName("ux_directory_entries_public_id");
         builder.HasIndex(entry => new { entry.MountId, entry.ParentFolderId, entry.NormalizedName })
@@ -94,6 +100,9 @@ public sealed class DirectoryEntryConfiguration : IEntityTypeConfiguration<Direc
         builder.HasIndex(entry => new { entry.CreatedByUserId, entry.CreatedAt })
             .IsDescending(false, true)
             .HasDatabaseName("idx_entries_created_by");
+        builder.HasIndex(entry => new { entry.TrashOperationId, entry.MountId })
+            .HasFilter("trash_operation_id IS NOT NULL")
+            .HasDatabaseName("idx_entries_trash_operation");
         builder.HasIndex(entry => entry.PurgedAt)
             .HasFilter("lifecycle_status = 'PURGED'")
             .HasDatabaseName("idx_entries_purged_at");

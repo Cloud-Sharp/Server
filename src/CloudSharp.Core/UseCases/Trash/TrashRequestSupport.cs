@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Folders;
@@ -179,7 +179,8 @@ internal static class TrashRequestSupport
         TrashRootEntry root,
         DateTimeOffset now,
         ITrashOperationWriter operationWriter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ContentLocation location = default)
     {
         var targetType = root.Type == ContentEntryType.Folder
             ? TrashOperationTargetType.Folder
@@ -190,14 +191,14 @@ internal static class TrashRequestSupport
             requestedByUserId,
             operationType,
             new TrashOperationTarget(root.EntryId, targetType, root.PublicId),
-            now);
+            now, location);
         if (createResult.IsFailed)
         {
             return Result.Fail<TrashOperationSnapshot>(createResult.Errors);
         }
 
         var snapshot = TrashOperationSnapshot.FromDomain(createResult.Value);
-        var addResult = await operationWriter.AddAsync(snapshot, cancellationToken);
+        var addResult = await operationWriter.AddAsync(createResult.Value, cancellationToken);
         if (addResult.IsFailed)
         {
             return Result.Fail<TrashOperationSnapshot>(addResult.Errors);
@@ -207,24 +208,16 @@ internal static class TrashRequestSupport
     }
 
     /// <summary>
-    /// 작업 전달 Outbox 이벤트와, 요청 유형이 감사를 남기는 경우 요청 감사를 등록한 뒤 저장한다.
+    /// 필요한 요청 감사를 등록하고 작업과 도메인 이벤트를 함께 저장한다.
     /// 저장 실패는 요청 오류로 바꾼다.
     /// </summary>
     internal static async Task<Result> CommitRequestAsync(
         TrashOperationSnapshot operation,
-        ITrashOperationEventWriter eventWriter,
         ITrashOperationAuditWriter? auditWriter,
         IUnitOfWork unitOfWork,
         bool isRestore,
         CancellationToken cancellationToken)
     {
-        var eventResult = await eventWriter.AddAsync(
-            TrashOperationEventKind.TrashOperationRequested, operation.PublicId, cancellationToken);
-        if (eventResult.IsFailed)
-        {
-            return eventResult;
-        }
-
         if (auditWriter is not null)
         {
             var auditResult = await auditWriter.RecordRequestAsync(operation, cancellationToken);

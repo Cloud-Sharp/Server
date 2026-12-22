@@ -1,5 +1,4 @@
 using System.Text.Json;
-using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Tags;
@@ -22,32 +21,26 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.Execution;
 
 public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCommand, ExecuteFileAnalysisResultDto>
 {
-    private IFileAnalysisReader AnalysisReader { get; } = null!;
-    private IFileAccessReader FileAccessReader { get; } = null!;
-    private IFileAnalysisWriter AnalysisWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private IFileAnalysisResultPointerWriter ResultPointerWriter { get; } = null!;
-    private IFileAnalysisAutoTagReader AutoTagReader { get; } = null!;
-    private ITagWriter TagWriter { get; } = null!;
-    private IFileTagReader FileTagReader { get; } = null!;
-    private IFileTagWriter FileTagWriter { get; } = null!;
-    private IFileAnalysisEventWriter EventWriter { get; } = null!;
-    private IFileScanEventWriter ScanEventWriter { get; } = null!;
-    private ITagCreatedEventWriter TagCreatedEventWriter { get; } = null!;
-    private IFileTagsChangedEventWriter TagsChangedEventWriter { get; } = null!;
-    private IMalwareScanner MalwareScanner { get; } = null!;
-    private IMetadataExtractor MetadataExtractor { get; } = null!;
-    private IThumbnailGenerator ThumbnailGenerator { get; } = null!;
-    private IFileAnalysisPreviewKindSelector PreviewKindSelector { get; } = null!;
-    private IFileAnalysisAutoTagColorSelector AutoTagColorSelector { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private FileAnalysisWorkerSettings Settings { get; } = null!;
+    private IFileAnalysisReader AnalysisReader { get; }
+    private IFileAccessReader FileAccessReader { get; }
+    private IFileAnalysisWriter AnalysisWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private IFileAnalysisResultPointerWriter ResultPointerWriter { get; }
+    private IFileAnalysisAutoTagReader AutoTagReader { get; }
+    private ITagWriter TagWriter { get; }
+    private IFileTagReader FileTagReader { get; }
+    private IFileTagWriter FileTagWriter { get; }
+    private IMalwareScanner MalwareScanner { get; }
+    private IMetadataExtractor MetadataExtractor { get; }
+    private IThumbnailGenerator ThumbnailGenerator { get; }
+    private IFileAnalysisPreviewKindSelector PreviewKindSelector { get; }
+    private IFileAnalysisAutoTagColorSelector AutoTagColorSelector { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private FileAnalysisWorkerSettings Settings { get; }
 
-    public ExecuteFileAnalysisUseCase() { }
-
-    internal ExecuteFileAnalysisUseCase(
+    public ExecuteFileAnalysisUseCase(
         IFileAnalysisReader analysisReader,
         IFileAccessReader fileAccessReader,
         IFileAnalysisWriter analysisWriter,
@@ -57,10 +50,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         ITagWriter tagWriter,
         IFileTagReader fileTagReader,
         IFileTagWriter fileTagWriter,
-        IFileAnalysisEventWriter eventWriter,
-        IFileScanEventWriter scanEventWriter,
-        ITagCreatedEventWriter tagCreatedEventWriter,
-        IFileTagsChangedEventWriter tagsChangedEventWriter,
         IMalwareScanner malwareScanner,
         IMetadataExtractor metadataExtractor,
         IThumbnailGenerator thumbnailGenerator,
@@ -80,10 +69,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         TagWriter = tagWriter;
         FileTagReader = fileTagReader;
         FileTagWriter = fileTagWriter;
-        EventWriter = eventWriter;
-        ScanEventWriter = scanEventWriter;
-        TagCreatedEventWriter = tagCreatedEventWriter;
-        TagsChangedEventWriter = tagsChangedEventWriter;
         MalwareScanner = malwareScanner;
         MetadataExtractor = metadataExtractor;
         ThumbnailGenerator = thumbnailGenerator;
@@ -107,16 +92,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             return validation.ToFailureResult<ExecuteFileAnalysisResultDto>();
         }
 
-        if (AnalysisReader is null || FileAccessReader is null || AnalysisWriter is null || FileWriter is null
-            || ResultPointerWriter is null || AutoTagReader is null || TagWriter is null || FileTagReader is null
-            || FileTagWriter is null || EventWriter is null || ScanEventWriter is null || TagCreatedEventWriter is null
-            || TagsChangedEventWriter is null || MalwareScanner is null || MetadataExtractor is null
-            || ThumbnailGenerator is null || PreviewKindSelector is null || AutoTagColorSelector is null
-            || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
-        {
-            return Result.Fail<ExecuteFileAnalysisResultDto>(CommonError.DependencyUnavailable());
-        }
-
         var read = await AnalysisReader.ReadAsync(command.AnalysisPublicId, cancellationToken);
         if (read.IsFailed)
         {
@@ -126,6 +101,13 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         if (read.Value?.Analysis is not { } observed)
         {
             return Result.Ok(new ExecuteFileAnalysisResultDto(null, null, false, null));
+        }
+
+        // 잘못 배정된 메시지가 다른 유형의 실행기를 부르지 않도록 점유와 종료 상태보다 먼저 확인한다.
+        if (observed.AnalysisType != command.AnalysisType)
+        {
+            return Result.Fail<ExecuteFileAnalysisResultDto>(new JobError(
+                ErrorCodes.Job.SchemaUnsupported, "The message analysis type does not match the stored execution."));
         }
 
         if (observed.Status is FileAnalysisStatus.Completed or FileAnalysisStatus.Partial or FileAnalysisStatus.Failed
@@ -229,14 +211,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
                 return Result.Fail<ClaimResult>(updated.Errors);
             }
 
-            var outcome = await EventWriter.AddOutcomeAsync(
-                observed.PublicId, observed.AnalysisType, FileAnalysisStatus.Failed,
-                ErrorCodes.FileAnalysis.TargetUnavailable, cancellationToken);
-            if (outcome.IsFailed)
-            {
-                return Result.Fail<ClaimResult>(outcome.Errors);
-            }
-
             var savedFailure = await UnitOfWork.SaveChangesAsync(cancellationToken);
             if (savedFailure.IsFailed)
             {
@@ -277,14 +251,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         if (updated.IsFailed)
         {
             return Result.Fail<ExecuteFileAnalysisResultDto>(updated.Errors);
-        }
-
-        var outcome = await EventWriter.AddOutcomeAsync(
-            observed.PublicId, observed.AnalysisType, FileAnalysisStatus.Failed,
-            ErrorCodes.FileAnalysis.TargetUnavailable, cancellationToken);
-        if (outcome.IsFailed)
-        {
-            return Result.Fail<ExecuteFileAnalysisResultDto>(outcome.Errors);
         }
 
         var saved = await UnitOfWork.SaveChangesAsync(cancellationToken);
@@ -504,7 +470,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         FileAccessReadSnapshot? target = null;
         if (analysis.AnalysisType is FileAnalysisType.Metadata or FileAnalysisType.Thumbnail)
         {
-            var targetRead = await FileAccessReader.FindByIdAsync(analysis.FileId, cancellationToken);
+            // 포인터만 옮길 때는 파일 버전 충돌이 없다. 완료 여부를 정하기 전에 영구 삭제와 순서를 확정한다.
+            var targetRead = await FileAccessReader.FindByIdForUpdateAsync(analysis.FileId, cancellationToken);
             if (targetRead.IsFailed)
             {
                 return Result.Fail<ApplicationResult>(targetRead.Errors);
@@ -563,13 +530,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             return Result.Fail<ApplicationResult>(applied.Errors);
         }
 
-        var outcome = await EventWriter.AddOutcomeAsync(
-            analysis.PublicId, analysis.AnalysisType, analysis.Status, analysis.ErrorCode, cancellationToken);
-        if (outcome.IsFailed)
-        {
-            return Result.Fail<ApplicationResult>(outcome.Errors);
-        }
-
         var saved = await UnitOfWork.SaveChangesAsync(cancellationToken);
         return saved.IsFailed
             ? Result.Fail<ApplicationResult>(saved.Errors)
@@ -596,31 +556,17 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             return Result.Fail<ApplicationResult>(updated.Errors);
         }
 
-        var outcome = await EventWriter.AddOutcomeAsync(
-            analysis.PublicId, analysis.AnalysisType, FileAnalysisStatus.Failed, errorCode, cancellationToken);
-        if (outcome.IsFailed)
-        {
-            return Result.Fail<ApplicationResult>(outcome.Errors);
-        }
-
         var retryScheduled = false;
         if (FileAnalysisExecutionPolicy.CanRetry(analysis, errorCode, Settings))
         {
-            var retry = analysis.ScheduleRetry(now);
+            var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
+            var retry = analysis.ScheduleRetry(now, availableAt);
             if (retry.IsSuccess)
             {
                 var added = await AnalysisWriter.AddAsync(retry.Value, cancellationToken);
                 if (added.IsFailed)
                 {
                     return Result.Fail<ApplicationResult>(added.Errors);
-                }
-
-                var availableAt = FileAnalysisExecutionPolicy.RetryAvailableAt(now, analysis.Attempt, Settings.Retry);
-                var planned = await EventWriter.AddPlannedAsync(
-                    retry.Value.PublicId, retry.Value.AnalysisType, availableAt, cancellationToken);
-                if (planned.IsFailed)
-                {
-                    return Result.Fail<ApplicationResult>(planned.Errors);
                 }
 
                 retryScheduled = true;
@@ -630,7 +576,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         if (!retryScheduled && analysis.AnalysisType == FileAnalysisType.MalwareScan
             && errorCode is not (ErrorCodes.FileAnalysis.TargetUnavailable or ErrorCodes.FileAnalysis.ScanDisabled))
         {
-            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, ScanEventWriter, now)
+            var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
                 .ExecuteAsync(analysis.FileId, FileScanStatus.Failed, cancellationToken);
             if (applied.IsFailed)
             {
@@ -664,14 +610,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             return Result.Fail<ApplicationResult>(updated.Errors);
         }
 
-        var outcome = await EventWriter.AddOutcomeAsync(
-            analysis.PublicId, analysis.AnalysisType, FileAnalysisStatus.Failed,
-            ErrorCodes.FileAnalysis.TargetUnavailable, cancellationToken);
-        if (outcome.IsFailed)
-        {
-            return Result.Fail<ApplicationResult>(outcome.Errors);
-        }
-
         var saved = await UnitOfWork.SaveChangesAsync(cancellationToken);
         return saved.IsFailed
             ? Result.Fail<ApplicationResult>(saved.Errors)
@@ -694,7 +632,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             : analysis.Status == FileAnalysisStatus.Partial
                 ? FileScanStatus.Failed
                 : FileScanStatus.Passed;
-        return await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, ScanEventWriter, now)
+        return await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
             .ExecuteAsync(analysis.FileId, outcome, cancellationToken);
     }
 
@@ -720,7 +658,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         {
             var tagged = await new ApplyAutoTagsStep(
                     target.File, now, AutoTagReader, TagWriter, FileTagReader, FileTagWriter,
-                    TagCreatedEventWriter, TagsChangedEventWriter, FileWriter, AutoTagColorSelector, UnitOfWork)
+                    FileWriter, AutoTagColorSelector, UnitOfWork)
                 .ExecuteAsync(analysis.FileId, output.Metadata!.Group, cancellationToken);
             if (tagged.IsFailed)
             {
@@ -754,11 +692,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             return Result.Fail(thumbnail.Errors);
         }
 
-        var added = await AnalysisWriter.AddAsync(thumbnail.Value, cancellationToken);
-        return added.IsFailed
-            ? added
-            : await EventWriter.AddPlannedAsync(
-                thumbnail.Value.PublicId, FileAnalysisType.Thumbnail, now, cancellationToken);
+        return await AnalysisWriter.AddAsync(thumbnail.Value, cancellationToken);
     }
 
     private static bool IsUnavailable(FileAccessReadSnapshot target) =>

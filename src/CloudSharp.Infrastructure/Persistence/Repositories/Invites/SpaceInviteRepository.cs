@@ -46,6 +46,7 @@ internal sealed class SpaceInviteRepository(AppDbContext dbContext) : ISpaceInvi
         cancellationToken.ThrowIfCancellationRequested();
 
         dbContext.SpaceInvites.Add(SpaceInviteEntity.FromDomain(invite));
+        dbContext.Events.Capture(invite);
         return Task.FromResult(Result.Ok());
     }
 
@@ -77,6 +78,7 @@ internal sealed class SpaceInviteRepository(AppDbContext dbContext) : ISpaceInvi
         versionEntry.OriginalValue = expectedVersion;
         versionEntry.IsModified = true;
 
+        dbContext.Events.Capture(invite);
         return Task.FromResult(Result.Ok());
     }
 }

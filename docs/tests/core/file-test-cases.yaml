@@ -308,8 +308,8 @@ use_cases:
           - 쓰기 트랜잭션에서 IAdminFileReader.FindByPublicIdAsync로 파일을 읽고 버전을 대조한다. Mount 잠금은 0회다.
           - File.ReleaseMalware로 MalwareReleasedAt과 UpdatedAt을 고정 시각으로 바꾸고 버전 8인 파일을 IFileWriter.UpdateAsync에 expectedVersion=7로 한 번 등록한다.
           - IFileMalwareReleaseAuditWriter로 Admin.Actor, 대상 파일, 사유 "오탐 확인"을 담은 AuditEvent를 한 번 등록한다.
-          - IFileMalwareReleasedEventWriter로 해당 파일의 FileMalwareReleased를 Outbox에 한 번 등록한다.
-          - 등록 순서는 파일 변경, AuditEvent, Outbox 순이다.
+          - FileWriter가 수락한 파일에서 FileMalwareReleased 한 건을 확인한다.
+          - 파일 변경 등록과 필수 감사가 성공한 뒤 UnitOfWork가 이벤트를 함께 저장한다.
           - 같은 트랜잭션에서 IUnitOfWork.SaveChangesAsync를 한 번 호출한 뒤 조상, 분석·태그, 스캔 정책을 읽어 상세를 만들고 한 번 커밋한다. 롤백은 0회다.
           - AdminFileResultDto의 Version=8, MalwareReleasedAt과 File.UpdatedAt은 고정 시각이다. Scan.Status=MALICIOUS, AccessStatus=AVAILABLE, Preview=(AVAILABLE, IMAGE, true)다.
           - 파일·Space·Mount·부모 PublicId와 파일 위치를 유지하고 최상위부터 부모까지의 Ancestors와 활성 Tags를 반환한다.
@@ -374,10 +374,10 @@ use_cases:
           - 버전 8 파일을 원본 버전 7로 등록하려다 실패한 오류를 전파한다.
           - 감사·Outbox 등록, 저장 및 커밋을 호출하지 않고 롤백한다.
       - id: FL-07-13
-        given: 파일 변경 등록은 성공하지만 IFileMalwareReleaseAuditWriter 또는 IFileMalwareReleasedEventWriter가 DEPENDENCY_UNAVAILABLE을 반환한다.
-        when: 두 포트를 각각 실패시켜 해제를 요청한다.
+        given: 파일 변경 등록은 성공하지만 IFileMalwareReleaseAuditWriter가 DEPENDENCY_UNAVAILABLE을 반환한다.
+        when: 관리자가 격리 해제를 요청한다.
         then:
-          - 실패한 포트의 오류를 전파한다. 감사가 실패하면 Outbox 등록은 0회이고, Outbox가 실패하면 감사는 이미 한 번 등록된 상태다.
+          - 감사 포트의 오류를 전파한다. 파일에 남은 해제 이벤트는 커밋되지 않는다.
           - SaveChangesAsync, 상세 구성 및 커밋은 0회다. 파일 변경과 실패 전에 등록한 기록을 포함한 트랜잭션을 한 번 롤백한다.
       - id: FL-07-14
         given: 버전 7을 읽은 뒤 휴지통 처리에서 버전을 먼저 올려 SaveChangesAsync가 PRECONDITION_FAILED를 반환한다.

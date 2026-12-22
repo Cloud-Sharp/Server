@@ -88,7 +88,7 @@ internal static class ContentRepositoryLocking
     }
 
     public static Task<bool> TerminateSessionAsync(NpgsqlConnection observer, int backendPid) =>
-        observer.QuerySingleAsync<bool>("SELECT pg_terminate_backend(@Pid)", new { Pid = backendPid });
+        RepositoryDatabase.TerminateSessionAsync(observer, backendPid);
 }
 
 internal sealed class ContentReaderCall<T>(int backendPid, Task<T> call)

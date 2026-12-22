@@ -1,4 +1,4 @@
-using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Domain.ShareLinks.Event;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -35,7 +35,7 @@ public sealed class ActivateShareLinkUseCaseTests
         Assert.That(update.Link.DisabledAt, Is.Null);
         Assert.That(result.Value.Version, Is.EqualTo(link.Version + 1));
         Assert.That(result.Value.ShareLink.Status, Is.EqualTo(ShareLinkStatus.Active));
-        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (ShareLinkEventKind.ShareLinkActivated, link.PublicId) }));
+        Assert.That(harness.Store.Events, Is.EqualTo(new[] { (typeof(ShareLinkActivated), link.PublicId) }));
         Assert.That(harness.Locks, Is.EqualTo(new[] { (context.MountId, ContentTreeLockMode.Shared) }));
         Assert.That(harness.WritesAtSave, Is.EqualTo(new[] { (0, 1, 1) }));
         harness.AssertCommitted();

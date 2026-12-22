@@ -71,6 +71,7 @@ internal sealed class FileWriter(AppDbContext dbContext) : IFileWriter
             storageEntry.Property(tracked => tracked.MalwareReleasedAt).IsModified = true;
         }
 
+        dbContext.Events.Capture(file);
         return Task.FromResult(Result.Ok());
     }
 }

@@ -8,12 +8,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
-using Testcontainers.PostgreSql;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Users;
 
 /// <summary>
-/// 실제 PostgreSQL 17 컨테이너에서 <c>UserRepository</c>의 조회·staging·동시성·장애 계약을
+/// 실제 PostgreSQL 17에서 <c>UserRepository</c>의 조회·staging·동시성·장애 계약을
 /// DI 등록 그대로 검증한다. 저장은 UnitOfWork, commit/rollback은 TransactionExecutor가 담당한다.
 /// </summary>
 [TestFixture]
@@ -26,19 +25,12 @@ public sealed class UserRepositoryIntegrationTests
     private const string UnreachableConnectionString =
         "Host=localhost;Port=1;Database=cloudsharp;Username=cloudsharp;Password=cloudsharp";
 
-    private PostgreSqlContainer? postgres;
+    private RepositoryDatabase? postgres;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
-        postgres = new PostgreSqlBuilder()
-            .WithImage("postgres:17-alpine")
-            .WithDatabase("cloudsharp_user_repository_tests")
-            .WithUsername("postgres")
-            .WithPassword("postgres")
-            .Build();
-
-        await postgres.StartAsync();
+        postgres = await RepositoryDatabase.CreateAsync("cloudsharp_user_repository_tests");
 
         await using var scope = CreateScope();
         await scope.Context.Database.EnsureCreatedAsync();
@@ -837,7 +829,7 @@ public sealed class UserRepositoryIntegrationTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:PostgreSql"] = connectionString ?? postgres!.GetConnectionString(),
+                ["ConnectionStrings:PostgreSql"] = connectionString ?? postgres!.ConnectionString,
             })
             .Build();
         var services = new ServiceCollection();

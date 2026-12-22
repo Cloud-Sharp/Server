@@ -77,6 +77,7 @@ internal sealed class SpaceOwnershipMembershipRepository(AppDbContext dbContext)
         ct.ThrowIfCancellationRequested();
 
         SpaceMembershipRepository.StageAdd(dbContext, membership);
+        dbContext.Events.Capture(membership);
         return Task.FromResult(Result.Ok());
     }
 }
