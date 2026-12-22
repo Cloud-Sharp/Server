@@ -1,6 +1,9 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Workers;
+using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Time;
+using CloudSharp.Core.Messaging;
+using CloudSharp.Core.UseCases.Workers;
 using CloudSharp.Infrastructure.Auth.Sessions;
 using CloudSharp.Infrastructure.Messaging;
 using CloudSharp.Infrastructure.Persistence.DbContext;
@@ -28,7 +31,12 @@ internal static class WorkerHost
 
         var mode = modes[0];
         var builder = Host.CreateApplicationBuilder(args.Where(arg => arg != mode).ToArray());
-        builder.Services.Configure<HostOptions>(options => options.ServicesStopConcurrently = true);
+        builder.Services.Configure<HostOptions>(options =>
+        {
+            options.ServicesStopConcurrently = true;
+            if (builder.Configuration["shutdownTimeoutSeconds"] is null)
+                options.ShutdownTimeout = TimeSpan.FromSeconds(45);
+        });
         builder.Services.AddSingleton<IClock>(new SystemClock(TimeProvider.System));
         builder.Services.AddPostgreSqlPersistence(builder.Configuration);
         builder.Services.AddRedisSessionStore(builder.Configuration);
@@ -40,11 +48,36 @@ internal static class WorkerHost
         }
         if (mode is Combined or NotificationOnly)
         {
-            builder.Services.AddEventConsumers();
+            string[] groups = [Consumers.Notification];
+            builder.Services.AddEventConsumers(builder.Configuration, groups);
             builder.Services.AddWorkerJobServices();
-            builder.Services.AddHostedService<NotificationWorker>();
+            if (mode == NotificationOnly)
+            {
+                builder.Services.AddStandaloneNotificationConsumer();
+                builder.Services.AddHostedService<NotificationWorker>();
+            }
+            else
+            {
+                builder.Services.AddWorkerRecovery(builder.Configuration);
+                AddConsumerWorkers(builder.Services, groups);
+            }
         }
 
         return builder;
+    }
+
+    internal static void AddConsumerWorkers(IServiceCollection services, params string[] groups)
+    {
+        services.AddOptions<HostOptions>().Validate<IServiceScopeFactory>((options, factory) =>
+        {
+            using var scope = factory.CreateScope();
+            JobRegistrationPolicy.Validate(scope.ServiceProvider.GetRequiredService<WorkerJobSettings>(),
+                scope.ServiceProvider.GetServices<IJobHandler>(), options.ShutdownTimeout);
+            return true;
+        });
+        foreach (var group in groups)
+            services.AddSingleton<IHostedService>(provider => new ConsumerGroupWorker(
+                provider.GetRequiredKeyedService<IConsumerGroupRunner>(group),
+                provider.GetRequiredService<ILogger<ConsumerGroupWorker>>()));
     }
 }

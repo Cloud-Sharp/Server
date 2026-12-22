@@ -1,7 +1,6 @@
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -16,20 +15,18 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.Planning;
 
 public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto>
 {
-    private IAdminFileReader AdminFileReader { get; } = null!;
-    private IFileAccessReader FileAccessReader { get; } = null!;
-    private IFileAnalysisReader AnalysisReader { get; } = null!;
-    private IMalwareScanPolicyReader ScanPolicyReader { get; } = null!;
-    private IFileAnalysisWriter AnalysisWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private FileAnalysisWorkerSettings Settings { get; } = null!;
+    private IAdminFileReader AdminFileReader { get; }
+    private IFileAccessReader FileAccessReader { get; }
+    private IFileAnalysisReader AnalysisReader { get; }
+    private IMalwareScanPolicyReader ScanPolicyReader { get; }
+    private IFileAnalysisWriter AnalysisWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private FileAnalysisWorkerSettings Settings { get; }
 
-    public PlanFileAnalysesUseCase() { }
-
-    internal PlanFileAnalysesUseCase(
+    public PlanFileAnalysesUseCase(
         IAdminFileReader adminFileReader,
         IFileAccessReader fileAccessReader,
         IFileAnalysisReader analysisReader,
@@ -52,6 +49,7 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
         Clock = clock;
         Settings = settings;
     }
+
     public async Task<Result<PlanFileAnalysesResultDto>> ExecuteAsync(
         PlanFileAnalysesCommand command,
         CancellationToken cancellationToken = default)
@@ -64,14 +62,17 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
             return validation.ToFailureResult<PlanFileAnalysesResultDto>();
         }
 
-        if (AdminFileReader is null || FileAccessReader is null || AnalysisReader is null || ScanPolicyReader is null
-            || AnalysisWriter is null || FileWriter is null || UnitOfWork is null
-            || TransactionExecutor is null || Clock is null || Settings is null)
-        {
-            return Result.Fail<PlanFileAnalysesResultDto>(CommonError.DependencyUnavailable());
-        }
+        return await PlanAsync(command.FilePublicId, inTransaction: false, cancellationToken);
+    }
 
-        var fileResult = await AdminFileReader.FindByPublicIdAsync(command.FilePublicId, cancellationToken);
+    // FA-03이 RP-67의 잠금을 보유하는 동안 계획과 저장을 같은 트랜잭션에서 끝낸다.
+    internal Task<Result<PlanFileAnalysesResultDto>> PlanLockedAsync(Guid filePublicId, CancellationToken ct) =>
+        PlanAsync(filePublicId, inTransaction: true, ct);
+
+    private async Task<Result<PlanFileAnalysesResultDto>> PlanAsync(
+        Guid filePublicId, bool inTransaction, CancellationToken cancellationToken)
+    {
+        var fileResult = await AdminFileReader.FindByPublicIdAsync(filePublicId, cancellationToken);
         if (fileResult.IsFailed)
         {
             return Result.Fail<PlanFileAnalysesResultDto>(fileResult.Errors);
@@ -153,31 +154,33 @@ public sealed class PlanFileAnalysesUseCase : IUseCase<PlanFileAnalysesCommand, 
 
         var expectedVersion = file.Version - (malwareScanSkipped ? 1 : 0);
         var plannedTypes = analyses.Select(analysis => analysis.AnalysisType).ToArray();
-        var writeResult = await TransactionExecutor.ExecuteAsync(
-            async ct =>
+        async Task<Result> SavePlanAsync(CancellationToken ct)
+        {
+            foreach (var analysis in analyses)
             {
-                foreach (var analysis in analyses)
+                var added = await AnalysisWriter.AddAsync(analysis, ct);
+                if (added.IsFailed)
                 {
-                    var added = await AnalysisWriter.AddAsync(analysis, ct);
-                    if (added.IsFailed)
-                    {
-                        return added;
-                    }
+                    return added;
                 }
+            }
 
-                if (malwareScanSkipped)
+            if (malwareScanSkipped)
+            {
+                var updated = await FileWriter.UpdateAsync(file, expectedVersion, ct);
+                if (updated.IsFailed)
                 {
-                    var updated = await FileWriter.UpdateAsync(file, expectedVersion, ct);
-                    if (updated.IsFailed)
-                    {
-                        return updated;
-                    }
+                    return updated;
                 }
+            }
 
-                var saved = await UnitOfWork.SaveChangesAsync(ct);
-                return saved.IsFailed ? Result.Fail(saved.Errors) : Result.Ok();
-            },
-            cancellationToken: cancellationToken);
+            var saved = await UnitOfWork.SaveChangesAsync(ct);
+            return saved.IsFailed ? Result.Fail(saved.Errors) : Result.Ok();
+        }
+
+        var writeResult = inTransaction
+            ? await SavePlanAsync(cancellationToken)
+            : await TransactionExecutor.ExecuteAsync(SavePlanAsync, cancellationToken: cancellationToken);
         return writeResult.IsFailed
             ? Result.Fail<PlanFileAnalysesResultDto>(writeResult.Errors)
             : Result.Ok(new PlanFileAnalysesResultDto(plannedTypes, malwareScanSkipped));

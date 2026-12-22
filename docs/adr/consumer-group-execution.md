@@ -1,6 +1,6 @@
-# 단일 Worker 프로세스와 소비자 그룹 설계 (제안)
+# 단일 Worker 프로세스와 소비자 그룹 설계
 
-> **1단계 호스트 통합 완료, 2단계 진행 중.** [실행 이력 도메인, 저장소 계약과 WK-01~04 골격](consumer-group-core-contracts.md)을 작성했다. 아래 [여섯 가지 결정](#설계-결정)은 후속 구현 기준이다. 현재 알림 소비 경로와 DB 스키마는 그대로다.
+> **1~5단계 구현 완료.** `--worker`는 Relay와 `notification` 그룹을 실행한다. [실행 이력·격리·점유와 복구](consumer-group-core-contracts.md)를 공통 경로로 연결했다. 휴지통·분석 그룹과 복구 주기 실행은 업무 포트를 연결하는 6단계에 활성화한다.
 
 **API 1개와 Worker 1개를 유지하고, 같은 파일의 바이러스 검사와 메타데이터 추출을 동시에 실행한다.** Worker 안에서 `file-analysis`가 분석을 계획하고 `malware-scan`과 `metadata`가 각각 자기 작업을 실행한다. 그룹마다 소비자를 하나씩 두고 실행 이력, 미확인 메시지, ACK와 실패 격리를 독립적으로 관리한다.
 
@@ -23,7 +23,7 @@
 
 같은 `CloudSharp.Api` 빌드 결과물을 기본 모드와 `--worker` 모드로 각각 실행한다. [실행 명령과 전환 절차](../../src/CloudSharp.Api/Workers/README.md)
 
-| 프로세스 | 시작 모드 | 현재 (1단계) | 업무 포트 연결 후 |
+| 프로세스 | 시작 모드 | 현재 (5단계) | 업무 포트 연결 후 |
 |---|---|---|---|
 | API × 1 | 기본 실행 | HTTP, `RealtimeHub`, SSE | 동일 |
 | Worker × 1 | `--worker` | Relay와 `notification` 소비자 | 같은 프로세스에 `trash`, `file-analysis`, `malware-scan`, `metadata` 소비자 추가 |
@@ -75,15 +75,15 @@ API는 E1을 그룹 없이 `XREAD`로 읽고 권한이 있는 연결에 `content
 
 [Program.cs](../../src/CloudSharp.Api/Program.cs)는 [WorkerHost](../../src/CloudSharp.Api/Hosting/WorkerHost.cs)에서 실행 모드를 결정한다. Worker 옵션이 없으면 HTTP와 SSE를 시작한다. `--worker`는 HTTP 서버를 열지 않는다. 기존 `--outbox-relay`와 `--notification-worker`는 각 작업만 단독으로 실행한다. 서로 다른 모드를 섞어 지정하면 시작을 거부한다.
 
-통합 호스트는 `IClock`, PostgreSQL, Redis를 한 번씩 등록하고 [AddOutboxRelay와 AddEventConsumers](../../src/CloudSharp.Infrastructure/Messaging/MessagingServiceCollectionExtensions.cs)를 함께 호출한다. [OutboxRelayWorker](../../src/CloudSharp.Api/Workers/OutboxRelayWorker.cs)와 [NotificationWorker](../../src/CloudSharp.Api/Workers/NotificationWorker.cs)는 각각 `BackgroundService`로 실행한다. 두 루프는 독립적으로 대기하고 재시도하며 호스트가 종료될 때 함께 중지 요청을 받는다.
+통합 호스트는 `IClock`, PostgreSQL, Redis를 한 번씩 등록하고 [AddOutboxRelay와 AddEventConsumers](../../src/CloudSharp.Infrastructure/Messaging/MessagingServiceCollectionExtensions.cs)를 함께 호출한다. [OutboxRelayWorker](../../src/CloudSharp.Api/Workers/OutboxRelayWorker.cs)와 [ConsumerGroupWorker](../../src/CloudSharp.Api/Workers/ConsumerGroupWorker.cs)는 각각 `BackgroundService`로 실행한다. 두 루프는 독립적으로 대기하고 재시도하며 호스트가 종료될 때 함께 중지 요청을 받는다.
 
-1단계에서는 `EventCatalog`, Outbox와 실행 이력 스키마, Redis 그룹 이름, SSE 계약을 유지했다. 휴지통과 파일 분석 소비자는 아직 호스트에 연결하지 않았다. 아래 라우팅과 공통 실행기 변경은 후속 구현에 적용한다.
+통합 호스트의 [ConsumerGroupRunner](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/ConsumerGroupRunner.cs)가 항목마다 WK-01을 호출한다. `--notification-worker`는 기존 단독 소비 경로를 유지한다. 두 모드가 같은 그룹을 동시에 읽지 않도록 [전환 절차](../../src/CloudSharp.Api/Workers/README.md)를 따른다.
 
-## 현재 소비자 구현과 한계
+## 전환 전 소비자 구현과 한계
 
-현재 소비자 그룹은 `notification` 하나다. [NotificationGroupConsumer](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/NotificationGroupConsumer.cs)가 Redis 읽기·인계·ACK·DLQ 쓰기를 맡고, [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)이 실행 이력과 알림 저장을 맡는다.
+1단계의 소비자 그룹은 `notification` 하나였다. [NotificationGroupConsumer](../../src/CloudSharp.Infrastructure/Messaging/RedisStreams/NotificationGroupConsumer.cs)가 Redis 읽기·인계·ACK·DLQ 쓰기를 맡고, [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)이 실행 이력과 알림 저장을 맡는다.
 
-| 현재 동작 | 다른 그룹에 적용할 때의 문제 |
+| 전환 전 동작 | 다른 그룹에 적용할 때의 문제 |
 |---|---|
 | 그룹 이름(`Consumers.Notification`)과 처리 로직이 코드에 고정되어 있다. | 그룹을 더할 때마다 소비 루프와 실행 이력 코드를 복제해야 한다. |
 | 한 트랜잭션 안에서 advisory lock, 기존 이력 확인, 알림 저장, `SUCCEEDED` 등록을 모두 끝낸다. `PROCESSING`은 저장하지 않고 `attempt`는 항상 1이다. | TR-06·FA-01·FA-02·FA-04는 자체 트랜잭션을 연다. [EfCoreTransactionExecutor](../../src/CloudSharp.Infrastructure/Persistence/Transactions/EfCoreTransactionExecutor.cs)는 중첩 트랜잭션을 거부하므로 업무 변경과 성공 기록을 한 트랜잭션에 넣을 수 없다. |
@@ -101,7 +101,7 @@ API는 E1을 그룹 없이 `XREAD`로 읽고 권한이 있는 연결에 `content
 
 ## 분석 유형별 라우팅
 
-현재 [EventRoute.Group](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)은 이벤트 이름별로 그룹을 고정하므로 모든 `FileAnalysisPlanned`를 `file-analysis`에 배정한다. 제안에서는 `EventCatalog`에 아래 규칙을 한 번 정의하고 시작 검증, 메시지 소비, [FA-03 복구 조회](#7-업무-복구의-전달-상태-조회)에 함께 쓴다. 이벤트 이름과 v1 payload, 공용 Stream, Outbox 스키마는 유지한다.
+[EventCatalog.AssignJob](../../src/CloudSharp.Core/Messaging/EventCatalog.cs)이 아래 규칙을 정의한다. 시작 검증, 메시지 소비, [FA-03 복구 조회](#7-업무-복구의-전달-상태-조회)에 같은 규칙을 쓴다. 이벤트 이름과 v1 payload, 공용 Stream, Outbox 스키마는 유지한다.
 
 1. `FileCreated`와 `MalwareScanDisabled`는 기존대로 `file-analysis`가 맡는다. 이 그룹은 FA-01과 FA-04를 담당하므로 긴 검사나 썸네일 생성 중에도 다음 파일을 계획하거나 검사를 취소할 수 있다.
 2. `FileAnalysisPlanned` v1은 `payload.analysisType`으로 담당 그룹을 하나만 선택한다. `MALWARE_SCAN`은 `malware-scan`, `METADATA`와 `THUMBNAIL`은 `metadata`에 배정한다. 최초 계획과 재시도 모두 같은 규칙을 따른다.
@@ -204,7 +204,7 @@ Core의 [IJobHandler와 처리 결과](../../src/CloudSharp.Core/Abstractions/Me
 - 처리기가 [업무 실패를 저장한 경우](../policies/worker-job-policies.md#업무-결과) `Succeeded`에 경보 수준과 원인 코드를 담을 수 있다. WK-01은 `SUCCEEDED` 커밋 뒤에만 경보 내용을 반환한다.
 - 점유 처리기는 자체 트랜잭션을 여는 유즈케이스를 부른다. 같은 JobId로 다시 불려도 도메인 상태를 보고 이미 끝낸 일을 건너뛰어야 한다.
 - `ContractVersion`은 `job_version`에 저장한다. 처리 계약이 호환되지 않게 바뀌면 올린다.
-- 저장 포트가 연결되지 않은 TR-06·FA-01·02·04의 `DEPENDENCY_UNAVAILABLE`은 일시 장애다. WK-01~04는 현재 입력 검증까지만 구현했으므로 기존 소비자를 유지한다. 공통 실행기와 필요한 업무 포트가 준비된 그룹부터 연결한다.
+- 저장 포트가 연결되지 않은 TR-06·FA-01·02·04의 `DEPENDENCY_UNAVAILABLE`은 일시 장애다. 공통 실행기와 필요한 업무 포트가 준비된 그룹부터 연결한다.
 
 ## 3. 실행 방식과 실행 이력
 
@@ -368,7 +368,7 @@ public interface IJobDeliveryStatusReader
 - 인프라 재전달은 기존 EventId와 담당 그룹의 JobId를 유지한다. 도메인 재시도는 새 실행과 새 `FileAnalysisPlanned`를 만들고 같은 유형의 그룹으로 보낸다. 후속 DLQ 수동 재시도는 기록된 실패 그룹만 대상으로 한다.
 - 재전달 트랜잭션에서 작업·분석·파일 중 해당 행을 잠근 뒤 호출한다. 그래야 두 복구 Worker가 같은 대상을 동시에 요청하지 않는다.
 - 예를 들어 TR-06이 업무 실패를 저장하고 끝난 작업은 `Succeeded`이므로 TR-08이 `Retry`할 수 있다. 처리 중 예외로 격리된 작업은 `Quarantined`이므로 건너뛴다.
-- 구현할 때 [TR-08](../use-cases/trash-use-cases.md#작업-재시도복구-tr-08)·[FA-03](../use-cases/file-analysis-use-cases.md#실행-복구-fa-03)의 재전달 분기와 `ITrashMaintenanceReader`·`IFileAnalysisMaintenanceReader` 계약에 위 판정을 적용한다.
+- [TR-08](../use-cases/trash-use-cases.md#작업-재시도복구-tr-08)과 [FA-03](../use-cases/file-analysis-use-cases.md#실행-복구-fa-03)은 각각 `ITrashMaintenanceReader`와 `IFileAnalysisMaintenanceReader`로 잠근 대상이 여전히 복구 조건을 만족하는지 확인하고, `JobDeliveryGuard`가 허용할 때만 재시도하거나 다시 요청한다.
 
 ### Suspected 경보
 
@@ -384,7 +384,7 @@ public interface IJobDeliveryStatusReader
 
 현재 분석 소비자는 가동 전이므로 처음부터 분리된 그룹으로 시작한다. 기존 시험 환경에 `file-analysis`의 FA-02 실행 이력이 있다면 새 그룹을 `0-0`에서 시작하기 전에 이전 구독 구간과 미처리·격리 이력을 확인한다. 과거 이벤트는 [발행 당시 담당 그룹](../../contracts/events/README.md)에 귀속하고 새 그룹에서 중복 실행하지 않는다.
 
-공통 실행기는 활성 그룹의 `Workers:ConsumerGroups:{group}` 설정을 시작할 때 검증한다. 아래 시간은 제안값이며 P2-09·P3 시험 뒤 확정한다.
+공통 실행기는 활성 그룹의 `Workers:ConsumerGroups:{group}` 설정을 시작할 때 검증한다. 아래 시간은 기본값이며 P2-09·P3 시험 뒤 조정한다. [설정 키와 복구 기본값](../../src/CloudSharp.Api/Workers/README.md#설정)을 참고한다.
 
 | 그룹 | 실행 방식 | 동시 실행 수 | lease | heartbeat 간격 | 인계 최소 유휴 시간 | 종료 유예 |
 |---|---|---|---|---|---|---|
@@ -421,7 +421,7 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 
 ## 10. 기존 동작과 달라지는 점
 
-| 항목 | 현재 (1단계) | 후속 제안 |
+| 항목 | 전환 전 (1단계) | 공통 실행기 |
 |---|---|---|
 | 실행 구성 | API 1개와 `--worker` 1개. Worker에서 Relay와 알림 소비자를 함께 실행 | 같은 호스트에 그룹별 소비자 추가 |
 | Redis 소비 | `notification`만 실행 | 준비된 그룹마다 소비자 1개. API는 계속 그룹 없이 `XREAD` 사용 |
@@ -438,14 +438,14 @@ Worker 중단과 Relay 발행 정체는 전체 전달에 영향을 주므로 별
 
 ## 11. 구현 순서와 검증
 
-| 단계 | 내용 | 검증 |
-|---|---|---|
-| 1 (완료) | `--worker`와 `WorkerHost`에 기존 Relay와 알림 서비스를 함께 등록했다. | [실행 모드 단위 테스트](../../tests/CloudSharp.Api.Tests/Hosting/WorkerHostTests.cs)와 [두 프로세스 통합 테스트](../../tests/CloudSharp.Api.IntegrationTests/Realtime/EventStreamEndpointTests.Worker.cs) |
-| 2 | [저장소·유즈케이스·정책 설계](consumer-group-core-contracts.md)에 따라 `WorkerJobExecution`, Core 저장소 계약, WK-01~04와 정책을 작성한다. | Core 단위 테스트에서 저장소와 처리기 대역으로 중복·인계 경합·실패·격리 재개와 업무 호출 순서를 검증한다. |
-| 3 | `JobExecutionRepository`의 알림·격리 경로(RP-58·59·63), 공통 소비자, DLQ 전송과 시작 검증을 연결한다. | 알림과 성공 이력의 원자성, 실패 롤백 후 재검사, 격리 전후 장애, 기존 알림·SSE와 시작 검증을 확인한다. |
-| 4 | 만료 열·제약·인덱스, RP-60~62, WK-03을 호출하는 타이머와 Redis 유휴 시간 갱신·종료 처리를 연결한다. | 기존 알림 이력과 호환되고, 테스트용 두 번째 그룹으로 점유 만료·인계 검증을 통과한다. |
-| 5 | `JobDeliveryStatusReader`와 RP-65~67, TR-08·FA-03의 전달 상태 판정과 경보를 연결한다. | 담당 그룹별로 판정한다. 격리 건을 우회하지 않고 `Suspected`는 원본 보존과 경보만 확인한다. |
-| 6 | `trash`와 분석 세 그룹의 처리기·업무 포트를 연결하고 FA-02의 유형 대조를 적용한다. | Worker 한 개에서 [같은 파일의 병렬 실행](#같은-파일의-병렬-실행-검증)을 확인한다. |
+| 단계     | 내용                                                                                                             | 검증                                                                                                                                                                                    |
+| ------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 (완료) | `--worker`와 `WorkerHost`에 기존 Relay와 알림 서비스를 함께 등록했다.                                                           | [실행 모드 단위 테스트](../../tests/CloudSharp.Api.Tests/Hosting/WorkerHostTests.cs)와 [두 프로세스 통합 테스트](../../tests/CloudSharp.Api.IntegrationTests/Realtime/EventStreamEndpointTests.Worker.cs) |
+| 2 (완료) | [저장소·유즈케이스·정책 설계](consumer-group-core-contracts.md)에 따라 `WorkerJobExecution`, Core 저장소 계약, WK-01~04와 정책을 작성한다. | Core 단위 테스트에서 저장소와 처리기 대역으로 중복·인계 경합·실패·격리 재개와 업무 호출 순서를 검증한다.                                                                                                                        |
+| 3 (완료) | `JobExecutionRepository`의 알림·격리 경로(RP-58·59·63), 공통 소비자, DLQ 전송과 시작 검증을 연결한다.                                  | 알림과 성공 이력의 원자성, 실패 롤백 후 재검사, 격리 전후 장애, 기존 알림·SSE와 시작 검증을 확인한다.                                                                                                                        |
+| 4 (완료) | 만료 열·제약·인덱스, RP-60~62, WK-03을 호출하는 타이머와 Redis 유휴 시간 갱신·종료 처리를 연결한다.                                            | 기존 알림 이력과 호환되고, 테스트용 두 번째 그룹으로 점유 만료·인계 검증을 통과한다.                                                                                                                                     |
+| 5 (완료) | `JobDeliveryStatusReader`와 RP-65~67, TR-08·FA-03의 전달 상태 판정과 경보를 연결한다.                                          | 담당 그룹별로 판정한다. 격리 건을 우회하지 않고 `Suspected`는 원본 보존과 경보만 확인한다.                                                                                                                             |
+| 6      | `trash`와 분석 세 그룹의 처리기·업무 포트를 연결하고 FA-02의 유형 대조를 적용한다.                                                          | Worker 한 개에서 [같은 파일의 병렬 실행](#같은-파일의-병렬-실행-검증)을 확인한다.                                                                                                                                  |
 
 ### 두 프로세스 검증
 

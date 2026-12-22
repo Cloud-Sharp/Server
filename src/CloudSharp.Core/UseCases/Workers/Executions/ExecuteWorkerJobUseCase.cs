@@ -13,17 +13,15 @@ namespace CloudSharp.Core.UseCases.Workers.Executions;
 
 public sealed class ExecuteWorkerJobUseCase : IUseCase<ExecuteWorkerJobCommand, ExecuteWorkerJobResultDto>
 {
-    private IJobExecutionRepository JobExecutions { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private IJobHandlerLookup Handlers { get; } = null!;
-    private IJobHeartbeat Heartbeat { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private WorkerJobSettings Settings { get; } = null!;
+    private IJobExecutionRepository JobExecutions { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private IJobHandlerLookup Handlers { get; }
+    private IJobHeartbeat Heartbeat { get; }
+    private IClock Clock { get; }
+    private WorkerJobSettings Settings { get; }
 
-    public ExecuteWorkerJobUseCase() { }
-
-    internal ExecuteWorkerJobUseCase(
+    public ExecuteWorkerJobUseCase(
         IJobExecutionRepository jobExecutions,
         ITransactionExecutor transactionExecutor,
         IUnitOfWork unitOfWork,
@@ -51,12 +49,6 @@ public sealed class ExecuteWorkerJobUseCase : IUseCase<ExecuteWorkerJobCommand, 
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<ExecuteWorkerJobResultDto>();
-        }
-
-        if (JobExecutions is null || TransactionExecutor is null || UnitOfWork is null || Handlers is null
-            || Heartbeat is null || Clock is null || Settings?.Groups is null)
-        {
-            return Result.Fail<ExecuteWorkerJobResultDto>(CommonError.DependencyUnavailable());
         }
 
         var assignment = EventCatalog.AssignJob(command.EventId, command.EventType, command.Message);
@@ -161,7 +153,7 @@ public sealed class ExecuteWorkerJobUseCase : IUseCase<ExecuteWorkerJobCommand, 
         }
 
         var lease = execution.Lease!.Value;
-        var heartbeat = await Heartbeat.StartAsync(lease, cancellationToken).ConfigureAwait(false);
+        var heartbeat = await Heartbeat.StartAsync(lease, execution.Delivery, cancellationToken).ConfigureAwait(false);
         var context = new JobContext(execution.JobId, execution.Attempt,
             command.ConsumerGroup, command.ConsumerName, key.SourceEventId);
         var classification = await InvokeHandlerAsync(handler!, context,

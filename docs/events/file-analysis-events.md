@@ -6,7 +6,7 @@
 
 | 이벤트 | 기록하는 행위 | 기록 조건 | 추가 정보 | 소비자 |
 |---|---|---|---|---|
-| `FileAnalysisPlanned` | `Create`, `ScheduleRetry` | 새 실행을 만듦. 재시도도 새로 만든 실행이 기록한다. | `AnalysisType`, `AvailableAt` | `file-analysis` |
+| `FileAnalysisPlanned` | `Create`, `ScheduleRetry` | 새 실행을 만듦. 재시도도 새로 만든 실행이 기록한다. | `AnalysisType`, `AvailableAt` | `malware-scan` 또는 `metadata` |
 | `FileAnalysisCompleted` | `Complete` | `PROCESSING → COMPLETED` | `SpacePublicId`, `MountPublicId`, `FilePublicId`, `AnalysisType` | Realtime `file.analysis.changed` |
 | `FileAnalysisPartiallyCompleted` | `CompletePartial` | `PROCESSING → PARTIAL` | `SpacePublicId`, `MountPublicId`, `FilePublicId`, `AnalysisType`, `ErrorCode` | Realtime `file.analysis.changed` |
 | `FileAnalysisFailed` | `Fail`, `CancelMalwareScan` | `FAILED`로 끝남. 실행 실패, 시간 초과, 대상 없음, 스캔 중지 취소를 가리지 않는다. | `SpacePublicId`, `MountPublicId`, `FilePublicId`, `AnalysisType`, `ErrorCode` | Realtime `file.analysis.changed` |
@@ -49,7 +49,7 @@ public sealed record FileAnalysisFailed(
 
 ## 공개 계약
 
-[공개 계약](../../contracts/events/README.md#이벤트-목록)에서 `analysisPublicId`는 `aggregatePublicId`와 같다. `file-analysis` 그룹은 `FileAnalysisPlanned`를 받아 FA-02를 실행한다. 종료 이벤트는 `spacePublicId`, `mountPublicId`, `filePublicId`로 현재 조회 권한을 확인한 뒤 `file.analysis.changed`를 보낸다. 분석 종료만으로 알림을 저장하지 않는다. 검사 실패 알림의 원천은 파일에 판정이 반영된 `FileScanFailed`다.
+[공개 계약](../../contracts/events/README.md#이벤트-목록)에서 `analysisPublicId`는 `aggregatePublicId`와 같다. `FileAnalysisPlanned`는 `MALWARE_SCAN`이면 `malware-scan`, `METADATA`·`THUMBNAIL`이면 `metadata`가 담당한다. 유형이나 버전을 해석할 수 없으면 `file-analysis`가 격리한다. 종료 이벤트는 `spacePublicId`, `mountPublicId`, `filePublicId`로 현재 조회 권한을 확인한 뒤 `file.analysis.changed`를 보낸다. 분석 종료만으로 알림을 저장하지 않는다. 검사 실패 알림의 원천은 파일에 판정이 반영된 `FileScanFailed`다.
 
 ## 저장 경로
 

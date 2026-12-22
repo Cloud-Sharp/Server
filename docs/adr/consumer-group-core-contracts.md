@@ -1,6 +1,6 @@
 # 소비자 그룹의 저장소·유즈케이스·정책 설계
 
-> **2단계 진행 중.** [실행 이력 도메인](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs), [저장소 인터페이스](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)와 WK-01~04의 골격을 작성했다. Worker는 기존 Relay와 알림 소비자를 실행한다.
+> **5단계까지 구현했다.** 통합 Worker는 Relay와 공통 실행기의 알림 그룹을 실행한다. WK-01~04와 RP-58~67을 연결했고 [Worker 통합 테스트](../../tests/CloudSharp.Worker.IntegrationTests/)에서 점유·격리·복구를 확인한다.
 
 **같은 메시지가 다시 왔을 때 업무를 반복해도 되는가?** [결정 6](consumer-group-execution.md#설계-결정)에 따라 Core의 WK-01이 메시지를 받은 시점부터 실행 이력을 조회하고 점유·업무 호출·결과 확정을 조율한다. Infrastructure는 PostgreSQL에서 쓰기 조건을 보장하고 Redis에 결과를 전달한다.
 

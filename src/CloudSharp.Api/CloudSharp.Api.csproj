@@ -18,6 +18,7 @@
 
     <ItemGroup>
       <InternalsVisibleTo Include="CloudSharp.Api.Tests" />
+      <InternalsVisibleTo Include="CloudSharp.Worker.IntegrationTests" />
     </ItemGroup>
 
 </Project>

@@ -300,15 +300,20 @@ public static class EventCatalog
             return new JobAssignment(JobAssignmentKind.Uncataloged);
         }
 
-        if (eventType == "FileAnalysisPlanned")
+        return AssignJob(route, message?.EventVersion, message?.Payload?.AnalysisType);
+    }
+
+    public static JobAssignment AssignJob(EventRoute route, int? version, string? analysisType)
+    {
+        if (route.Name == "FileAnalysisPlanned")
         {
-            if (message is null || message.EventVersion != 1)
+            if (version != 1)
             {
                 return new JobAssignment(JobAssignmentKind.Quarantine, Consumers.FileAnalysis,
                     ErrorCodes.Job.SchemaUnsupported);
             }
 
-            return message.Payload?.AnalysisType switch
+            return analysisType switch
             {
                 "MALWARE_SCAN" => new JobAssignment(JobAssignmentKind.Execute, Consumers.MalwareScan),
                 "METADATA" or "THUMBNAIL" => new JobAssignment(JobAssignmentKind.Execute, Consumers.Metadata),
@@ -387,7 +392,7 @@ public static class EventCatalog
         };
     }
 
-    private static string AnalysisName(FileAnalysisType type) => type switch
+    internal static string AnalysisName(FileAnalysisType type) => type switch
     {
         FileAnalysisType.MalwareScan => "MALWARE_SCAN",
         FileAnalysisType.Metadata => "METADATA",

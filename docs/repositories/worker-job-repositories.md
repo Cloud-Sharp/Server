@@ -1,6 +1,6 @@
 # Worker Job Repository
 
-**설계안 · RP-58~67.** 한 이벤트를 같은 그룹이 여러 번 받아도 업무 결과를 한 번만 반영하고, 실패로 격리한 작업을 복구 과정에서 다시 요청하지 않도록 하는 저장소 계약이다. [Worker 유즈케이스](../use-cases/worker-job-use-cases.md) · [처리 정책](../policies/worker-job-policies.md) · [공통 저장 계약](persistence-repositories.md#공통-계약)
+**RP-58~67.** 한 이벤트를 같은 그룹이 여러 번 받아도 업무 결과를 한 번만 반영하고, 실패로 격리한 작업을 복구 과정에서 다시 요청하지 않도록 하는 저장소 계약이다. [Worker 유즈케이스](../use-cases/worker-job-use-cases.md) · [처리 정책](../policies/worker-job-policies.md) · [공통 저장 계약](persistence-repositories.md#공통-계약)
 
 [ADR 결정 6](../adr/consumer-group-execution.md#설계-결정)에 따라 계약은 `CloudSharp.Core/Abstractions/Persistence/Workers`에, PostgreSQL 구현체는 `CloudSharp.Infrastructure/Persistence/Repositories/Workers`에 둔다.
 
@@ -11,7 +11,7 @@
 
 두 구현체는 `internal sealed`로 두고 scoped 수명으로 등록한다. 복구 대상 잠금(RP-65~67)은 기존 업무 조회 포트를 확장한다. WK-02는 기존 [INotificationStore.StageAsync](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)를 사용한다. `ConsumerGroupRunner`는 Core 유즈케이스만 호출한다.
 
-현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체 [JobExecutionRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Workers/JobExecutionRepository.cs)가 RP-58~63을 구현하고 scoped로 등록된다. 복구용 조회는 구현 전이다.
+현재 [Core 실행 이력 계약](../../src/CloudSharp.Core/Abstractions/Persistence/Workers/IJobExecutionRepository.cs)과 [WorkerJobExecution](../../src/CloudSharp.Core/Domain/Workers/WorkerJobExecution.cs)이 있다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 전용 경로는 유지한다. PostgreSQL 공통 구현체 [JobExecutionRepository](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Workers/JobExecutionRepository.cs)가 RP-58~63을 구현하고 scoped로 등록된다. [JobDeliveryStatusReader](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Workers/JobDeliveryStatusReader.cs)가 RP-64를, [TrashMaintenanceReader](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashMaintenanceReader.cs)와 [FileAnalysisReader](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisReader.cs)가 RP-65~67을 구현한다.
 
 ## 유즈케이스별 호출 순서
 
@@ -58,7 +58,7 @@
 - 성공 시 필요한 경우 작은 `result_json`을 남긴다. 실패는 실패 당시의 `source_stream_id`, UUIDv7 `failure_id`, `last_error_code`와 `completed_at`을 보존한다. RP-63은 이 값을 유지한다. 0행일 때 WK-04는 RP-58로 같은 실패의 `DEAD`를 확인한 경우에만 ACK를 허용한다.
 - RP-60~63은 호출한 유즈케이스가 연 트랜잭션에서 조건부 SQL을 즉시 실행한다. 커밋·롤백은 `ITransactionExecutor`가 맡는다. DB 오류는 0행과 구분하며 WK-01·04는 같은 오류로 반환한다. 커밋 결과가 불확실하면 ACK를 보류하고 재수신 때 이력을 확인한다. 이력 변경 자체로 Outbox 이벤트를 발행하지 않는다.
 
-[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`과 `PROCESSING`에만 만료 시각을 허용하는 제약을 정의한다. RP-61이 바꾸는 `heartbeat_at`·`lease_expires_at`은 인덱스 키와 부분 인덱스 조건에 두지 않는다. 그래야 갱신이 HOT update가 되어 인덱스를 다시 쓰지 않는다. 만료 조회용 부분 인덱스가 있을 때는 갱신의 HOT 비율이 0%였고 인덱스가 2.3배로 커졌다([측정](../../benchmarks/sql/README.md#worker-job-포트)). 만료된 점유는 `(status, completed_at)` 인덱스로 `PROCESSING` 행만 읽어 찾는다. 기존 DB에 적용할 전환 스크립트는 구현 범위에서 제외했다. 기존 DB를 바꿀 때는 [ADR의 전환 절차](../adr/consumer-group-execution.md#점유-후-실행-leased)를 따른다.
+[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`과 `PROCESSING`에만 만료 시각을 허용하는 제약을 정의한다. RP-61이 바꾸는 `heartbeat_at`·`lease_expires_at`은 인덱스 키와 부분 인덱스 조건에 두지 않는다. 그래야 갱신이 HOT update가 되어 인덱스를 다시 쓰지 않는다. 만료 조회용 부분 인덱스가 있을 때는 갱신의 HOT 비율이 0%였고 인덱스가 2.3배로 커졌다([측정](../../benchmarks/sql/README.md#worker-job-포트)). 만료된 점유는 `(status, completed_at)` 인덱스로 `PROCESSING` 행만 읽어 찾는다. 이전 스키마에는 [전환 스크립트](../../ops/migrations/add_worker_job_leases.sql)를 적용한다.
 
 ## 업무 복구용 조회
 

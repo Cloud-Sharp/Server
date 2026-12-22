@@ -1,4 +1,3 @@
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.UseCases.Notifications.Dtos;
@@ -8,12 +7,10 @@ namespace CloudSharp.Core.UseCases.Notifications.Projections;
 
 public sealed class ProjectNotificationsUseCase : IUseCase<ProjectNotificationsCommand, ProjectNotificationsResultDto>
 {
-    private INotificationStore NotificationStore { get; } = null!;
-    private IClock Clock { get; } = null!;
+    private INotificationStore NotificationStore { get; }
+    private IClock Clock { get; }
 
-    public ProjectNotificationsUseCase() { }
-
-    internal ProjectNotificationsUseCase(INotificationStore notificationStore, IClock clock)
+    public ProjectNotificationsUseCase(INotificationStore notificationStore, IClock clock)
     {
         NotificationStore = notificationStore;
         Clock = clock;
@@ -29,11 +26,6 @@ public sealed class ProjectNotificationsUseCase : IUseCase<ProjectNotificationsC
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<ProjectNotificationsResultDto>();
-        }
-
-        if (NotificationStore is null || Clock is null)
-        {
-            return Result.Fail<ProjectNotificationsResultDto>(CommonError.DependencyUnavailable());
         }
 
         var plan = NotificationProjection.Plan(command.Source);

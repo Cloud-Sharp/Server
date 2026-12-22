@@ -1,10 +1,10 @@
 # Worker Job 유즈케이스
 
-**설계안.** [ADR 결정 6](../adr/consumer-group-execution.md#설계-결정)에 따라 Core가 메시지 한 건의 처리 여부와 실행 이력 저장 순서를 결정한다. Infrastructure는 Redis 메시지를 읽고 Core의 결과에 따라 수신 확인(ACK) 또는 실패 메시지 전송을 수행한다. [저장소 계약](../repositories/worker-job-repositories.md) · [처리 정책](../policies/worker-job-policies.md)
+[ADR 결정 6](../adr/consumer-group-execution.md#설계-결정)에 따라 Core가 메시지 한 건의 처리 여부와 실행 이력 저장 순서를 결정한다. Infrastructure는 Redis 메시지를 읽고 Core의 결과에 따라 수신 확인(ACK) 또는 실패 메시지 전송을 수행한다. [저장소 계약](../repositories/worker-job-repositories.md) · [처리 정책](../policies/worker-job-policies.md)
 
 ## 유즈케이스 목록
 
-**현재 구현 범위** — WK-01~04는 Core의 명령 검증, 실행 정책과 트랜잭션 오케스트레이션을 구현한다. 실제 저장소·heartbeat 어댑터, Redis ACK·DLQ 전송과 Worker 호스트 연결은 후속 Infrastructure 범위다.
+**현재 구현 범위** — 통합 Worker의 `notification` 그룹에 WK-01·02·04와 PostgreSQL 실행 이력, Redis ACK·DLQ를 연결했다. 점유 그룹의 WK-03과 Redis 유휴 시간 갱신은 테스트용 처리기로 검증한다.
 
 행위자는 시스템이다. HTTP 엔드포인트는 없다. 네 작업 모두 Core의 [IUseCase](../../src/CloudSharp.Core/UseCases/IUseCase.cs)를 구현한다. 아래 결과 DTO는 `Task<Result<T>>`의 성공 값이다. 입력과 검증기는 기능별 폴더에, 결과는 해당 `Dtos`에 둔다.
 
@@ -63,7 +63,7 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 
 ## 영속 알림 등록 (WK-02)
 
-`notification` 그룹의 [알림 10종](../events/consumer-groups.md#알림-수신자)을 담당한다. [NotificationJob](../../src/CloudSharp.Infrastructure/Notifications/NotificationJob.cs)의 알림 등록 부분을 Core로 옮긴다.
+`notification` 그룹의 [알림 10종](../events/consumer-groups.md#알림-수신자)을 담당한다. [NotificationJobHandler](../../src/CloudSharp.Core/UseCases/Workers/NotificationJobHandler.cs)가 WK-02를 호출한다.
 
 1. `NotificationJobHandler`는 WK-01이 검증한 이벤트를 WK-02에 넘긴다. [NotificationProjection.Plan](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)으로 알림 유형과 수신자 조건을 정한다. 요청자 없는 자동 영구 삭제처럼 계획이 없으면 저장소를 부르지 않고 성공한다.
 2. 계획이 있으면 `INotificationStore.StageAsync(source, plan, clock.UtcNow, ct)`를 호출한다. [NotificationStore](../../src/CloudSharp.Infrastructure/Notifications/NotificationStore.cs)가 활성 사용자만 고르고 `(recipient_user_id, source_event_id, type)` 중복을 제외한다.
@@ -97,7 +97,7 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 
 ## 업무 복구 (TR-08·FA-03)
 
-현재 [TR-08](../../src/CloudSharp.Core/UseCases/Trash/Recoveries/RecoverTrashOperationsUseCase.cs)과 [FA-03](../../src/CloudSharp.Core/UseCases/FileAnalyses/Recoveries/RecoverFileAnalysesUseCase.cs)은 후보 조회 후 RP-64를 거치지 않는다. 다음 표의 확인을 각 후보의 트랜잭션 안에 추가한다. RP-64는 최신 Outbox와 실행 이력을 반환한다. TR-08·FA-03이 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)로 상태를 판정한다.
+[TR-08](../../src/CloudSharp.Core/UseCases/Trash/Recoveries/RecoverTrashOperationsUseCase.cs)과 [FA-03](../../src/CloudSharp.Core/UseCases/FileAnalyses/Recoveries/RecoverFileAnalysesUseCase.cs)은 후보마다 트랜잭션을 열고 아래 잠금과 RP-64 조회를 순서대로 실행한다. RP-64는 최신 Outbox와 실행 이력을 반환한다. TR-08·FA-03이 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)로 상태를 판정한다.
 
 | 경로 | 먼저 잠글 대상 → RP-64 입력 | `None` 또는 `Succeeded`이고 업무 조건이 여전히 맞을 때 |
 |---|---|---|
@@ -106,7 +106,7 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 | FA-03 계획 누락 | RP-67 파일 → `FileCreated`와 **파일 PublicId** | FA-01의 계획·저장 단계를 재사용한다. |
 
 - `Unpublished`·`InFlight`·`Quarantined`·`Suspected`는 업무 변경과 이벤트 등록을 모두 건너뛴다. `Suspected`는 원본을 보존하고 경보에 필요한 EventId·그룹·경과 시간을 운영 로그에 전달한다. 조회 장애는 실패로 반환하고 남은 후보 처리를 중단한다.
-- [현재 FA-01](../../src/CloudSharp.Core/UseCases/FileAnalyses/Planning/PlanFileAnalysesUseCase.cs)은 직접 트랜잭션을 연다. 복구 경로는 계획·저장을 같은 트랜잭션에서 호출할 수 있는 내부 단계로 분리한다. RP-67 잠금을 풀고 FA-01을 다시 시작하거나 트랜잭션을 중첩하지 않는다.
+- [현재 FA-01](../../src/CloudSharp.Core/UseCases/FileAnalyses/Planning/PlanFileAnalysesUseCase.cs)은 직접 트랜잭션을 연다. FA-03은 `PlanLockedAsync`로 계획과 저장을 기존 트랜잭션 안에서 실행한다. RP-67 잠금을 풀고 FA-01을 다시 시작하거나 트랜잭션을 중첩하지 않는다.
 - 실제로 저장된 건만 복구 건수에 포함한다. 업무 요청은 새 EventId를 발급한다. 인프라 인계는 기존 EventId와 JobId를 유지한다.
 
 ## 검증 기준

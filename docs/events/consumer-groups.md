@@ -8,7 +8,9 @@
 
 ```text
 공용 Redis Stream
-├── file-analysis 그룹 (Worker)
+├── file-analysis 그룹 (Worker, 계획·중지)
+├── malware-scan 그룹 (Worker, 검사)
+├── metadata 그룹 (Worker, 메타데이터·썸네일)
 ├── trash 그룹 (Worker)
 ├── notification 그룹 (Worker)
 └── Realtime 소비자 (API, XREAD, 그룹 아님) → SSE Connection Manager
@@ -20,17 +22,18 @@ DLQ Stream: 그룹별 실패를 보관한다. 자동으로 소비하지 않는�
 
 그룹 이름은 실행 이력의 `consumer_group`과 DLQ 메시지에 남는 고정된 논리 이름이다. 각 그룹은 공용 Stream의 이벤트를 읽고 카탈로그에서 담당 범위 밖으로 확인한 종류는 바로 ACK한다.
 
-현재 알림 소비자는 미등록 종류도 ACK한다. [공통 실행기 설계](../adr/consumer-group-execution.md#카탈로그에-없는-이벤트)에서는 미등록 메시지만 ACK를 보류하고 경보한다. 다른 항목은 계속 처리한다. 새 종류는 모든 소비자가 인식하는 버전을 먼저 배포한 뒤 발행을 시작한다.
+통합 Worker의 [공통 실행기](../adr/consumer-group-execution.md#카탈로그에-없는-이벤트)는 이벤트 종류가 미등록이거나 종류와 EventId 중 하나라도 식별할 수 없으면 해당 메시지의 ACK를 보류하고 경보한다. 다른 항목은 계속 처리한다. 새 종류는 모든 소비자가 인식하는 버전을 먼저 배포한 뒤 발행을 시작한다.
 
 | 그룹 | 담당 이벤트 | 실행하는 유즈케이스 |
 |---|---|---|
 | `file-analysis` | `FileCreated` | FA-01 분석 계획 |
-| `file-analysis` | `FileAnalysisPlanned` | FA-02 분석 실행. 검사 판정 반영(FL-04)과 자동 태그(TG-08)를 포함한다. |
+| `malware-scan` | `FileAnalysisPlanned` · `MALWARE_SCAN` | FA-02 검사와 판정 반영(FL-04) |
+| `metadata` | `FileAnalysisPlanned` · `METADATA` 또는 `THUMBNAIL` | FA-02 분석 실행과 자동 태그(TG-08) 또는 썸네일 생성 |
 | `file-analysis` | `MalwareScanDisabled` | FA-04 스캔 중지 처리. `occurredAt`을 끈 시각으로 쓴다. 이벤트를 남길 시스템 설정 도메인은 아직 없다. [시스템 설정 이벤트](system-settings-events.md) |
 | `trash` | `TrashOperationRequested` | TR-06 작업 처리. 대상 영구 삭제에 따른 공유 링크 폐기(SH-13)를 포함한다. |
 | `notification` | 아래 [알림 수신자](#알림-수신자) 표의 10종 | 사용자별 Notification을 PostgreSQL에 저장한다. |
 
-- 위 표는 현재 카탈로그 기준이다. 분석 소비자는 아직 실행하지 않는다. [단일 Worker 설계안](../adr/consumer-group-execution.md#파일-한-건의-병렬-분석)에서는 `file-analysis`가 계획과 스캔 중지를 맡고, `malware-scan`과 `metadata`가 [분석 유형별로](../adr/consumer-group-execution.md#분석-유형별-라우팅) 검사와 메타데이터 추출을 동시에 처리한다. 썸네일은 `metadata`가 후속 처리한다.
+- 현재 `--worker`는 `notification`만 활성화한다. 휴지통과 분석 그룹은 업무 포트를 연결한 뒤 시작한다. `FileAnalysisPlanned`의 유형이나 버전을 해석할 수 없으면 `file-analysis`만 격리한다.
 - 각 그룹의 업무 처리는 독립적이다. 화면 갱신만 필요한 이벤트를 위해 Worker 그룹을 만들지 않는다.
 
 ## 알림 수신자

@@ -25,6 +25,12 @@ public static class EventStreamCodec
         return JsonSerializer.Serialize(message, Options);
     }
 
+    internal static StreamEvent? Decode(JsonElement root)
+    {
+        try { return root.Deserialize<StreamEvent>(Options); }
+        catch (JsonException) { return null; }
+    }
+
     internal static StreamEvent? Decode(StreamEntry entry)
     {
         var raw = entry[Field];

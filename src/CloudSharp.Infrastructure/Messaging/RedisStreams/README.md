@@ -3,6 +3,8 @@
 [EventStreamCodec](EventStreamCodec.cs)은 `cloudsharp:events`의 `event` 필드를 [공개 이벤트 JSON](../../../../contracts/events/README.md)으로 변환한다.
 
 - API의 [RedisRealtimeStream](RedisRealtimeStream.cs)은 현재 끝에서 시작해 `XREAD`로 이어 읽는다. 일시 단절이면 위치를 유지한다. 기준점 유실과 손상된 화면 이벤트는 전체 재조회 신호로 처리한다.
-- [NotificationGroupConsumer](NotificationGroupConsumer.cs)는 `notification` 그룹을 `0-0`에서 생성하고 `XREADGROUP`으로 읽는다. 30초 이상 남아 있는 pending은 `XAUTOCLAIM`으로 인계한다. 담당 범위 밖의 이벤트는 즉시 ACK한다.
-- 담당 이벤트는 [실행 이력](../../Notifications/NotificationJob.cs)을 먼저 확인한다. 성공은 커밋 후 ACK한다. 실패는 `FAILED`를 커밋하고 `cloudsharp:events:dlq`의 `failure` 필드에 [격리 메시지](../../../../contracts/events/README.md#dlq-메시지)를 쓴다. `DEAD`로 확정한 뒤 원본을 ACK한다. 미지원 버전·손상된 payload도 원본의 이름과 ID가 유효하면 같은 방식으로 격리한다.
-- 이벤트 이름·ID조차 식별할 수 없는 손상은 담당 그룹이나 원본을 확정할 수 없다. 로그를 남기고 ACK를 보류한다. 복구하려면 원본 및 해당 Stream 항목을 확인한다.
+- 통합 Worker의 [ConsumerGroupRunner](ConsumerGroupRunner.cs)는 활성 그룹을 `0-0`부터 만들고 `NOGROUP`이면 다시 생성한다. `XAUTOCLAIM` 한 배치 뒤에는 `XREADGROUP >`로 새 메시지도 읽는다. 항목마다 별도 scope에서 WK-01을 호출한다.
+- 카탈로그에 있는 다른 그룹의 이벤트는 ACK한다. 미등록 종류와 식별 불가 항목은 해당 메시지만 보류하고 경보한다. 한 항목의 장애가 같은 배치의 나머지 처리를 중단시키지 않는다.
+- 알림과 성공 이력은 한 번에 커밋한다. 점유 작업은 [JobHeartbeat](JobHeartbeat.cs)가 별도 scope에서 WK-03을 호출하고 갱신이 커밋된 뒤에만 `XCLAIM JUSTID`로 유휴 시간을 갱신한다.
+- `FAILED`를 확인하면 [DLQ 전송](../DeadLetter/README.md)을 이어가고 WK-04가 `DEAD`를 확인한 뒤 ACK한다. 종료 요청 후에는 신규 읽기와 다음 항목 시작을 멈추고 진행 중인 작업에만 그룹별 유예 시간을 적용한다.
+- 기존 단독 실행 모드의 [NotificationGroupConsumer](NotificationGroupConsumer.cs)는 통합 호스트에 등록하지 않는다.

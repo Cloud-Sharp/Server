@@ -203,7 +203,7 @@ public sealed partial class EventStreamEndpointTests : SpaceIntegrationTestBase
     public async Task NotificationGroup_ShouldQuarantineUnsupportedVersionOnlyOnceAndAckDuplicates()
     {
         var db = Environment.TestRedis.GetDatabase();
-        var consumer = Environment.Factory.Services.GetRequiredService<INotificationConsumer>();
+        var consumer = Environment.Factory.Services.GetRequiredKeyedService<IConsumerGroupRunner>(Consumers.Notification);
         var source = new TreePurged(Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(),
             Guid.CreateVersion7(), Clock.UtcNow);
         var raw = EventStreamCodec.Encode(EventCatalog.Map(source)!.Message)
@@ -231,7 +231,7 @@ public sealed partial class EventStreamEndpointTests : SpaceIntegrationTestBase
         var db = Environment.TestRedis.GetDatabase();
         await db.StreamAddAsync(EventStreamCodec.Stream, EventStreamCodec.Field,
             EventStreamCodec.Encode(EventCatalog.Map(source)!.Message));
-        var consumer = Environment.Factory.Services.GetRequiredService<INotificationConsumer>();
+        var consumer = Environment.Factory.Services.GetRequiredKeyedService<IConsumerGroupRunner>(Consumers.Notification);
         Assert.That(await consumer.ConsumeAsync(ct), Is.GreaterThan(0));
     }
 

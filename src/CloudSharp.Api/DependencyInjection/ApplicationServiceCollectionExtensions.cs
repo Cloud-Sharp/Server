@@ -19,7 +19,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IClock>(new SystemClock(TimeProvider.System));
         services.AddAuthServices(configuration);
         services.AddPostgreSqlPersistence(configuration);
-        services.AddEventConsumers();
+        services.AddEventConsumers(configuration, Consumers.Notification);
         services.AddWorkerJobServices();
         services.AddScoped<RealtimePolicy>();
         services.AddIdempotencyServices();

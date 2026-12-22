@@ -1,6 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Abstractions.Transactions;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Workers.Dtos;
 using FluentResults;
@@ -9,12 +8,10 @@ namespace CloudSharp.Core.UseCases.Workers.LeaseRenewals;
 
 public sealed class RenewJobLeaseUseCase : IUseCase<RenewJobLeaseCommand, RenewJobLeaseResultDto>
 {
-    private IJobExecutionRepository JobExecutions { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
+    private IJobExecutionRepository JobExecutions { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
 
-    public RenewJobLeaseUseCase() { }
-
-    internal RenewJobLeaseUseCase(
+    public RenewJobLeaseUseCase(
         IJobExecutionRepository jobExecutions,
         ITransactionExecutor transactionExecutor)
     {
@@ -32,11 +29,6 @@ public sealed class RenewJobLeaseUseCase : IUseCase<RenewJobLeaseCommand, RenewJ
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<RenewJobLeaseResultDto>();
-        }
-
-        if (JobExecutions is null || TransactionExecutor is null)
-        {
-            return Result.Fail<RenewJobLeaseResultDto>(CommonError.DependencyUnavailable());
         }
 
         return await TransactionExecutor.ExecuteAsync<RenewJobLeaseResultDto>(async token =>

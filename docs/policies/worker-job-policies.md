@@ -1,6 +1,6 @@
 # Worker Job 처리 정책
 
-**설계안.** [WK-01·03·04](../use-cases/worker-job-use-cases.md)는 [저장소](../repositories/worker-job-repositories.md)에서 읽은 상태와 DB 시각을 Core 정책에 전달한다. 정책은 다음 행동을 고르고, `WorkerJobExecution`이 전이 조건을 검사한다. PostgreSQL은 쓰기 시점에 같은 행과 점유 조건을 다시 검사한다.
+[WK-01·03·04](../use-cases/worker-job-use-cases.md)는 [저장소](../repositories/worker-job-repositories.md)에서 읽은 상태와 DB 시각을 Core 정책에 전달한다. 정책은 다음 행동을 고르고, `WorkerJobExecution`이 전이 조건을 검사한다. PostgreSQL은 쓰기 시점에 같은 행과 점유 조건을 다시 검사한다.
 
 ## 담당 그룹
 

@@ -27,6 +27,7 @@ using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.FailedListings;
 using CloudSharp.Core.UseCases.FileAnalyses.MalwareScanCancellations;
 using CloudSharp.Core.UseCases.FileAnalyses.Planning;
+using CloudSharp.Core.Tests.UseCases.Workers;
 using CloudSharp.Core.UseCases.FileAnalyses.Recoveries;
 using CloudSharp.Core.UseCases.FileAnalyses.Retries;
 using CloudSharp.TestSupport.Fakes;
@@ -125,16 +126,13 @@ internal sealed class FileAnalysisTestHarness
     {
         Transaction = new RecordingFileAnalysisTransaction(this);
         UnitOfWork = new RecordingFileAnalysisUnitOfWork(this, Transaction);
-        RecordingPlanner = new RecordingFileAnalysisPlanner();
-        Planner = RecordingPlanner;
     }
 
     public RecordingFileAnalysisTransaction Transaction { get; }
     public RecordingFileAnalysisUnitOfWork UnitOfWork { get; }
     public FakeClock Clock { get; } = new(FileAnalysisTestData.Now);
     public FileAnalysisWorkerSettings Settings { get; set; } = FileAnalysisTestData.Settings();
-    public RecordingFileAnalysisPlanner RecordingPlanner { get; }
-    public IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto> Planner { get; set; }
+    public RecordingDeliveries Deliveries { get; } = new();
 
     public List<string> Calls { get; } = [];
     public List<string> CommittedCalls { get; } = [];
@@ -225,7 +223,7 @@ internal sealed class FileAnalysisTestHarness
         this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RecoverFileAnalysesUseCase Recover => new(
-        this, this, this, this, this, Planner, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, Plan, UnitOfWork, Transaction, Clock, Settings, Deliveries.Guard);
 
     public CancelPendingMalwareScansUseCase Cancel => new(
         this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
@@ -604,10 +602,27 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(AuditFailure is { } failure ? Result.Fail(failure) : Result.Ok());
     }
 
+    public Task<Result<FileAnalysis?>> ReadAnalysisForUpdateAsync(
+        Guid analysisPublicId, CancellationToken cancellationToken = default)
+    {
+        Record("analysis.lock");
+        var row = PendingRecoveryCandidates.Concat(TimedOutRecoveryCandidates)
+            .SingleOrDefault(x => x.PublicId == analysisPublicId);
+        return Task.FromResult(Result.Ok(Copy(row)));
+    }
+
+    public Task<Result<Guid?>> ReadUnplannedFileForUpdateAsync(
+        Guid filePublicId, CancellationToken cancellationToken = default)
+    {
+        Record("file.lock");
+        return Task.FromResult(Result.Ok<Guid?>(UnplannedFilePublicIds.Contains(filePublicId) ? filePublicId : null));
+    }
+
     public Task<Result<IReadOnlyList<FileAnalysis>>> ReadPendingForRedeliveryAsync(
         DateTimeOffset initialCreatedBefore,
         DateTimeOffset retryCreatedBefore,
         int batchSize,
+        Guid? afterPublicId = null,
         CancellationToken cancellationToken = default)
     {
         Record("maintenance.read-pending");
@@ -618,13 +633,15 @@ internal sealed class FileAnalysisTestHarness
         }
 
         return Task.FromResult(Result.Ok<IReadOnlyList<FileAnalysis>>(
-            PendingRecoveryCandidates.Select(FileAnalysisTestData.Copy).ToArray()));
+            PendingRecoveryCandidates.Where(x => x.PublicId.CompareTo(afterPublicId ?? Guid.Empty) > 0)
+                .OrderBy(x => x.PublicId).Take(batchSize).Select(FileAnalysisTestData.Copy).ToArray()));
     }
 
     public Task<Result<IReadOnlyList<FileAnalysis>>> ReadTimedOutAsync(
         FileAnalysisType analysisType,
         DateTimeOffset startedBefore,
         int batchSize,
+        Guid? afterPublicId = null,
         CancellationToken cancellationToken = default)
     {
         Record($"maintenance.read-timed-out:{analysisType}");
@@ -635,7 +652,8 @@ internal sealed class FileAnalysisTestHarness
         }
 
         return Task.FromResult(Result.Ok<IReadOnlyList<FileAnalysis>>(TimedOutRecoveryCandidates
-            .Where(item => item.AnalysisType == analysisType)
+            .Where(item => item.AnalysisType == analysisType && item.PublicId.CompareTo(afterPublicId ?? Guid.Empty) > 0)
+            .OrderBy(item => item.PublicId).Take(batchSize)
             .Select(FileAnalysisTestData.Copy)
             .ToArray()));
     }
@@ -644,6 +662,7 @@ internal sealed class FileAnalysisTestHarness
         DateTimeOffset createdAtOrAfter,
         DateTimeOffset createdBefore,
         int batchSize,
+        Guid? afterPublicId = null,
         CancellationToken cancellationToken = default)
     {
         Record("maintenance.read-unplanned");
@@ -653,7 +672,8 @@ internal sealed class FileAnalysisTestHarness
             return Task.FromResult(Result.Fail<IReadOnlyList<Guid>>(failure));
         }
 
-        return Task.FromResult(Result.Ok(UnplannedFilePublicIds));
+        return Task.FromResult(Result.Ok<IReadOnlyList<Guid>>(UnplannedFilePublicIds
+            .Where(x => x.CompareTo(afterPublicId ?? Guid.Empty) > 0).Order().Take(batchSize).ToArray()));
     }
 
     public void Add(IDomainEvent domainEvent)
@@ -1061,23 +1081,5 @@ internal sealed class RecordingFileAnalysisUnitOfWork(
         }
 
         return Task.FromResult(failure is null ? Result.Ok(0) : Result.Fail<int>(failure));
-    }
-}
-
-internal sealed class RecordingFileAnalysisPlanner
-    : IUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto>
-{
-    public List<Guid> FilePublicIds { get; } = [];
-    public Queue<Result<PlanFileAnalysesResultDto>> Results { get; } = new();
-
-    public Task<Result<PlanFileAnalysesResultDto>> ExecuteAsync(
-        PlanFileAnalysesCommand command,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(command);
-        FilePublicIds.Add(command.FilePublicId);
-        return Task.FromResult(Results.Count > 0
-            ? Results.Dequeue()
-            : Result.Ok(new PlanFileAnalysesResultDto([FileAnalysisType.Metadata], false)));
     }
 }

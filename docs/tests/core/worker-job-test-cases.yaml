@@ -355,3 +355,54 @@ use_cases:
         then:
           - 저장소 또는 트랜잭션 실행기가 반환한 오류를 그대로 담은 실패를 반환한다. Ack나 Hold로 바꾸지 않는다.
           - RP-63이 오류를 반환하면 0행으로 보지 않아 재조회는 0회다.
+
+  - id: TR-08
+    entrypoint: RecoverTrashOperationsUseCase.ExecuteAsync
+    source: docs/use-cases/trash-use-cases.md
+    cases:
+      - id: TR-08-DELIVERY-01
+        given: 재시도 기한이 지난 작업의 RP-65 잠금 결과가 완료 또는 재시도 소진으로 바뀌었다.
+        when: 복구를 실행한다.
+        then:
+          - 상태를 바꾸거나 TrashOperationRequested를 등록하지 않는다.
+      - id: TR-08-DELIVERY-02
+        given: 오래된 PENDING 작업이 잠금 뒤에도 복구 대상이고 전달 이력이 없거나 trash 그룹이 성공했다.
+        when: 복구를 실행한다.
+        then:
+          - RP-65 뒤에 작업 PublicId로 RP-64를 실행하고 새 EventId의 TrashOperationRequested만 한 건 저장한다.
+      - id: TR-08-DELIVERY-03
+        given: RP-64가 미발행, 실행 중, 격리 상태 또는 발행 시각이 08:59:00Z이고 실행 이력이 없는 PUBLISHED를 반환한다.
+        when: 유예 1분으로 2026-12-21T09:00:00Z와 그 직후를 각각 확인한다.
+        then:
+          - 작업 재시도와 이벤트 등록은 모두 0회다. 이력이 없는 PUBLISHED가 유예를 초과한 경우에만 EventId와 trash 그룹, 경과 시간을 경보에 전달한다.
+      - id: TR-08-DELIVERY-04
+        given: RP-65로 행을 잠근 뒤 RP-64가 DEPENDENCY_UNAVAILABLE을 반환한다.
+        when: 복구를 실행한다.
+        then:
+          - 해당 트랜잭션을 롤백하고 같은 오류를 반환한다. 남은 후보를 처리하지 않는다.
+
+  - id: FA-03
+    entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync
+    source: docs/use-cases/file-analysis-use-cases.md
+    cases:
+      - id: FA-03-DELIVERY-01
+        given: 지연 실행과 시간 초과 실행, 계획 누락 파일에 대해 RP-64가 미발행, 실행 중, 격리 또는 유실 의심 상태를 반환한다.
+        when: FA-03이 RP-66 또는 RP-67로 잠근 뒤 각 대상의 전달을 판정한다.
+        then:
+          - 실행은 분석 PublicId의 FileAnalysisPlanned, 파일은 파일 PublicId의 FileCreated를 확인한다.
+          - 재전달, 시간 초과, 재계획 건수는 0이다. 유실 의심이면 담당 그룹과 EventId로 경보만 보낸다.
+      - id: FA-03-DELIVERY-02
+        given: 같은 파일의 검사 실행이 격리됐다. 메타데이터 실행은 담당 그룹이 성공했고 여전히 전달이 필요하다.
+        when: 한 페이지에 한 건씩 복구 후보를 조회한다. 첫 페이지는 격리된 검사다.
+        then:
+          - 다음 페이지까지 진행하고 메타데이터 실행에 대해서만 새 EventId의 FileAnalysisPlanned를 등록한다.
+      - id: FA-03-DELIVERY-03
+        given: RP-67이 잠근 파일에 메타데이터 이력이 없고 FileCreated의 전달 이력이 없다.
+        when: FA-03이 FA-01의 계획 단계를 호출한다.
+        then:
+          - 잠금과 분석 등록, 이벤트 저장을 같은 트랜잭션에서 실행하고 실제로 계획한 파일 수만 센다.
+      - id: FA-03-DELIVERY-04
+        given: 첫 분석을 커밋한 뒤 둘째 분석의 RP-64가 DEPENDENCY_UNAVAILABLE을 반환한다.
+        when: 복구를 실행한다.
+        then:
+          - 둘째 분석의 트랜잭션만 롤백하고 같은 오류를 반환한다. 남은 후보는 처리하지 않는다.

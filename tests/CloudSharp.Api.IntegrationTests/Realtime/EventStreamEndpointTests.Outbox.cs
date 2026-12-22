@@ -2,6 +2,7 @@ using System.Data.Common;
 using CloudSharp.Api.IntegrationTests.Spaces;
 using CloudSharp.Api.IntegrationTests.TestHost;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Memberships;
 using CloudSharp.Core.Abstractions.Persistence.Tags;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -57,7 +58,7 @@ public sealed partial class EventStreamEndpointTests
         Assert.That(claimed, Is.EquivalentTo(new[] { 0, 1 }));
         var signal = await ReadEventAsync(reader, ct);
         Assert.That(signal, Does.Contain("event: space.access.changed").And.Contain(space.PublicId.ToString()));
-        var consumer = scope.ServiceProvider.GetRequiredService<INotificationConsumer>();
+        var consumer = scope.ServiceProvider.GetRequiredKeyedService<IConsumerGroupRunner>(Consumers.Notification);
         Assert.That(await consumer.ConsumeAsync(ct), Is.EqualTo(1));
         Assert.That(await ReadEventAsync(reader, ct), Does.Contain("event: notification.created"));
 

@@ -25,6 +25,7 @@ using CloudSharp.Core.Domain.Spaces;
 using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Domain.Users;
+using CloudSharp.Core.UseCases.Trash.Recoveries;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
@@ -148,11 +149,22 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFileTagWriter, FileTagWriter>();
         services.AddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
         services.AddScoped<IFileAnalysisWriter, FileAnalysisWriter>();
+        services.AddScoped<IFileAnalysisReader, FileAnalysisReader>();
+        services.AddScoped<IFileAnalysisMaintenanceReader, FileAnalysisReader>();
         services.AddScoped<IShareLinkWriter, ShareLinkWriter>();
         services.AddScoped<IShareLinkRevoker, ShareLinkRevoker>();
         services.AddScoped<ITrashOperationWriter, TrashOperationWriter>();
+        var recovery = configuration.GetSection("Workers:TrashRecovery").Get<TrashRecoverySettings>()
+            ?? new TrashRecoverySettings();
+        if (recovery.MaxAttempts < 1 || recovery.PendingDelay < TimeSpan.Zero
+            || recovery.InitialBackoff < TimeSpan.Zero || recovery.MaximumBackoff < recovery.InitialBackoff
+            || recovery.Jitter < TimeSpan.Zero)
+            throw new InvalidOperationException("Invalid worker trash recovery settings.");
+        services.AddSingleton(recovery);
+        services.AddScoped<ITrashMaintenanceReader, TrashMaintenanceReader>();
         services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.AddScoped<IJobExecutionRepository, JobExecutionRepository>();
+        services.AddScoped<IJobDeliveryStatusReader, JobDeliveryStatusReader>();
         services.AddScoped<DapperDbSession>();
         services.AddSingleton<IdempotencyRecoverySerializer>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();

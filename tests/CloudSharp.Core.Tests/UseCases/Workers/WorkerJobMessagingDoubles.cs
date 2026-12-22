@@ -120,7 +120,8 @@ internal sealed class RecordingJobHeartbeat(InvocationLog log) : IJobHeartbeat
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     public RecordingJobHeartbeatRun? CurrentRun => Runs.LastOrDefault();
 
-    public Task<IJobHeartbeatRun> StartAsync(JobLease lease, CancellationToken cancellationToken = default)
+    public Task<IJobHeartbeatRun> StartAsync(
+        JobLease lease, JobDelivery delivery, CancellationToken cancellationToken = default)
     {
         var transactionId = _log.CurrentTransactionId;
         _log.Record("heartbeat.start");

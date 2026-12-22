@@ -17,7 +17,7 @@
 | File | `FileMalwareDetected` | `aggregateVersion`, `spacePublicId`, `mountPublicId`, `uploaderPublicId` | `notification` + Realtime `file.scan.changed` |
 | File | `FileMalwareReleased` | `aggregateVersion`, `spacePublicId`, `mountPublicId`, `uploaderPublicId`, `releasedAt` | `notification` + Realtime `file.scan.changed` |
 | Folder | `FolderCreated`, `FolderRenamed`, `FolderMoved` | `aggregateVersion`, `spacePublicId`, `mountPublicId` | Realtime `contents.changed` |
-| FileAnalysis | `FileAnalysisPlanned` | `analysisPublicId`, `analysisType` | `file-analysis` |
+| FileAnalysis | `FileAnalysisPlanned` | `analysisPublicId`, `analysisType` | `malware-scan` 또는 `metadata` |
 | FileAnalysis | `FileAnalysisCompleted` | `analysisPublicId`, `spacePublicId`, `mountPublicId`, `filePublicId`, `analysisType` | Realtime `file.analysis.changed` |
 | FileAnalysis | `FileAnalysisPartiallyCompleted`, `FileAnalysisFailed` | `analysisPublicId`, `spacePublicId`, `mountPublicId`, `filePublicId`, `analysisType`, `errorCode` | Realtime `file.analysis.changed` |
 | Tag | `TagCreated`, `TagUpdated`, `TagDeleted` | `aggregateVersion`, `spacePublicId` | Realtime `tags.changed` |
@@ -64,7 +64,7 @@
 
 `available_at`은 Relay가 발행할 수 있는 가장 이른 시각이다. `jobId`와 `consumerGroup`은 소비자가 처리 이력을 만들 때 정한다. 내부 숫자 ID, 토큰과 그 해시, 비밀번호, 쿠키, 원본 요청, 저장소 키는 헤더와 본문에 넣지 않는다.
 
-각 그룹은 담당 이벤트 종류와 지원 버전을 등록한다. 그룹 구성과 담당 이벤트는 [소비자 그룹](../../docs/events/consumer-groups.md)에 있다. 구독을 변경할 때는 적용 시점과 이전 계약을 보존해 장애 복구 시 발행 당시의 담당 그룹을 확인할 수 있게 한다. 담당 범위 밖의 종류는 ACK한다. 담당 종류의 미지원 버전·잘못된 payload·누락된 처리기는 해당 그룹에서 바로 격리한다. 그룹은 `(eventId, consumerGroup)`마다 JobId 하나를 유지한다. Worker 인스턴스 이름과 Redis 메시지 ID는 중복 판정에 쓰지 않는다.
+각 그룹은 담당 이벤트 종류와 지원 버전을 등록한다. 그룹 구성과 담당 이벤트는 [소비자 그룹](../../docs/events/consumer-groups.md)에 있다. 구독을 변경할 때는 적용 시점과 이전 계약을 보존해 장애 복구 시 발행 당시의 담당 그룹을 확인할 수 있게 한다. 카탈로그에서 담당 범위 밖임을 확인하면 ACK한다. 미등록 종류와 식별 불가 항목은 보류하고 경보한다. `FileAnalysisPlanned` v1은 `MALWARE_SCAN`이면 `malware-scan`, `METADATA`·`THUMBNAIL`이면 `metadata`가 담당한다. 해석할 수 없는 버전과 유형은 `file-analysis`가 격리한다. 담당 종류의 미지원 버전·잘못된 payload·누락된 처리기는 해당 그룹에서 바로 격리한다. 그룹은 `(eventId, consumerGroup)`마다 JobId 하나를 유지한다. Worker 인스턴스 이름과 Redis 메시지 ID는 중복 판정에 쓰지 않는다.
 
 ## DLQ 메시지
 
@@ -73,7 +73,7 @@
 ```json
 {
   "failureId": "019b0000-0000-7000-8000-000000000001",
-  "consumerGroup": "file-analysis",
+  "consumerGroup": "metadata",
   "jobId": "019b0000-0000-7000-8000-000000000002",
   "sourceStreamId": "1797379200000-0",
   "failedAt": "2026-12-16T00:00:04Z",
@@ -94,4 +94,4 @@
 }
 ```
 
-`event`는 Outbox에 보존된 원본 이벤트다. `sourceStreamId`는 실패를 처음 확인한 공용 Stream의 메시지 ID다. 실패 기록 후 DLQ 쓰기를 복구할 때 같은 `failureId`를 사용한다. 같은 실패가 여러 번 도착해도 운영 화면과 후속 수동 재시도는 한 건으로 취급한다. 원문 예외와 스택은 넣지 않는다.
+`event`는 Outbox에 보존된 원본 이벤트다. `sourceStreamId`는 실패를 처음 확인한 공용 Stream의 메시지 ID다. 실패 기록 후 DLQ 쓰기를 복구할 때 같은 `failureId`를 사용한다. 같은 실패가 여러 번 도착해도 운영 화면과 후속 수동 재시도는 한 건으로 취급한다. 처리기가 반환한 허용 코드가 없으면 `JOB_PROCESSING_FAILED`를 사용한다. 원문 예외와 스택은 넣지 않는다.

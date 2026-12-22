@@ -1,6 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Abstractions.Transactions;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.Workers.Dtos;
@@ -12,12 +11,10 @@ public sealed class ConfirmJobDeadLetterUseCase : IUseCase<ConfirmJobDeadLetterC
 {
     private static readonly IError NotConfirmed = new Error("The dead-letter confirmation did not update a row.");
 
-    private IJobExecutionRepository JobExecutions { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
+    private IJobExecutionRepository JobExecutions { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
 
-    public ConfirmJobDeadLetterUseCase() { }
-
-    internal ConfirmJobDeadLetterUseCase(
+    public ConfirmJobDeadLetterUseCase(
         IJobExecutionRepository jobExecutions,
         ITransactionExecutor transactionExecutor)
     {
@@ -35,11 +32,6 @@ public sealed class ConfirmJobDeadLetterUseCase : IUseCase<ConfirmJobDeadLetterC
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<ConfirmJobDeadLetterResultDto>();
-        }
-
-        if (JobExecutions is null || TransactionExecutor is null)
-        {
-            return Result.Fail<ConfirmJobDeadLetterResultDto>(CommonError.DependencyUnavailable());
         }
 
         var read = await JobExecutions.ReadAsync(command.Key, cancellationToken).ConfigureAwait(false);
