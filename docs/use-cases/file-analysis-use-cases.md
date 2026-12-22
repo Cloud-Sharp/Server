@@ -50,16 +50,16 @@ Space·Mount의 `ARCHIVED`는 `ACTIVE`와 같다. 파일 행은 그 파일의 �
 
 `S`는 `/api/v2/spaces/{spacePublicId}`, `M`은 `S/mounts/{mountPublicId}`다.
 
-| ID | 유즈케이스 | API·전달 | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| FA-01 | 분석 계획 (내부) | 없음. `FileCreated`로 만든 Worker Job | 시스템 | 유형별 첫 실행과 `FileAnalysisPlanned` |
-| FA-02 | 분석 실행 (내부) | 없음. `FileAnalysisPlanned`로 만든 Worker Job | 시스템 | 결과 기록과 파일 반영, 또는 실패 기록과 다음 실행 |
-| FA-03 | 실행 복구 (내부) | 없음. 주기 Worker | 시스템 | 전달이 끊긴 실행 재전달, 멈춘 실행의 시간 초과, 계획이 빠진 파일의 재계획 |
-| FA-04 | 스캔 중지 처리 (내부) | 없음. 스캔을 끈 설정 변경의 Worker Job | 시스템 | 끈 시각 전에 계획된 검사 취소와 파일 `SKIPPED` |
-| FA-05 | 실패 분석 조회 | `GET M/file-analyses` | `FILES_REANALYZE` | 200, `items`, `nextCursor` |
-| FA-06 | 분석 재시도 | `POST M/file-analyses/{analysisPublicId}/retry` | `FILES_REANALYZE`, 활성 Space·Mount, 끝난 최신 실행 | 202, 새 실행 |
-| FA-07 | 실패 분석 조회 (관리자) | `GET /api/v2/admin/file-analyses` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
-| FA-08 | 분석 재시도 (관리자) | `POST /api/v2/admin/file-analyses/{analysisPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, 끝난 최신 실행 | 202, 새 실행 |
+| ID | 유즈케이스 | 사용 주체 | API·전달 | 행위자·조건 | 성공 결과 |
+|---|---|---|---|---|---|
+| FA-01 | 분석 계획 (내부) | Worker | 없음. `FileCreated`로 만든 Worker Job | 시스템 | 유형별 첫 실행과 `FileAnalysisPlanned` |
+| FA-02 | 분석 실행 (내부) | Worker | 없음. `FileAnalysisPlanned`로 만든 Worker Job | 시스템 | 결과 기록과 파일 반영, 또는 실패 기록과 다음 실행 |
+| FA-03 | 실행 복구 (내부) | Worker | 없음. 주기 Worker | 시스템 | 전달이 끊긴 실행 재전달, 멈춘 실행의 시간 초과, 계획이 빠진 파일의 재계획 |
+| FA-04 | 스캔 중지 처리 (내부) | Worker | 없음. 스캔을 끈 설정 변경의 Worker Job | 시스템 | 끈 시각 전에 계획된 검사 취소와 파일 `SKIPPED` |
+| FA-05 | 실패 분석 조회 | API | `GET M/file-analyses` | `FILES_REANALYZE` | 200, `items`, `nextCursor` |
+| FA-06 | 분석 재시도 | API | `POST M/file-analyses/{analysisPublicId}/retry` | `FILES_REANALYZE`, 활성 Space·Mount, 끝난 최신 실행 | 202, 새 실행 |
+| FA-07 | 실패 분석 조회 (관리자) | API | `GET /api/v2/admin/file-analyses` | `SYSTEM_ADMIN` | 200, `items`, `nextCursor` |
+| FA-08 | 분석 재시도 (관리자) | API | `POST /api/v2/admin/file-analyses/{analysisPublicId}/retry` | `SYSTEM_ADMIN`, `reason`, 끝난 최신 실행 | 202, 새 실행 |
 
 다른 문서가 정한 다음 단계는 이 문서의 유즈케이스가 자기 트랜잭션 안에서 부른다.
 

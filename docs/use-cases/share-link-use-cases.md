@@ -54,22 +54,22 @@ stateDiagram-v2
 
 ## 유즈케이스 목록
 
-| ID | 유즈케이스 | API | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| SH-01 | 공유 링크 목록 조회 | `GET M/share-links` | Mount `FILES_READ`와 Space `SHARES_VIEW` | 200, `items`, `nextCursor` |
-| SH-02 | 공유 링크 생성 | `POST M/share-links` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한(기본값 1), `Idempotency-Key` | 201, 링크, 한 번만 주는 `shareToken`·`shareUrl`, `ETag`, `Location: L` |
-| SH-03 | 공유 링크 상세 조회 | `GET L` | `FILES_READ`와 `SHARES_VIEW` | 200, 링크와 ETag |
-| SH-04 | 공유 정책 변경 | `PATCH L` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match` | 200, 링크와 ETag |
-| SH-05 | 공유 링크 비활성화 | `POST L/disable` | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match` | 200, 링크와 ETag |
-| SH-06 | 공유 링크 다시 활성화 | `POST L/activate` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match` | 200, 링크와 ETag |
-| SH-07 | 공유 링크 폐기 | `DELETE L` | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match` | 204와 ETag |
-| SH-08 | 공개 검증 | `POST P/verify` | 유효한 token, 비밀번호 | 200, 공개 링크 정보 |
-| SH-09 | 공개 탐색 | `POST P/browse` | 유효한 token, 비밀번호, 폴더 링크 | 200, `folder`, `ancestors`, `items`, `nextCursor` |
-| SH-10 | 공개 다운로드 grant 발급 | `POST P/download-grants` | 유효한 token, 비밀번호, 링크 정책 | 201, `downloadUrl`, `expiresAt` |
-| SH-11 | 공유 grant 스트림 검사·집계 (내부) | 없음. `GET /public/v2/downloads/{downloadToken}`의 Download 유즈케이스가 호출 | subject가 `SHARE_LINK`인 grant | 스트림 허용 여부, 시도·완료 수 |
-| SH-12 | 만료 처리 (내부) | 없음. 주기 Worker | 시스템 | 만료 시각이 지난 링크의 `EXPIRED` 전이 |
-| SH-13 | 대상 영구 삭제에 따른 폐기 (내부) | 없음. TR-06의 PURGE batch가 호출 | 시스템 | 대상 링크의 `REVOKED` 전이 |
-| SH-14 | 끝난 링크 정리 (내부) | 없음. 주기 cleanup job과 TR-09 | 시스템 | 링크 행 hard delete |
+| ID | 유즈케이스 | 사용 주체 | API | 행위자·조건 | 성공 결과 |
+|---|---|---|---|---|---|
+| SH-01 | 공유 링크 목록 조회 | API | `GET M/share-links` | Mount `FILES_READ`와 Space `SHARES_VIEW` | 200, `items`, `nextCursor` |
+| SH-02 | 공유 링크 생성 | API | `POST M/share-links` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한(기본값 1), `Idempotency-Key` | 201, 링크, 한 번만 주는 `shareToken`·`shareUrl`, `ETag`, `Location: L` |
+| SH-03 | 공유 링크 상세 조회 | API | `GET L` | `FILES_READ`와 `SHARES_VIEW` | 200, 링크와 ETag |
+| SH-04 | 공유 정책 변경 | API | `PATCH L` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match` | 200, 링크와 ETag |
+| SH-05 | 공유 링크 비활성화 | API | `POST L/disable` | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match` | 200, 링크와 ETag |
+| SH-06 | 공유 링크 다시 활성화 | API | `POST L/activate` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match` | 200, 링크와 ETag |
+| SH-07 | 공유 링크 폐기 | API | `DELETE L` | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match` | 204와 ETag |
+| SH-08 | 공개 검증 | API | `POST P/verify` | 유효한 token, 비밀번호 | 200, 공개 링크 정보 |
+| SH-09 | 공개 탐색 | API | `POST P/browse` | 유효한 token, 비밀번호, 폴더 링크 | 200, `folder`, `ancestors`, `items`, `nextCursor` |
+| SH-10 | 공개 다운로드 grant 발급 | API | `POST P/download-grants` | 유효한 token, 비밀번호, 링크 정책 | 201, `downloadUrl`, `expiresAt` |
+| SH-11 | 공유 grant 스트림 검사·집계 (내부) | API | 없음. `GET /public/v2/downloads/{downloadToken}`의 Download 유즈케이스가 호출 | subject가 `SHARE_LINK`인 grant | 스트림 허용 여부, 시도·완료 수 |
+| SH-12 | 만료 처리 (내부) | Worker | 없음. 주기 Worker | 시스템 | 만료 시각이 지난 링크의 `EXPIRED` 전이 |
+| SH-13 | 대상 영구 삭제에 따른 폐기 (내부) | Worker | 없음. TR-06의 PURGE batch가 호출 | 시스템 | 대상 링크의 `REVOKED` 전이 |
+| SH-14 | 끝난 링크 정리 (내부) | Worker | 없음. 주기 cleanup job과 TR-09 | 시스템 | 링크 행 hard delete |
 
 구현은 기획서 로드맵의 share link(P2-07, P0)에 맞추며, 선행 작업인 download grant·stream(P2-06)과 Folder·File metadata(P2-02) 뒤에 진행한다. [공유 링크 저장소](../events/share-link-events.md#저장-경로)가 업무 변경과 Outbox 이벤트를 같은 트랜잭션에서 저장한다. TR-06에서 SH-13의 대상별 폐기까지 연결했다. 감사 저장과 TR-09의 영구 삭제 대상 링크 정리는 별도 작업이다.
 

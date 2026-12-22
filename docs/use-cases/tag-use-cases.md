@@ -32,16 +32,16 @@ CloudSharp Production v1에서 Space의 태그 정의를 관리하고 파일에 
 
 ## 유즈케이스 목록
 
-| ID    | 유즈케이스         | API                            | 행위자·조건                                                                 | 성공 결과                                             |
-| ----- | ------------- | ------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| TG-01 | 태그 목록 조회      | `GET S/tags`                   | `SPACE_VIEW`                                                           | 200, `items`, `nextCursor`                        |
-| TG-02 | 태그 상세 조회      | `GET T`                        | `SPACE_VIEW`                                                           | 200, Tag와 ETag                                    |
-| TG-03 | 태그 생성         | `POST S/tags`                  | `TAGS_MANAGE`, 활성 Space, `Idempotency-Key`                             | 201, Tag, `Location: T`, `ETag: "v1"`             |
-| TG-04 | 태그 이름·색상 변경   | `PATCH T`                      | `TAGS_MANAGE`, 활성 Space, Tag `If-Match`                                | 200, 변경된 Tag와 ETag                                |
-| TG-05 | 태그 삭제         | `DELETE T`                     | `TAGS_MANAGE`, 활성 Space, Tag `If-Match`                                | 204. Tag는 `DELETED`, 연결은 모두 제거                    |
-| TG-06 | 태그 병합         | `POST T/merge` (기본값 9)         | `TAGS_MANAGE`, 활성 Space, 대상 Tag `If-Match`                             | 200, 대상 Tag와 ETag. 원본 Tag는 `DELETED`, 연결은 대상으로 이동 |
-| TG-07 | 파일 태그 전체 교체   | `PUT F/tags`                   | Mount `FILES_READ`와 Space `TAGS_MANAGE`, 활성 Space·Mount, 파일 `If-Match` | 200, 파일의 태그와 파일 ETag                              |
-| TG-08 | 자동 태그 적용 (내부) | 없음. `METADATA` 분석을 반영하는 Worker | 시스템                                                                    | 파일 유형 그룹의 Tag 연결. Tag가 없으면 생성                     |
+| ID    | 유즈케이스         | 사용 주체  | API                            | 행위자·조건                                                                 | 성공 결과                                             |
+| ----- | ------------- | ------ | ------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------- |
+| TG-01 | 태그 목록 조회      | API    | `GET S/tags`                   | `SPACE_VIEW`                                                           | 200, `items`, `nextCursor`                        |
+| TG-02 | 태그 상세 조회      | API    | `GET T`                        | `SPACE_VIEW`                                                           | 200, Tag와 ETag                                    |
+| TG-03 | 태그 생성         | API    | `POST S/tags`                  | `TAGS_MANAGE`, 활성 Space, `Idempotency-Key`                             | 201, Tag, `Location: T`, `ETag: "v1"`             |
+| TG-04 | 태그 이름·색상 변경   | API    | `PATCH T`                      | `TAGS_MANAGE`, 활성 Space, Tag `If-Match`                                | 200, 변경된 Tag와 ETag                                |
+| TG-05 | 태그 삭제         | API    | `DELETE T`                     | `TAGS_MANAGE`, 활성 Space, Tag `If-Match`                                | 204. Tag는 `DELETED`, 연결은 모두 제거                    |
+| TG-06 | 태그 병합         | API    | `POST T/merge` (기본값 9)         | `TAGS_MANAGE`, 활성 Space, 대상 Tag `If-Match`                             | 200, 대상 Tag와 ETag. 원본 Tag는 `DELETED`, 연결은 대상으로 이동 |
+| TG-07 | 파일 태그 전체 교체   | API    | `PUT F/tags`                   | Mount `FILES_READ`와 Space `TAGS_MANAGE`, 활성 Space·Mount, 파일 `If-Match` | 200, 파일의 태그와 파일 ETag                              |
+| TG-08 | 자동 태그 적용 (내부) | Worker | 없음. `METADATA` 분석을 반영하는 Worker | 시스템                                                                    | 파일 유형 그룹의 Tag 연결. Tag가 없으면 생성                     |
 
 API 설계가 태그의 추가·교체·제거 endpoint를 집합 전체 교체 하나로 합쳤으므로, Core에서도 TG-07 하나로 다룬다. 여러 파일에 한 번에 태그를 붙이는 기능은 [후속 기능](#후속-기능)으로 미뤘다. 구현은 기획서 로드맵에 맞춘다. TG-01~07은 search·tag(P2-08)와 함께, TG-08은 Magika 파일 유형 판별 adapter(P3-09)와 함께 진행한다.
 

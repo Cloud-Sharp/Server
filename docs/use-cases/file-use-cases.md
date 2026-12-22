@@ -28,15 +28,15 @@ FL-01·FL-02는 Core 업무 로직, API DI 등록, 파일 조회·저장 reposit
 
 ## 유즈케이스 목록
 
-| ID    | 유즈케이스            | API                                                                 | 행위자·조건                                       | 성공 결과                        |
-| ----- | ---------------- | ------------------------------------------------------------------- | -------------------------------------------- | ---------------------------- |
-| FL-01 | 파일 상세 조회         | `GET F`                                                             | `FILES_READ`                                 | 200, 파일 상세와 ETag             |
-| FL-02 | 파일 이름 변경·이동      | `PATCH F`                                                           | `FILES_WRITE`, 활성 Space·Mount, 파일 `If-Match` | 200, 변경된 상세와 ETag            |
-| FL-04 | 보안 검사 결과 반영 (내부) | 없음. `MALWARE_SCAN` 분석을 완료하는 Worker                                  | 시스템                                          | 검사 판정 기록과 Outbox             |
-| FL-05 | 재검사 시작 (내부)      | 없음. 새 `MALWARE_SCAN` 분석을 계획하는 흐름                                    | 시스템                                          | 검사 상태 `PENDING`              |
-| FL-06 | 탐지 파일 조회 (관리자)   | `GET /api/v2/admin/files`, `GET /api/v2/admin/files/{filePublicId}` | `SYSTEM_ADMIN`                               | 200, 파일 목록 또는 관리자 상세와 ETag   |
-| FL-07 | 격리 해제 (관리자)      | `POST /api/v2/admin/files/{filePublicId}/malware-release`           | `SYSTEM_ADMIN`, 파일 `If-Match`, `reason`      | 200, 해제된 관리자 상세와 ETag        |
-| FL-08 | 스캔 중지 처리 (내부)    | 없음. 스캔을 끄는 설정 변경 뒤 Worker                                           | 시스템                                          | 대기 중인 검사 취소와 검사 상태 `SKIPPED` |
+| ID    | 유즈케이스            | 사용 주체  | API                                                                 | 행위자·조건                                       | 성공 결과                        |
+| ----- | ---------------- | ------ | ------------------------------------------------------------------- | -------------------------------------------- | ---------------------------- |
+| FL-01 | 파일 상세 조회         | API    | `GET F`                                                             | `FILES_READ`                                 | 200, 파일 상세와 ETag             |
+| FL-02 | 파일 이름 변경·이동      | API    | `PATCH F`                                                           | `FILES_WRITE`, 활성 Space·Mount, 파일 `If-Match` | 200, 변경된 상세와 ETag            |
+| FL-04 | 보안 검사 결과 반영 (내부) | Worker | 없음. `MALWARE_SCAN` 분석을 완료하는 Worker                                  | 시스템                                          | 검사 판정 기록과 Outbox             |
+| FL-05 | 재검사 시작 (내부)      | API    | 없음. 새 `MALWARE_SCAN` 분석을 계획하는 흐름                                    | 시스템                                          | 검사 상태 `PENDING`              |
+| FL-06 | 탐지 파일 조회 (관리자)   | API    | `GET /api/v2/admin/files`, `GET /api/v2/admin/files/{filePublicId}` | `SYSTEM_ADMIN`                               | 200, 파일 목록 또는 관리자 상세와 ETag   |
+| FL-07 | 격리 해제 (관리자)      | API    | `POST /api/v2/admin/files/{filePublicId}/malware-release`           | `SYSTEM_ADMIN`, 파일 `If-Match`, `reason`      | 200, 해제된 관리자 상세와 ETag        |
+| FL-08 | 스캔 중지 처리 (내부)    | Worker | 없음. 스캔을 끄는 설정 변경 뒤 Worker                                           | 시스템                                          | 대기 중인 검사 취소와 검사 상태 `SKIPPED` |
 
 FL-03은 다운로드·미리보기·썸네일·공유가 함께 쓰는 [원문 접근 정책](#접근-판정-fl-03)의 식별자다. 별도 유즈케이스나 endpoint를 등록하지 않는다.
 

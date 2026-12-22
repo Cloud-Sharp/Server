@@ -10,12 +10,12 @@
 
 **WK-01은 유즈케이스가 아니다.** 메시지마다 다른 업무 유즈케이스를 감싸 실행 이력을 관리하는 [Worker 실행 파이프라인](../../src/CloudSharp.Core/Workers/)이며, 업무 처리기와 함께 `Core/Workers`에 둔다. 파이프라인은 유즈케이스를 부르지만 유즈케이스는 파이프라인이나 다른 유즈케이스를 참조하지 않는다. 이 방향은 [아키텍처 테스트](../../tests/CloudSharp.Architecture.Tests/DependencyRules/UseCaseDependencyRulesTests.cs)가 검사한다.
 
-| ID    | 작업과 진입점                                                     | 명령                                                                       | 결과                                                             |
-| ----- | ----------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| WK-01 | [담당 작업 실행](#담당-작업-실행-wk-01) · `IWorkerJobPipeline`          | `ReceivedJobMessage` — 수신한 항목 한 건                                        | `WorkerJobResult` — `Ack`, `Hold`, `WriteDeadLetter`           |
-| WK-02 | [영속 알림 등록](#영속-알림-등록-wk-02) · `ProjectNotificationsUseCase` | `ProjectNotificationsCommand(StreamEvent Source)`                        | `ProjectNotificationsResultDto` — 등록할 알림이 없어도 성공               |
-| WK-03 | [점유 갱신](#점유-갱신-wk-03) · `RenewJobLeaseUseCase`              | `RenewJobLeaseCommand(JobLease Lease)`                                   | `RenewJobLeaseResultDto` — `Renewed` 또는 `LeaseLost`            |
-| WK-04 | [격리 완료](#격리-완료-wk-04) · `ConfirmJobDeadLetterUseCase`       | `ConfirmJobDeadLetterCommand` — 실행 키, JobId·회차·FailureId, 전송이 확인된 DLQ ID | `ConfirmJobDeadLetterResultDto` — `Ack` 또는 `Hold`              |
+| ID    | 작업과 진입점                                                     | 사용 주체  | 명령                                                                       | 결과                                                             |
+| ----- | ----------------------------------------------------------- | ------ | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| WK-01 | [담당 작업 실행](#담당-작업-실행-wk-01) · `IWorkerJobPipeline`          | Worker | `ReceivedJobMessage` — 수신한 항목 한 건                                        | `WorkerJobResult` — `Ack`, `Hold`, `WriteDeadLetter`           |
+| WK-02 | [영속 알림 등록](#영속-알림-등록-wk-02) · `ProjectNotificationsUseCase` | Worker | `ProjectNotificationsCommand(StreamEvent Source)`                        | `ProjectNotificationsResultDto` — 등록할 알림이 없어도 성공               |
+| WK-03 | [점유 갱신](#점유-갱신-wk-03) · `RenewJobLeaseUseCase`              | Worker | `RenewJobLeaseCommand(JobLease Lease)`                                   | `RenewJobLeaseResultDto` — `Renewed` 또는 `LeaseLost`            |
+| WK-04 | [격리 완료](#격리-완료-wk-04) · `ConfirmJobDeadLetterUseCase`       | Worker | `ConfirmJobDeadLetterCommand` — 실행 키, JobId·회차·FailureId, 전송이 확인된 DLQ ID | `ConfirmJobDeadLetterResultDto` — `Ack` 또는 `Hold`              |
 
 WK-01·03·04는 Core의 `IJobExecutionRepository`와 `ITransactionExecutor`를 사용한다. WK-01은 알림 저장 시 `IUnitOfWork`도 쓴다. 업무 호출은 [TR-06·FA-01·02·04](#업무별-호출), 주기 복구는 [TR-08·FA-03](#업무-복구-tr-08fa-03)이 맡는다.
 

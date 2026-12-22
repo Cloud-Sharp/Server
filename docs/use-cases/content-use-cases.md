@@ -27,12 +27,12 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 
 ## 유즈케이스 목록
 
-| ID    | 유즈케이스              | API              | 행위자·조건                           | 성공 결과                                          |
-| ----- | ------------------ | ---------------- | -------------------------------- | ---------------------------------------------- |
-| CT-01 | Mount 최상위 항목 목록 조회 | `GET M/children` | `FILES_READ`                     | 200, `items`, `nextCursor`                     |
-| CT-02 | 폴더 하위 항목 목록 조회     | `GET F/children` | `FILES_READ`, `ACTIVE` 폴더        | 200, `items`, `nextCursor`                     |
-| CT-03 | Mount 안 파일·폴더 검색   | `GET M/search`   | `FILES_READ`                     | 200, `items`, `nextCursor`                     |
-| CT-04 | Space 전체 파일·폴더 검색  | `GET S/search`   | Space 접근 자격, Mount별 `FILES_READ` | 200, `mountPublicId`를 더한 `items`, `nextCursor` |
+| ID    | 유즈케이스              | 사용 주체 | API              | 행위자·조건                           | 성공 결과                                          |
+| ----- | ------------------ | ----- | ---------------- | -------------------------------- | ---------------------------------------------- |
+| CT-01 | Mount 최상위 항목 목록 조회 | API   | `GET M/children` | `FILES_READ`                     | 200, `items`, `nextCursor`                     |
+| CT-02 | 폴더 하위 항목 목록 조회     | API   | `GET F/children` | `FILES_READ`, `ACTIVE` 폴더        | 200, `items`, `nextCursor`                     |
+| CT-03 | Mount 안 파일·폴더 검색   | API   | `GET M/search`   | `FILES_READ`                     | 200, `items`, `nextCursor`                     |
+| CT-04 | Space 전체 파일·폴더 검색  | API   | `GET S/search`   | Space 접근 자격, Mount별 `FILES_READ` | 200, `mountPublicId`를 더한 `items`, `nextCursor` |
 
 구현은 기획서 로드맵에 맞춘다. CT-01·02는 Folder·File metadata(P2-02), CT-03·04는 search·tag(P2-08)와 함께 진행한다. 휴지통 목록, 관리자의 탐지 파일 목록, 공개 공유 탐색은 다른 유즈케이스가 맡는다. [경계](#다른-유즈케이스와의-경계)
 

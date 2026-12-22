@@ -27,11 +27,11 @@ CloudSharp Production v1에서 Mount 안의 논리 폴더를 조회·생성하�
 
 ## 유즈케이스 목록
 
-| ID | 유즈케이스 | API | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| FD-02 | 폴더 상세 조회 | `GET F` | `FILES_READ` | 200, 폴더 상세와 ETag |
-| FD-04 | 폴더 생성 | `POST M/folders` | `FILES_WRITE`, 활성 Space·Mount, `Idempotency-Key` | 201, 폴더 상세, `Location: F`, `ETag: "v1"` |
-| FD-05 | 폴더 이름 변경·이동 | `PATCH F` | `FILES_WRITE`, 활성 Space·Mount, 폴더 `If-Match` | 200, 변경된 상세와 ETag |
+| ID | 유즈케이스 | 사용 주체 | API | 행위자·조건 | 성공 결과 |
+|---|---|---|---|---|---|
+| FD-02 | 폴더 상세 조회 | API | `GET F` | `FILES_READ` | 200, 폴더 상세와 ETag |
+| FD-04 | 폴더 생성 | API | `POST M/folders` | `FILES_WRITE`, 활성 Space·Mount, `Idempotency-Key` | 201, 폴더 상세, `Location: F`, `ETag: "v1"` |
+| FD-05 | 폴더 이름 변경·이동 | API | `PATCH F` | `FILES_WRITE`, 활성 Space·Mount, 폴더 `If-Match` | 200, 변경된 상세와 ETag |
 
 Mount 최상위·폴더 하위 항목 목록(이전 FD-01·FD-03)은 [Content 유즈케이스](content-use-cases.md)의 CT-01·CT-02로 옮겼다.
 

@@ -16,12 +16,12 @@ CloudSharp Production v1의 계정 등록, 로그인·로그아웃, 내 계정 �
 
 ## 1. 등록과 Session 관리
 
-| ID | 유즈케이스 | API | 행위자 | 결과와 계약 | 현황 |
-|---|---|---|---|---|---|
-| AU-01 | [계정 등록](../../src/CloudSharp.Core/UseCases/Auth/Registrations/RegistrationUseCase.cs) | `POST /api/v2/auth/registrations` | 익명, `Idempotency-Key` 필수 | 201, 활성 계정과 첫 Session을 생성한다. `Location: /api/v2/me`를 반환한다. | 구현 |
-| AU-02 | [로그인](../../src/CloudSharp.Core/UseCases/Auth/Logins/LoginUseCase.cs) | `POST /api/v2/auth/sessions` | 익명 | 200, 이메일과 비밀번호를 확인하고 새 Session을 발급한다. | 구현 |
-| AU-03 | 현재 Session 로그아웃 | `DELETE /api/v2/auth/sessions/current` | Session | 204, 요청에 사용한 Session만 폐기한다. | 후속 |
-| AU-04 | 전체 로그아웃 | `DELETE /api/v2/auth/sessions` | Session | 204, 사용자 `securityVersion`을 높이고 모든 Session을 폐기한다. | 후속 |
+| ID | 유즈케이스 | 사용 주체 | API | 행위자 | 결과와 계약 | 현황 |
+|---|---|---|---|---|---|---|
+| AU-01 | [계정 등록](../../src/CloudSharp.Core/UseCases/Auth/Registrations/RegistrationUseCase.cs) | API | `POST /api/v2/auth/registrations` | 익명, `Idempotency-Key` 필수 | 201, 활성 계정과 첫 Session을 생성한다. `Location: /api/v2/me`를 반환한다. | 구현 |
+| AU-02 | [로그인](../../src/CloudSharp.Core/UseCases/Auth/Logins/LoginUseCase.cs) | API | `POST /api/v2/auth/sessions` | 익명 | 200, 이메일과 비밀번호를 확인하고 새 Session을 발급한다. | 구현 |
+| AU-03 | 현재 Session 로그아웃 | API | `DELETE /api/v2/auth/sessions/current` | Session | 204, 요청에 사용한 Session만 폐기한다. | 후속 |
+| AU-04 | 전체 로그아웃 | API | `DELETE /api/v2/auth/sessions` | Session | 204, 사용자 `securityVersion`을 높이고 모든 Session을 폐기한다. | 후속 |
 
 - **등록.** 이메일과 선택 입력인 사용자명의 중복을 확인하고 계정과 멱등성 완료 기록을 PostgreSQL 트랜잭션에서 저장한다. 이메일·사용자명 충돌은 각각 409 `USER_EMAIL_CONFLICT`, `USER_NAME_CONFLICT`다. 완료된 키의 같은 입력은 409 `SECRET_RESPONSE_NOT_REPLAYABLE`과 `userPublicId`를 반환한다. 커밋 후 Redis에 Session을 저장하지 못해 최초 요청이 503을 반환해도 계정은 유지되며 로그인으로 복구할 수 있다. [등록 테스트](../../tests/CloudSharp.Api.IntegrationTests/Auth/RegistrationEndpointTests.cs) · [Redis 장애 테스트](../../tests/CloudSharp.Api.IntegrationTests/Failure/RedisOutageTests.cs)
 - **로그인.** `loginId`는 이메일만 받으며 앞뒤 공백과 대소문자를 무시해 조회한다. 계정 없음, 비활성 계정, 비밀번호 불일치, 의미상 잘못된 입력은 모두 401 `AUTH_INVALID_CREDENTIALS`다. 로그인할 때마다 별도의 Session을 발급한다. [로그인 테스트](../../tests/CloudSharp.Api.IntegrationTests/Auth/LoginEndpointTests.cs)
@@ -29,11 +29,11 @@ CloudSharp Production v1의 계정 등록, 로그인·로그아웃, 내 계정 �
 
 ## 2. 내 계정
 
-| ID | 유즈케이스 | API | 행위자·조건 | 결과와 계약 | 현황 |
-|---|---|---|---|---|---|
-| US-01 | [내 프로필 조회](../../src/CloudSharp.Core/UseCases/Users/Profiles/GetProfileUseCase.cs) | `GET /api/v2/me` | Session | 200, 현재 사용자 정보와 User ETag를 반환한다. | 구현 |
-| US-02 | 내 프로필 수정 | `PATCH /api/v2/me` | Session, User `If-Match` | 200, `displayName`을 변경한다. 빈 PATCH는 400이며 이메일·사용자명은 변경 대상에서 제외한다. | 후속 |
-| US-03 | [비밀번호 변경](../../src/CloudSharp.Core/UseCases/Auth/PasswordChanges/PasswordChangeUseCase.cs) | `PUT /api/v2/me/password` | Session, User `If-Match`, 현재 비밀번호 확인 | 204, 새 User ETag를 반환하고 현재 Session을 유지하며 다른 Session을 폐기한다. | 구현 |
+| ID | 유즈케이스 | 사용 주체 | API | 행위자·조건 | 결과와 계약 | 현황 |
+|---|---|---|---|---|---|---|
+| US-01 | [내 프로필 조회](../../src/CloudSharp.Core/UseCases/Users/Profiles/GetProfileUseCase.cs) | API | `GET /api/v2/me` | Session | 200, 현재 사용자 정보와 User ETag를 반환한다. | 구현 |
+| US-02 | 내 프로필 수정 | API | `PATCH /api/v2/me` | Session, User `If-Match` | 200, `displayName`을 변경한다. 빈 PATCH는 400이며 이메일·사용자명은 변경 대상에서 제외한다. | 후속 |
+| US-03 | [비밀번호 변경](../../src/CloudSharp.Core/UseCases/Auth/PasswordChanges/PasswordChangeUseCase.cs) | API | `PUT /api/v2/me/password` | Session, User `If-Match`, 현재 비밀번호 확인 | 204, 새 User ETag를 반환하고 현재 Session을 유지하며 다른 Session을 폐기한다. | 구현 |
 
 - **프로필 조회.** 인증된 사용자 ID로 PostgreSQL에서 User를 다시 읽고 활성 상태를 확인한다. 프로필과 ETag는 같은 조회 결과에서 만든다.
 - **버전 검사.** 비밀번호 변경은 `"v7"`처럼 양의 User 버전을 담은 ETag 하나를 `If-Match`로 받는다. 누락은 428 `PRECONDITION_REQUIRED`, 형식 오류·와일드카드·복수 값은 400 `REQUEST_VALIDATION_FAILED`, 버전 불일치는 412 `PRECONDITION_FAILED`다. [ETag 파서](../../src/CloudSharp.Api/Contracts/Mapping/IfMatchETag.cs)

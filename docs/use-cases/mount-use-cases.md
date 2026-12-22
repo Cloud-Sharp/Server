@@ -13,19 +13,19 @@ CloudSharp Production v1의 Mount 조회·개설·설정·보관·사용량과 R
 
 ## 유즈케이스 목록
 
-| ID | 유즈케이스 | API | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|
-| MT-01 | 접근 가능한 Mount 목록 조회 | `GET S/mounts` | Space 접근 자격, 항목별 `MOUNT_VIEW` | 200, `items`, `nextCursor`, `canCreateMount` |
-| MT-02 | Mount 개설 | `POST S/mounts` | Space의 `MOUNT_MANAGE`, 활성 Space, `Idempotency-Key` | 201, Mount 상세, `Location: M`, Mount ETag |
-| MT-03 | Mount 상세 조회 | `GET M` | `MOUNT_VIEW` | 200, Mount 상세와 ETag |
-| MT-04 | Mount 설정 변경 | `PATCH M` | `MOUNT_MANAGE`, 활성 Space, Mount `If-Match` | 200, 변경된 상세와 ETag |
-| MT-05 | Mount 보관 | `POST M/archive` | `MOUNT_MANAGE`, 활성 Space, Mount `If-Match`, `ACTIVE` Mount | 200, 보관 상세와 ETag |
-| MT-06 | Mount 재활성화 | `POST M/reactivate` | `MOUNT_MANAGE`, 활성 Space, Mount `If-Match`, `ARCHIVED` Mount | 200, 재활성화 상세와 ETag |
-| MT-07 | 권한 덮어쓰기 목록 조회 | `GET M/permissions` | `MOUNT_MANAGE`, `targetType=ROLE` 또는 `USER` | 200, 덮어쓰기 항목과 `nextCursor` |
-| MT-08 | Role 덮어쓰기 전체 교체 | `PUT M/permissions/roles/{rolePublicId}` | `MOUNT_MANAGE`, 바뀌는 권한 보유, 활성 Space, Mount `If-Match` | 200, 대상의 덮어쓰기 결과와 Mount ETag |
-| MT-09 | 사용자 덮어쓰기 전체 교체 | `PUT M/permissions/users/{userPublicId}` | `MOUNT_MANAGE`, 바뀌는 권한 보유, 활성 Space, Mount `If-Match` | 200, 대상의 덮어쓰기 결과와 Mount ETag |
-| MT-10 | 유효 권한 미리보기 | `GET M/permissions/preview` | `MOUNT_MANAGE`, `userPublicId` 또는 `visibility` | 200, 현재·제안 권한과 근거, `nextCursor` |
-| MT-11 | Mount 사용량 조회 (Content 구현 이후) | `GET M/usage` | `MOUNT_VIEW` | 200, `usedBytes` |
+| ID | 유즈케이스 | 사용 주체 | API | 행위자·조건 | 성공 결과 |
+|---|---|---|---|---|---|
+| MT-01 | 접근 가능한 Mount 목록 조회 | API | `GET S/mounts` | Space 접근 자격, 항목별 `MOUNT_VIEW` | 200, `items`, `nextCursor`, `canCreateMount` |
+| MT-02 | Mount 개설 | API | `POST S/mounts` | Space의 `MOUNT_MANAGE`, 활성 Space, `Idempotency-Key` | 201, Mount 상세, `Location: M`, Mount ETag |
+| MT-03 | Mount 상세 조회 | API | `GET M` | `MOUNT_VIEW` | 200, Mount 상세와 ETag |
+| MT-04 | Mount 설정 변경 | API | `PATCH M` | `MOUNT_MANAGE`, 활성 Space, Mount `If-Match` | 200, 변경된 상세와 ETag |
+| MT-05 | Mount 보관 | API | `POST M/archive` | `MOUNT_MANAGE`, 활성 Space, Mount `If-Match`, `ACTIVE` Mount | 200, 보관 상세와 ETag |
+| MT-06 | Mount 재활성화 | API | `POST M/reactivate` | `MOUNT_MANAGE`, 활성 Space, Mount `If-Match`, `ARCHIVED` Mount | 200, 재활성화 상세와 ETag |
+| MT-07 | 권한 덮어쓰기 목록 조회 | API | `GET M/permissions` | `MOUNT_MANAGE`, `targetType=ROLE` 또는 `USER` | 200, 덮어쓰기 항목과 `nextCursor` |
+| MT-08 | Role 덮어쓰기 전체 교체 | API | `PUT M/permissions/roles/{rolePublicId}` | `MOUNT_MANAGE`, 바뀌는 권한 보유, 활성 Space, Mount `If-Match` | 200, 대상의 덮어쓰기 결과와 Mount ETag |
+| MT-09 | 사용자 덮어쓰기 전체 교체 | API | `PUT M/permissions/users/{userPublicId}` | `MOUNT_MANAGE`, 바뀌는 권한 보유, 활성 Space, Mount `If-Match` | 200, 대상의 덮어쓰기 결과와 Mount ETag |
+| MT-10 | 유효 권한 미리보기 | API | `GET M/permissions/preview` | `MOUNT_MANAGE`, `userPublicId` 또는 `visibility` | 200, 현재·제안 권한과 근거, `nextCursor` |
+| MT-11 | Mount 사용량 조회 (Content 구현 이후) | API | `GET M/usage` | `MOUNT_VIEW` | 200, `usedBytes` |
 
 표의 경로는 HTTP 설계다. 이 계약은 현재 Core 유즈케이스에서 사용한다.
 
