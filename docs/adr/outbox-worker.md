@@ -2,7 +2,7 @@
 
 **도메인이 실제 변경을 기록하고, Repository가 저장할 변경과 함께 이벤트를 수집하며, UnitOfWork가 두 데이터를 같은 PostgreSQL 트랜잭션에 저장한다.** 일반적인 유즈케이스는 도메인 행위와 기존 저장 포트만 호출한다. 상태 변화 없이 다시 전달해야 하는 작업에만 공통 수집 포트 하나를 사용한다.
 
-이 문서는 CloudSharp Production v1의 P1-07 구현 기준이다. 2026-12-16에 결정한 공용 Stream 방식(A), 그룹별 독립 처리, 인프라 자동 복구와 첫 처리 실패의 즉시 DLQ(Dead Letter Queue) 격리를 포함한다. 운영자의 수동 재시도는 후속 단계다.
+이 문서는 CloudSharp Production v1의 P1-07 구현 기준이다. 2026-12-16에 결정한 공용 Stream 방식(A), 그룹별 독립 처리, 인프라 자동 복구와 첫 처리 실패의 즉시 DLQ(Dead Letter Queue) 격리를 포함한다. **P1-07은 1~7단계까지 완료했다.** 8단계 수동 재시도와 운영·배포 작업은 [Outbox 후속 백로그](../decisions/outbox-backlog.md)에서 관리한다.
 
 ## 범위와 현재 상태
 
@@ -10,8 +10,8 @@
 |---|---|---|
 | 이벤트 발생 | Space·멤버십·초대·Mount·파일·폴더·태그·공유 링크·휴지통·파일 분석의 도메인 행위가 `Raise`를 호출한다. | [저장소별 수집 경로](#저장소별-수집-경로)를 유지하고 새 행위도 같은 방식으로 연결한다. |
 | 적재 | EF 저장소와 조건부 Dapper 쓰기가 [수집기](../../src/CloudSharp.Infrastructure/Persistence/Transactions/DomainEventCollector.cs)를 공유한다. `SaveChangesAsync`가 같은 트랜잭션에서 업무 변경과 `outbox_events`를 저장한다. | 새 쓰기 경로에도 동일한 수집 절차를 적용한다. |
-| 전달 | [Worker 프로세스](../../src/CloudSharp.Api/Workers/README.md) 하나에서 [Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md)가 공용 Redis Stream에 발행하고 알림 소비자가 읽는다. API 프로세스는 Realtime을 위해 독립적으로 읽는다. | 분석·휴지통 소비자는 조회·실행 포트가 준비되면 같은 Worker에 연결한다. |
-| 복구 | 휴지통·파일 분석의 업무 복구 유즈케이스가 있다. | 일시 장애는 자동 복구한다. 처리 실패는 해당 그룹의 작업만 DLQ에 보관한다. 발행 후 전달 유실이 의심되면 원본을 보존하고 경보만 보낸다. |
+| 전달 | [Worker 프로세스](../../src/CloudSharp.Api/Workers/README.md) 하나에서 [Relay](../../src/CloudSharp.Infrastructure/Messaging/OutboxRelay/README.md)가 공용 Redis Stream에 발행하고 알림 소비자가 읽는다. API 프로세스는 Realtime을 위해 독립적으로 읽는다. | [휴지통·분석 처리기에 실제 어댑터를 등록](consumer-group-execution.md#활성화-조건)해 같은 Worker에서 나머지 네 그룹을 가동한다. |
+| 복구 | 일시 장애는 자동 복구하고 처리 실패는 해당 그룹만 DLQ에 격리한다. TR-08·FA-03은 해당 그룹이 활성화되면 시작한다. 전달 유실이 의심되면 원본을 보존하고 경보를 남긴다. | 운영 대시보드와 경보 수신을 검증하고 격리된 실패의 조회와 수동 재시도를 제공한다. |
 
 [전체 흐름](#전체-흐름) · [적재 방식](#이벤트-수집과-적재) · [트랜잭션 수명](#저장과-트랜잭션-수명) · [장애별 동작](#장애별-동작) · [저장소별 수집 경로](#저장소별-수집-경로) · [단계별 검증](#구현-순서와-검증-기준)
 
