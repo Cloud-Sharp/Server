@@ -17,12 +17,14 @@ using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
 using CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
 using CloudSharp.Infrastructure.Persistence.Repositories.Trash;
 using CloudSharp.Infrastructure.Persistence.Transactions;
+using CloudSharp.Infrastructure.Tests.Persistence.Repositories.ShareLinks;
 using Dapper;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NUnit.Framework;
 
@@ -47,10 +49,13 @@ internal sealed class FolderRepositoryTestDatabase(
     public static readonly DateTimeOffset UpdatedAt = CreatedAt.AddHours(3);
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
+    private readonly ShareLinkTestLogCollector logCollector = new();
     private RepositoryDatabase? postgres;
     private ServiceProvider? services;
 
     public string ConnectionString => postgres!.ConnectionString;
+
+    public ShareLinkTestLogCollector Logs => logCollector;
 
     /// <summary>Space S의 ACTIVE Mount M이다.</summary>
     public long MountId { get; private set; }
@@ -64,7 +69,7 @@ internal sealed class FolderRepositoryTestDatabase(
     public async Task StartAsync()
     {
         postgres = await RepositoryDatabase.CreateAsync(applicationName);
-        services = CreateServices(ConnectionString, trashRetentionBatchSize);
+        services = CreateServices(ConnectionString, trashRetentionBatchSize, logCollector);
 
         await using var scope = CreateScope();
         await scope.Context.Database.EnsureCreatedAsync();
@@ -378,7 +383,10 @@ internal sealed class FolderRepositoryTestDatabase(
     };
 
     /// <summary>연결 문자열마다 저장소를 갖춘 컨테이너를 만든다. 케이스 전용 데이터베이스도 같은 구성을 쓴다.</summary>
-    private static ServiceProvider CreateServices(string connectionString, int trashRetentionBatchSize)
+    private static ServiceProvider CreateServices(
+        string connectionString,
+        int trashRetentionBatchSize,
+        ShareLinkTestLogCollector? logCollector = null)
     {
         var services = new ServiceCollection();
         services.AddPostgreSqlPersistence(new ConfigurationBuilder()
@@ -388,6 +396,14 @@ internal sealed class FolderRepositoryTestDatabase(
                 ["Workers:TrashRetention:BatchSize"] = trashRetentionBatchSize.ToString(),
             })
             .Build());
+        services.AddLogging(logging =>
+        {
+            logging.SetMinimumLevel(LogLevel.Trace);
+            if (logCollector is not null)
+            {
+                logging.AddProvider(logCollector);
+            }
+        });
         services.TryAddScoped<IFileReader, FileReader>();
         services.TryAddScoped<IAdminFileReader, AdminFileReader>();
         services.TryAddScoped<IScanPendingFileReader, ScanPendingFileReader>();
@@ -395,6 +411,11 @@ internal sealed class FolderRepositoryTestDatabase(
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
+        services.TryAddScoped<IShareLinkReader, ShareLinkReader>();
+        services.TryAddScoped<IShareLinkListReader, ShareLinkListReader>();
+        services.TryAddScoped<IShareLinkAccessReader, ShareLinkAccessReader>();
+        services.TryAddScoped<IShareLinkDownloadCounter, ShareLinkDownloadCounter>();
+        services.TryAddScoped<IShareLinkMaintenanceReader, ShareLinkMaintenanceReader>();
         services.TryAddScoped<IShareLinkCleaner, ShareLinkCleaner>();
         return services.BuildServiceProvider();
     }
@@ -512,6 +533,14 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
         scope.ServiceProvider.GetRequiredService<IFileAnalysisMaintenanceReader>();
     public IFileAnalysisResultPointerWriter ResultPointers =>
         scope.ServiceProvider.GetRequiredService<IFileAnalysisResultPointerWriter>();
+    public IShareLinkReader ShareLinkReader => scope.ServiceProvider.GetRequiredService<IShareLinkReader>();
+    public IShareLinkListReader ShareLinkList => scope.ServiceProvider.GetRequiredService<IShareLinkListReader>();
+    public IShareLinkAccessReader ShareLinkAccess =>
+        scope.ServiceProvider.GetRequiredService<IShareLinkAccessReader>();
+    public IShareLinkDownloadCounter ShareLinkDownloadCounter =>
+        scope.ServiceProvider.GetRequiredService<IShareLinkDownloadCounter>();
+    public IShareLinkMaintenanceReader ShareLinkMaintenance =>
+        scope.ServiceProvider.GetRequiredService<IShareLinkMaintenanceReader>();
     public IShareLinkWriter ShareLinks => scope.ServiceProvider.GetRequiredService<IShareLinkWriter>();
     public IShareLinkRevoker Revoker => scope.ServiceProvider.GetRequiredService<IShareLinkRevoker>();
     public IShareLinkCleaner ShareLinkCleaner => scope.ServiceProvider.GetRequiredService<IShareLinkCleaner>();
