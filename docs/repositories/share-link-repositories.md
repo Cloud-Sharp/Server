@@ -23,7 +23,7 @@ Core 포트와 SH-01~14의 Core 코드, `share_links`의 EF 매핑은 있다. �
 | SH-11 스트림 검사 | 없음 | RP-87 → RP-39(내부 ID) → RP-40 → 첫 `DOWNLOAD` 요청이면 시도 표시 → 처음 표시했으면 RP-88 | RP-87·88, grant 저장소 |
 | SH-11 완료 집계 | 없음 | `DOWNLOAD`면 완료 표시 → 처음 표시했으면 RP-89 | RP-89, grant 저장소 |
 | SH-12 만료 처리 | 조회는 트랜잭션 밖, 링크마다 쓰기 트랜잭션 | RP-91 → 링크마다 RP-85 → 저장 | RP-91 |
-| SH-13 영구 삭제 폐기 | TR-06의 PURGE 트랜잭션 | 항목을 `PURGED`로 바꾼 뒤 RP-92 → TR-06이 저장 | 없음 |
+| SH-13 영구 삭제 폐기 | TR-06의 PURGE 트랜잭션 | 항목을 `PURGED`로 바꾼 뒤 RP-92가 폐기와 감사 등록 → TR-06이 저장 | 없음 |
 | SH-14 끝난 링크 정리 | 쓰기 트랜잭션 | RP-93 | RP-93 |
 | TR-09 항목 정리 | TR-09의 쓰기 트랜잭션 | RP-80 → RP-94 → RP-81 → 저장 | RP-94(구현했으나 미등록) |
 
@@ -52,7 +52,7 @@ Core 포트와 SH-01~14의 Core 코드, `share_links`의 EF 매핑은 있다. �
 | RP-89 | 완료 수 조건부 증가 · 같은 포트 `TryIncrementCompletedAsync` | SH-11 · 링크 내부 ID | 완료 수가 시도 수와 한도보다 작을 때만 1 올리고 `true`를 반환한다. 조건에 맞지 않으면 `false`다. | 후속 |
 | RP-90 | 접근 시각 갱신 · 같은 포트 `TouchAccessAsync` | SH-08~10 · 링크 내부 ID, 접근 시각 | 첫 접근이거나 마지막 기록에서 5분 이상 지났을 때만 `last_accessed_at`을 바꾼다. 바꾸지 않아도 성공이다. | 후속 |
 | RP-91 | 만료 대상 조회 · [IShareLinkMaintenanceReader](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkMaintenanceReader.cs) `ReadDueAsync` | SH-12 · 기준 시각, batch 크기 | 저장 상태가 `ACTIVE`·`DISABLED`이고 `expires_at <= now`인 링크를 만료 시각, 내부 ID 순서로 batch 크기까지 읽는다. | 후속 |
-| RP-92 | 영구 삭제 대상 폐기 · [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs) `RevokeForPurgedTargetsAsync` | SH-13(TR-06) · 활성 트랜잭션, 대상 집합, 기준 시각 | 지정 항목을 대상으로 하는 유효한 `ACTIVE`·`DISABLED` 링크를 `Revoke(now, TargetPurged)`로 바꿔 RP-85로 등록한다. | 구현 · 등록 |
+| RP-92 | 영구 삭제 대상 폐기 · [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs) `RevokeForPurgedTargetsAsync` | SH-13(TR-06) · 활성 트랜잭션, 대상 집합, 기준 시각 | 유효한 `ACTIVE`·`DISABLED` 링크를 `Revoke(now, TargetPurged)`로 바꿔 RP-85로 등록하고 폐기한 링크마다 감사를 등록한다. `Result`를 반환한다. | 폐기 구현 · 등록, 감사 후속 |
 | RP-93 | 끝난 링크 삭제 · [IShareLinkCleaner](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkCleaner.cs) `DeleteEndedAsync` | SH-14 · 활성 트랜잭션, 기준 시각, batch 크기 | 보존 기간이 지난 `REVOKED`·`EXPIRED` 링크를 batch 크기까지 지우고 지운 수를 반환한다. | 후속 |
 | RP-94 | 영구 삭제 항목의 링크 삭제 · 같은 포트 `DeleteForPurgedContentAsync` | TR-09 · 활성 트랜잭션, `purged_at` 기준 시각 | `purged_at`이 기준 시각 이전이거나 같은 `PURGED` 항목을 대상으로 하는 링크를 상태와 관계없이 모두 지운다. | 구현 · 미등록 |
 
@@ -92,6 +92,8 @@ RP-94는 구현했지만 같은 포트의 RP-93이 남아 있어 `IShareLinkClea
 - **한도.** 완료 수보다 작은 한도는 Core가 먼저 거부한다. 그 사이 완료 수가 늘어 `chk_share_links_limit`을 위반하면 UnitOfWork가 `SHARE_DOWNLOAD_LIMIT_TOO_SMALL`로 바꾼다.
 - **별도로 갱신하는 열.** 다운로드 수와 `last_accessed_at`은 UPDATE에 넣지 않는다. 조회와 저장 사이에 RP-88~90이 바꾼 값을 보존한다.
 - **RP-92의 범위.** 대상을 Space·Mount별로 묶어 링크를 내부 ID 순서로 읽는다. 만료 시각이 지난 링크는 이미 끝난 것으로 보고 건드리지 않으며, SH-12가 `EXPIRED`로 바꾼다. 같은 트랜잭션에서 대상이 다시 들어와도 이미 폐기한 링크는 다시 바꾸지 않는다.
+- **RP-92의 감사(기본값 7).** RP-92 구현이 실제로 폐기한 링크마다 시스템 행위자의 감사 한 건을 같은 트랜잭션에 등록한다. [공유 기본값 16](../use-cases/share-link-use-cases.md#공유-기본값)에 따라 Space·Mount, 링크 PublicId, 대상 유형·PublicId와 결과를 기록한다. 같은 대상의 반복 호출과 이미 끝난 링크에는 감사가 추가되지 않는다.
+- **저장과 롤백.** TR-06은 RP-92의 `Result`를 확인하고 저장한다. 감사 등록이나 저장에 실패하면 같은 트랜잭션의 업무 변경, Outbox와 감사가 함께 롤백된다. 현재 [ShareLinkRevoker](../../src/CloudSharp.Infrastructure/Persistence/Repositories/ShareLinks/ShareLinkRevoker.cs)에는 감사 등록이 남아 있다.
 - **이벤트.** 실제로 바뀐 링크마다 한 건을 수집한다. [ShareLink 이벤트 저장 경로](../events/share-link-events.md#저장-경로)
 
 ## 집계와 접근 시각 (RP-88~90)
@@ -119,17 +121,21 @@ RP-94는 구현했지만 같은 포트의 RP-93이 남아 있어 `IShareLinkClea
 
 ## 공유 다운로드 grant 저장소 (Redis)
 
-[IShareDownloadGrantStore](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareDownloadGrantStore.cs)는 PostgreSQL 포트가 아니므로 RP 번호를 붙이지 않는다. 구현과 DI 등록은 없으며 Download(P2-06)와 함께 만든다. [DownloadGrant 도메인](../../.llm/domains/download-grant.md)
+Download(P2-06)에서 사용자와 공유 링크의 grant를 [DownloadGrant 설계](../../.llm/domains/download-grant.md)의 공통 `IDownloadGrantStore`로 통합한다(기본값 8). Redis 포트에는 RP 번호를 붙이지 않는다.
+
+현재 Core에는 [IShareDownloadGrantStore](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareDownloadGrantStore.cs)가 있고 두 표시 메서드가 `Guid grantId`를 받는다. 아래 표는 통합 후 계약이다. 포트 전환, Redis 구현과 DI 등록은 P2-06에서 진행한다.
 
 | 메서드 | 쓰는 유즈케이스 | 계약 |
 |---|---|---|
-| `StoreAsync` | SH-10 | grant ID, 링크·파일 내부 ID, 파일 PublicId, 용도, 정책 버전(발급할 때의 링크 버전), 발급·만료 시각을 [token 해시를 key로](../../.llm/database/README.md#download-grant) 저장한다. Redis TTL은 만료 시각(발급 후 5분)에 맞춘다. token 원문은 받지 않는다. 실패하면 SH-10이 발급을 거부하고 503으로 끝난다. |
-| `TryMarkAttemptAsync` | SH-11 | grant ID에 시도 표시를 원자적으로 남긴다. 처음 남긴 호출만 `true`이며, 그 호출만 RP-88을 부른다. |
-| `TryMarkCompletionAsync` | SH-11 | 완료 표시를 같은 방식으로 남긴다. `true`를 받은 호출만 RP-89를 부른다. |
+| `StoreAsync` | SH-10, 사용자 grant 발급 | [token 해시로 만든 key](../../.llm/database/README.md#download-grant)에 GrantId, SubjectType(`USER`·`SHARE_LINK`), SubjectId, 파일 내부 ID·PublicId, 용도, 정책 버전, 발급·만료 시각을 저장한다. 공유 grant의 SubjectId는 링크 내부 ID, 정책 버전은 발급 당시 링크 버전이다. TTL은 만료 시각(기본 발급 후 5분)에 맞춘다. SH-10은 저장 실패 시 503으로 끝난다. |
+| `FindByHashAsync(TokenHash)` | Download 스트림 | grant와 집계 표시를 함께 읽는다. 없으면 성공 값 `null`이다. |
+| `RemoveAsync(TokenHash)` | Download | 해당 grant 본문과 표시를 한 key에서 함께 제거한다. |
+| `TryMarkAttemptAsync(TokenHash)` | SH-11 | 시도 표시를 원자적으로 남긴다. 처음 남긴 호출만 `true`이며, 그 호출만 RP-88을 부른다. |
+| `TryMarkCompletionAsync(TokenHash)` | SH-11 | 완료 표시를 같은 방식으로 남긴다. `true`를 받은 호출만 RP-89를 부른다. |
 
-- **만료된 grant.** 이미 사라진 grant에는 표시를 남기지 않고 `false`를 반환한다(기본값 6).
+- **표시할 key(기본값 9).** Download 스트림이 조회에 쓴 `TokenHash`와 시도 표시 여부를 `ShareGrantStreamContext`에 담아 SH-11에 전달한다. 시도·완료 표시는 그 해시로 찾은 grant 본문에 기록한다. GrantId는 본문의 식별자로 유지한다. 저장소는 token 원문을 받지 않는다.
+- **표시와 만료(기본값 6).** 표시를 남겨도 최초 만료 시각은 그대로다. 만료·제거됐거나 저장한 적 없는 key에는 두 메서드 모두 새 key를 만들지 않고 `false`를 반환한다.
 - **표시 뒤의 실패.** 표시를 남긴 뒤 RP-88·89가 실패하면 그 다운로드는 집계에서 빠진다. 다시 세지 않는다. 집계 실패가 전송을 막지 않는다는 규칙에 따른 결과다.
-- **조회 메서드가 없다.** SH-11이 받는 `ShareGrantStreamContext`(시도 표시 여부 포함)는 Download 스트림이 token 해시로 grant를 찾아 만든다. 이 조회는 Download 설계에서 정한다. [정할 것](#정할-것)
 
 ## 이 문서 밖의 포트
 
@@ -163,10 +169,8 @@ RP-38의 분석 projection이 없는 동안에는 어떤 파일의 미리보기 
 
 | 요구 | 쓰는 유즈케이스 | 근거 | 남은 일 |
 |---|---|---|---|
-| 감사 기록 | SH-02, SH-04~07, SH-13 | [공유 기본값 16](../use-cases/share-link-use-cases.md#공유-기본값) | 실제로 바뀐 경우에만 업무 변경과 같은 트랜잭션에 한 건씩 등록하는 포트가 필요하다. 공통 감사 포트는 P3-10에서 만든다. 휴지통은 전용 포트(RP-78·79)를 먼저 두었다. |
+| 관리 작업의 감사 기록 | SH-02, SH-04~07 | [공유 기본값 16](../use-cases/share-link-use-cases.md#공유-기본값) | 실제로 바뀐 경우에만 업무 변경과 같은 트랜잭션에 한 건씩 등록하는 포트가 필요하다. 공통 감사 포트는 P3-10에서 만든다. 휴지통은 전용 포트(RP-78·79)를 먼저 두었다. |
 | 공개 요청 제한 | SH-08~10 | [공유 기본값 14](../use-cases/share-link-use-cases.md#공유-기본값) | 비밀번호 실패는 IP와 token 해시로, 미등록 token과 성공한 요청은 IP로 세는 제한 저장소가 필요하다. 장애에서는 503으로 거부한다. Core 포트로 둘지 API 필터로 둘지 정해야 한다. |
-
-SH-13의 감사에는 어떤 링크를 폐기했는지가 필요하지만 RP-92는 `Result`만 반환한다. [정할 것](#정할-것)에서 정한다.
 
 ## 저장소 기본값
 
@@ -180,11 +184,12 @@ SH-13의 감사에는 어떤 링크를 폐기했는지가 필요하지만 RP-92�
 | 4   | 접근 시각의 하한          | RP-90은 접근 시각이 `created_at`보다 이르면 바꾸지 않는다. 노드의 시계가 어긋나면 생성 직후의 접근이 생성 시각보다 이를 수 있다. `ShareLink.Reconstitute`는 그런 행에 예외를 던지고 DB에는 이를 막는 CHECK가 없다. 한 번 저장되면 그 링크는 관리 조회와 공개 접근 모두 실패한다.                                                     | (a) `created_at`으로 올려 저장한다. (b) 도메인 복원에서 이 검사를 없앤다.                                                    |
 | 5   | 끝난 링크의 삭제 순서와 인덱스  | 상태 시각, 내부 ID 순서로 batch만큼 고른 뒤 지운다. 만료 시각이 없는 `REVOKED` 링크를 `revoked_at`으로 찾을 인덱스가 없으므로, 구현할 때 벤치마크로 재고 필요하면 `revoked_at` 부분 인덱스를 더한다.                                                                                                     | 처음부터 인덱스를 더한다. 가끔 도는 정리 작업을 위해 폐기할 때마다 쓰기 비용이 생긴다.                                                     |
 | 6   | 사라진 grant의 표시      | grant가 남아 있는지 확인하고 표시하는 일을 하나의 Lua script로 묶는다. 없으면 `false`다. 단순 `HSETNX`는 만료된 key를 TTL 없이 다시 만든다. [Session 저장소](../../src/CloudSharp.Infrastructure/Auth/Sessions/SessionStoreLuaScripts.cs)도 여러 단계를 script로 묶는다.                        | 표시를 남긴 뒤 TTL을 다시 건다. 두 명령 사이에 멈추면 만료되지 않는 key가 남는다.                                                    |
+| 7 | SH-13의 감사 | RP-92 구현이 실제로 폐기한 링크마다 같은 트랜잭션에 감사도 등록한다. 반환형은 `Result`로 유지한다. | RP-92가 폐기한 링크 목록을 반환하고 TR-06이 별도 감사 포트를 호출한다. |
+| 8 | grant 저장 포트 | 사용자와 공유 grant에 공통 `IDownloadGrantStore`를 사용해 저장 형식과 TTL을 한 곳에서 관리한다. | 공유 전용 저장 포트를 따로 유지한다. |
+| 9 | 집계 표시의 입력 | 조회할 때 쓴 `TokenHash`를 표시 메서드에 직접 전달한다. grant마다 key 하나만 관리한다. | GrantId에서 token 해시를 찾는 역조회 key를 같은 TTL로 추가한다. |
 
 ## 정할 것
 
-- **grant ID로 표시하는 방법과 포트 통합.** [Redis 모델](../../.llm/database/README.md#download-grant)은 token 해시를 key로 grant를 저장하고 집계 표시를 그 안에 함께 둔다. 그런데 표시 메서드는 grant ID만 받으므로 지금 계약으로는 그 key를 찾을 수 없다. (a) 표시 메서드가 token 해시를 받도록 바꾸거나, (b) grant ID에서 token 해시를 찾는 key를 같은 TTL로 더한다. `.llm`의 `IDownloadGrantStore`(저장, 해시 조회, 제거, 집계 표시)와 합칠지도 Download 설계(P2-06)에서 함께 정한다.
-- **SH-13의 감사.** (a) RP-92가 폐기한 링크 목록을 반환하고 TR-06이 감사 포트를 부른다. (b) RP-92 구현이 같은 트랜잭션에 감사 행까지 등록한다. 휴지통 감사는 Core가 포트를 부르므로 (a)와 같은 방식이다.
 - **요청 제한의 위치.** Core 포트와 API 필터 중 하나를 고른다. 비밀번호 실패를 세려면 유즈케이스의 결과를 알아야 한다. 수치와 IP 신뢰 경계는 [유즈케이스 문서](../use-cases/share-link-use-cases.md#추가로-정할-항목)에 남아 있다.
 
 ## 구현 순서
@@ -197,7 +202,7 @@ SH-13의 감사에는 어떤 링크를 폐기했는지가 필요하지만 RP-92�
 | 2 | RP-83 | SH-01 |
 | 3 | RP-86~90 | SH-08·09 |
 | 4 | RP-91, RP-93과 `IShareLinkCleaner` 등록 | SH-12·14, TR-09의 링크 정리 |
-| 5 | grant 저장소, 저장소 객체 확인(P2-06) | SH-10·11 |
+| 5 | 공통 `IDownloadGrantStore`로 전환, `TokenHash` 전달, 저장소 객체 확인(P2-06) | SH-10·11 |
 
 RP-86과 87, RP-88~90은 각각 한 포트이므로 함께 구현해 등록한다. 구현한 포트는 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록한다. SH-12·14는 Worker handler와 유즈케이스 등록이, SH-01~10은 endpoint가 더 필요하다.
 
@@ -212,4 +217,5 @@ PostgreSQL과 Redis 통합 테스트로 다음을 확인한다. [통합 테스�
 - **접근 시각.** 첫 접근과 정확히 5분 뒤의 접근은 기록하고 그 전의 접근은 기록하지 않는다. 생성 시각보다 이른 접근 뒤에도 링크를 읽을 수 있다.
 - **만료 대상.** 만료 시각과 기준 시각이 같은 링크를 포함하고, 끝난 링크와 만료 시각이 없는 링크는 빠진다. 순서와 batch 크기를 지킨다.
 - **정리.** 기준 시각과 같은 `REVOKED`·`EXPIRED` 링크는 지우고 그보다 늦은 링크는 남긴다. 저장 상태가 `ACTIVE`·`DISABLED`인 만료 링크는 지우지 않는다. batch 크기를 지키고 지운 수를 반환하며, 롤백하면 모두 돌아온다. 트랜잭션 없이 부르면 `InvalidOperationException`이다.
-- **grant(Redis).** TTL이 만료 시각과 맞고 token 원문이 저장되지 않는다. 동시에 표시해도 하나만 `true`다. 만료된 grant에 표시해도 key가 생기지 않는다. Redis 장애는 `DEPENDENCY_UNAVAILABLE`이다.
+- **대상 영구 삭제.** RP-92가 실제 폐기한 링크마다 시스템 감사와 폐기 이벤트가 한 건씩 남는다. 반복 호출로 중복되지 않고, 버전 충돌이나 감사 저장 실패로 롤백하면 둘 다 남지 않는다.
+- **grant(Redis).** 사용자·공유 grant는 각각 key 하나에 저장되고 token 원문은 저장되지 않는다. 같은 `TokenHash`로 동시에 표시해도 하나만 `true`이며 만료 시각은 유지된다. 만료·제거된 grant에 표시해도 key가 생기지 않는다. Redis 장애는 `DEPENDENCY_UNAVAILABLE`이다.

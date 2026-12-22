@@ -307,6 +307,8 @@ SH-01 항목, SH-02~06 응답과 SH-03 상세는 같은 형식이다.
 
 Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Range 요청마다 호출하는 공유 쪽 검사와 집계다. grant 자체의 검증, Range·`If-Range` 처리, 응답 header와 저장소 경로 확인은 Download 설계가 정한다. 실패는 다운로드 계약대로 404다.
 
+Download 스트림은 공통 `IDownloadGrantStore`에서 grant를 조회할 때 쓴 `TokenHash`와 시도 표시 여부를 `ShareGrantStreamContext`에 담아 전달한다. SH-11은 같은 `TokenHash`로 grant 본문에 시도·완료를 표시한다. [Redis 저장소 계약](../repositories/share-link-repositories.md#공유-다운로드-grant-저장소-redis)
+
 1. **재검사(기본값 12).** 링크를 내부 ID로 다시 읽는다(`IShareLinkAccessReader`). 유효 상태가 `ACTIVE`이고, 버전이 grant의 정책 버전과 같고, Space가 `ACTIVE`·`ARCHIVED`여야 한다. 그다음 FL-03(`SHARE`)과 공유 root 범위(폴더 링크) 또는 대상 일치(파일 링크)를 다시 확인한다. 그래서 정책 변경·비활성화·폐기·만료, 대상의 휴지통 이동, root 밖으로의 이동, 탐지와 대응 단계 상향이 다음 Range 요청부터 반영된다.
 2. **시작(기본값 6).** `DOWNLOAD` grant에 시도 표시가 아직 없으면 첫 스트림 요청으로 본다. 이때 한도가 있고 완료 수가 한도에 이르렀으면 404로 거부한다. 통과하면 grant 기록에 시도 표시를 원자적으로 남기고, 표시를 처음 남긴 요청만 `download_attempt_count`를 1 올린다. 이미 시작한 grant의 이어받기는 한도 때문에 끊지 않는다. 그 사이 만료된 grant에는 시도·완료 표시를 남기지 않는다([저장소 기본값 6](../repositories/share-link-repositories.md#저장소-기본값)).
 3. **완료(기본값 6).** 파일의 마지막 바이트를 담은 응답을 끝까지 보낸 뒤 grant 기록에 완료 표시를 원자적으로 남기고, 처음 남긴 경우에만 완료 수를 조건부로 1 올린다. 조건은 완료 수가 시도 수보다 작고, 한도가 있으면 한도보다 작은 것이다. 조건 때문에 올리지 못하면 로그와 지표만 남긴다.
@@ -325,7 +327,8 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 
 ## 대상 영구 삭제에 따른 폐기 (SH-13)
 
-- TR-06의 PURGE가 파일·폴더를 `PURGED`로 확정하는 batch 트랜잭션에서 호출한다. Trash 유즈케이스 포트 표의 `IShareLinkRevoker`가 이것이다. 그 항목을 대상으로 하는 `ACTIVE`·`DISABLED` 링크를 `Revoke`로 폐기하고 실제 전이마다 `ShareLinkRevoked`에 사유 코드 `TARGET_PURGED`를 남긴다. 시스템 행위자의 감사도 같은 트랜잭션에 기록한다(기본값 16). 이미 끝난 링크는 그대로 둔다. [Trash PURGE](trash-use-cases.md#purge)
+- TR-06의 PURGE가 파일·폴더를 `PURGED`로 확정하는 batch 트랜잭션에서 `IShareLinkRevoker`(RP-92)를 호출한다. 그 항목을 대상으로 하는 유효한 `ACTIVE`·`DISABLED` 링크를 `Revoke`로 폐기하고 실제 전이마다 `ShareLinkRevoked`에 사유 코드 `TARGET_PURGED`를 남긴다. 이미 끝난 링크는 그대로 둔다. [Trash PURGE](trash-use-cases.md#purge)
+- RP-92 구현이 실제 폐기한 링크마다 같은 트랜잭션에 시스템 행위자의 감사를 한 건 등록한다(기본값 16). TR-06은 반환된 `Result`를 확인하고 저장한다. 실패하면 폐기와 이벤트, 감사가 함께 롤백된다. [저장소 기본값 7](../repositories/share-link-repositories.md#저장소-기본값)
 - 폴더 PURGE는 하위 항목을 batch마다 `PURGED`로 확정하므로, 하위 항목을 대상으로 한 링크도 그 batch에서 폐기된다.
 - PURGE 요청으로 대상이 `PURGING`이 된 때부터 공개 접근은 이미 404다. 이 단계는 링크 상태를 정리해 관리 화면과 보존 정리에 맞춘다.
 - 휴지통 이동(TR-02)과 복원(TR-03)은 링크를 바꾸지 않는다. 사용자 변경과 버전이 충돌하면 TR-06의 batch 재처리 규칙을 따른다.
@@ -441,10 +444,10 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | `IShareLinkWriter` | 새 링크를 등록하고 내부 ID를 돌려준다. 정책·상태 변경을 관찰한 버전으로 등록하며 다운로드 수와 접근 시각 열은 쓰지 않는다. 한도 CHECK 위반은 `SHARE_DOWNLOAD_LIMIT_TOO_SMALL`로 바꾼다. |
 | `IShareLinkAccessReader` | token 해시나 링크 내부 ID로 링크, Space·Mount 상태, 공유 대상(종류·이름·상태, 파일이면 공개 파일 필드)과 조상 사슬의 상태를 한 번의 조회로 읽는다. 공개 요청과 스트림의 Range 요청마다 호출되기 때문이다. |
 | `IShareLinkDownloadCounter` | 시도 수 증가, 조건부 완료 수 증가, 접근 시각의 조건부 갱신을 버전 밖에서 한다(기본값 6·13). 트랜잭션을 요구하지 않는다. 링크가 이미 정리되어 없으면 오류로 보지 않는다([저장소 기본값 3](../repositories/share-link-repositories.md#저장소-기본값)). |
-| `IShareLinkRevoker` | 현재 트랜잭션에서 지정 항목들을 대상으로 하는 `ACTIVE`·`DISABLED` 링크를 읽어 폐기를 등록한다(SH-13). |
+| `IShareLinkRevoker` | 현재 트랜잭션에서 지정 항목의 유효한 `ACTIVE`·`DISABLED` 링크에 대해 폐기와 감사를 함께 등록하고 `Result`를 반환한다(SH-13). |
 | `IShareLinkMaintenanceReader` | 만료 시각이 지난 `ACTIVE`·`DISABLED` 링크를 batch로 읽는다(SH-12). |
 | `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크를 batch로 지운다(SH-14). TR-09에는 `purgedAt`이 기준 시각 이전인 `PURGED` 항목을 참조하는 링크를 집합 단위로 지우는 메서드를 따로 두며, TR-09가 같은 기준 시각으로 메타데이터 정리보다 먼저 호출한다. |
-| grant 저장 포트 | Download 설계의 grant 저장소에 subject `SHARE_LINK`, 용도, 정책 버전과 집계 표시를 담는다(기본값 6·12). |
+| `IDownloadGrantStore` | 사용자와 공유 링크의 grant를 함께 관리한다. SH-10은 subject `SHARE_LINK`, 용도, 정책 버전을 저장하고 SH-11은 `TokenHash`로 시도·완료를 표시한다(기본값 6·12). |
 
 `ITokenIssuer`·`ITokenHasher`, `IPasswordHasher`, `ContentUseCaseSupport.ConfirmActiveScopeAsync`(`IContentTreeLock`·`ISpaceAuthorizationReader`), 생성 응답의 `createdBy`를 채우는 `IUserRepository`, `IFileReader`, `IFolderReader`, `IFolderAncestryReader`, `IFileAccessReader`·`IMalwareScanPolicyReader`, `FileSourceAccessPolicy`(FL-03), `IFileAnnotationReader`·`FilePreviewPolicy`, 저장소 존재 확인 포트와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 공개 탐색의 목록은 CT-01·02와 정렬·cursor 계약이 같고 `ACTIVE` 항목만 읽는 `IActiveContentChildrenReader`로 읽으며, 저장소 계약은 [Content Repository](../repositories/content-repositories.md#저장소-계약)의 RP-46이다. [Repository 공통 계약](../repositories/persistence-repositories.md)
 
@@ -458,7 +461,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 - **인가.** Tag 유즈케이스에서 정한 Mount 필터의 Space 범위 요구 권한을 공유 경로에 쓴다. SH-05·07의 허용 상태에 `ARCHIVED`를 넣고(기본값 4), SH-02·04·06에서 `AuthorizedMountContext`의 유효 권한으로 권한 상한을 확인한다(기본값 1).
 - **공개 경로.** `/public/v2/shares/{shareToken}` 그룹에 익명 정책, `no-store`·`no-referrer`, token 구간의 로그 가림을 적용한다. Invite의 capability 보호와 로그 가림을 공유 경로로 넓힌다. 공개 공유 요청 제한은 실패 기준과 성공 기준으로 나눠 만들고 수치는 typed options로 읽는다(기본값 14). [Invite capability 보호](../../src/CloudSharp.Api/Middleware/InviteCapabilityProtectionMiddleware.cs)
 - **목록 포트(반영함).** `IContentChildrenReader`에 조건을 더하지 않고, 같은 정렬·cursor 계약으로 `ACTIVE` 항목만 읽는 Core 포트 `IActiveContentChildrenReader`를 따로 두었다(기본값 9). PostgreSQL 구현(RP-46)을 scoped로 등록했다. SH-09 완료에는 ShareLink 접근·기록 저장소와 공개 endpoint 연결이 남아 있다. [Content Repository](../repositories/content-repositories.md#저장소-계약)
-- **Download.** subject가 `SHARE_LINK`인 grant의 용도·정책 버전·집계 표시, `IShareLinkDownloadCounter`, 스트림의 공유 쪽 검사는 Download 구현(P2-06)과 함께 만든다(기본값 6·12).
+- **Download.** P2-06에서 현재 `IShareDownloadGrantStore`를 공통 `IDownloadGrantStore`로 통합하고 `ShareGrantStreamContext`와 두 표시 메서드에 `TokenHash`를 전달한다. Redis 구현, `IShareLinkDownloadCounter` 구현과 스트림 연결도 함께 진행한다(기본값 6·12).
 - **Trash 연결.** TR-06의 PURGE batch에 `IShareLinkRevoker`(SH-13)를 연결했다. TR-09가 쓰는 `IShareLinkCleaner.DeleteForPurgedContentAsync`는 구현했다. 끝난 링크 정리(SH-14)의 `DeleteEndedAsync`를 구현한 뒤 포트를 DI에 등록한다(기본값 17).
 - **설계 문서(반영함).** 이 문서의 결정을 다음 문서에 반영했다.
   - `.llm` 공유: [ShareLink 도메인](../../.llm/domains/share-link.md)(Mount·제목, 유효 상태, 한도의 의미와 집계, 권한 상한, 생성자와의 관계, 오류 코드), [공유·공개 API](../../.llm/api/sharing-public.md)(관리 응답과 목록 조건, 보관 상태 예외, 공개 항목, `purpose`, 오류 코드, 멱등 키, 요청 제한), [전송·공유 테이블](../../.llm/database/transfer-sharing.md#share_links)(`mount_id`와 복합 외래 키, 인덱스, 정리 순서).

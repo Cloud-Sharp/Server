@@ -347,27 +347,36 @@ contracts:
     source: docs/repositories/share-link-repositories.md
     interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs
     notes:
-      - 지정하지 않은 대상의 보존, 롤백과 같은 대상의 반복은 OB-SH-03이 다룬다.
-    open_questions:
-      - SH-13의 감사를 TR-06이 기록할지 이 포트의 구현이 기록할지 정하지 않았다. TR-06이 기록하면 폐기한 링크 목록을 반환하도록 포트가 바뀐다.
+      - RP-92 구현이 실제 폐기한 링크마다 TR-06의 트랜잭션에 감사를 등록한다. 반환형은 Result로 유지하고 TR-06이 저장한다.
+      - 현재 구현에는 감사 등록이 빠져 있다. OB-SH-03은 지정하지 않은 대상의 보존과 반복·롤백 시 링크 및 Outbox를 검증한다.
     cases:
       - id: RP-92-DB-01
         given: >-
           M의 PURGED 파일 F에 ACTIVE 링크 A, DISABLED 링크 B, T보다 1마이크로초 뒤에 만료되는 ACTIVE 링크 C, T에 만료되는 ACTIVE 링크 D,
           REVOKED 링크 E와 EXPIRED 링크 G가 있다. M의 PURGED 폴더와 S의 다른 Mount N의 PURGED 파일에도 ACTIVE 링크 H와 I가 하나씩 있다. 모두 버전 3이다.
-        when: 한 트랜잭션에서 세 대상과 기준 시각 T로 호출하고 저장·커밋한다.
+          링크 A에는 비밀번호 해시가 있다.
+        when: 한 트랜잭션에서 세 대상과 기준 시각 T로 두 번 호출한 뒤 한 번 저장하고 커밋한다.
         then:
           - A·B·C·H·I만 REVOKED, 버전 4이고 revoked_at과 updated_at이 T다. B의 disabled_at은 남는다.
           - D·E·G는 상태, 버전과 시각이 그대로다.
           - ShareLinkRevoked가 바뀐 링크마다 한 건씩 다섯 건 있다. 사유는 TARGET_PURGED이고 I의 Mount PublicId는 N, 나머지는 M이다.
+          - audit_events에는 A·B·C·H·I의 폐기 감사만 한 건씩 있다. 행위자는 SYSTEM, 결과는 SUCCESS이고 발생 시각은 T다.
+          - 각 감사의 Space·Mount, 링크 PublicId, 대상 유형과 PublicId가 원본과 일치한다. token 해시와 비밀번호 해시는 없다.
       - id: RP-92-DB-02
-        given: PURGED 파일을 대상으로 한 버전 3의 ACTIVE 링크가 있다.
+        given: PURGED 파일을 대상으로 한 버전 3의 ACTIVE 링크 L이 있다.
         when: >-
           A가 트랜잭션에서 호출하고 아직 저장하지 않은 동안 B가 링크를 비활성화해 커밋한다. A가 저장한다.
           A는 롤백한 뒤 새 트랜잭션에서 다시 호출하고 저장·커밋한다.
         then:
           - B는 기다리지 않는다. A의 첫 저장은 PRECONDITION_FAILED이고 링크는 B가 저장한 버전 4의 DISABLED다.
-          - 두 번째 시도 뒤 링크는 REVOKED, 버전 5이고 ShareLinkRevoked는 한 건이다.
+          - 첫 롤백 뒤 L의 폐기 감사와 ShareLinkRevoked는 없다. 두 번째 시도 뒤 L은 REVOKED, 버전 5이고 폐기 감사와 ShareLinkRevoked가 한 건씩 있다.
+      - id: RP-92-DB-03
+        given: >-
+          PURGED 폴더에 버전 3의 ACTIVE 링크가 있다. 격리된 DB에 audit_events의 INSERT를 거부하는 트리거를 둔다.
+        when: 트랜잭션에서 해당 폴더로 RP-92를 호출하고 저장을 시도한다. 실패하면 롤백한다.
+        then:
+          - 감사 저장 실패로 트랜잭션이 실패한다. 독립 연결에서 링크는 ACTIVE, 버전 3이고 revoked_at은 null이다.
+          - 해당 링크의 ShareLinkRevoked와 폐기 감사가 모두 없다.
 
   - repository_id: RP-93
     entrypoint: IShareLinkCleaner.DeleteEndedAsync
@@ -425,60 +434,74 @@ contracts:
         then:
           - InvalidOperationException을 던지고 링크가 그대로다.
 
-  - entrypoint: IShareDownloadGrantStore.StoreAsync
+  # Redis의 entrypoint는 P2-06에서 통합할 공통 포트다. interface는 통합 전 Core 포트를 가리킨다.
+  - entrypoint: IDownloadGrantStore.StoreAsync
     provider: Redis
     use_case: SH-10
     source: docs/repositories/share-link-repositories.md
     interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareDownloadGrantStore.cs
     notes:
-      - grant 본문은 token 해시를 key로 저장한다. key 접두사와 필드 이름은 구현이 정한 값으로 관찰한다.
-    open_questions:
-      - 이 포트를 Download 설계(P2-06)의 IDownloadGrantStore와 합칠지 정하지 않았다. 합치면 진입점이 바뀐다.
+      - USER와 SHARE_LINK는 IDownloadGrantStore를 함께 쓴다. FindByHashAsync와 RemoveAsync는 P2-06에서 추가한다.
+      - TokenHash로 만든 Redis key 하나에 grant 본문과 집계 표시를 함께 둔다. key 접두사와 필드 이름은 구현이 정한 값으로 관찰한다.
     cases:
       - id: SH-10-REDIS-01
-        given: Redis 서버 시각으로 지금 발급해 5분 뒤 만료되는 DOWNLOAD와 PREVIEW grant가 있다. 링크·파일 내부 ID와 정책 버전은 2의 53제곱보다 큰 홀수다.
+        given: >-
+          Redis 서버 시각으로 지금 발급해 5분 뒤 만료되는 SHARE_LINK grant 두 개의 용도는 각각 DOWNLOAD와 PREVIEW다.
+          두 token은 테스트에서 발급해 해시만 포트에 넘긴다. 링크·파일 내부 ID와 정책 버전은 2의 53제곱보다 큰 홀수다.
         when: 두 grant를 저장하고 별도 연결에서 key, 값과 PTTL을 읽는다.
         then:
           - 두 grant 모두 각 token 해시가 들어간 key에 저장된다. SubjectType은 SHARE_LINK이고 SubjectId는 전달한 링크 내부 ID다.
           - grant ID, 파일 내부 ID·PublicId, 용도, 정책 버전과 발급·만료 시각이 전달한 값과 일치한다. 큰 정수의 끝자리가 바뀌지 않는다.
-          - 이 포트가 만든 모든 key에 TTL이 있다. Redis 서버 시각에 PTTL을 더한 값과 만료 시각의 차이가 1초 이내다.
+          - Redis에는 grant마다 key가 하나씩만 있다. GrantId 역조회용 key는 없고 두 token의 원문은 key와 값 어디에도 없다.
+          - 두 key 모두 PTTL이 양수이고 Redis 서버 시각에 PTTL을 더한 값과 만료 시각의 차이가 1초 이내다.
           - 시도·완료 표시는 아직 없다.
       - id: SH-10-REDIS-02
         given: Redis 컨테이너가 중지되어 있다.
         when: grant를 저장한다.
         then:
           - 명령 제한 시간 안에 DEPENDENCY_UNAVAILABLE 실패를 반환한다.
+      - id: SH-10-REDIS-03
+        given: 같은 파일에 대해 TokenHash와 GrantId가 서로 다른 USER grant U와 SHARE_LINK grant S가 있다. 두 grant의 용도는 DOWNLOAD다.
+        when: >-
+          공통 포트로 두 grant를 저장하고 각 TokenHash로 FindByHashAsync를 호출한다. S의 TokenHash로 RemoveAsync를 호출한 뒤
+          두 grant를 다시 조회하고 S의 TokenHash로 시도와 완료 표시를 각각 남긴다.
+        then:
+          - 첫 조회에서 각 grant의 SubjectType, SubjectId, GrantId와 파일 식별자가 발급 값과 일치한다.
+          - 제거 후 S는 성공 값 null이고 두 표시 모두 성공 값 false다. U는 처음과 같은 값으로 조회된다.
+          - Redis에는 U의 key만 남고 S의 key가 다시 생기지 않는다.
 
-  - entrypoint: [IShareDownloadGrantStore.TryMarkAttemptAsync, IShareDownloadGrantStore.TryMarkCompletionAsync]
+  - entrypoint: [IDownloadGrantStore.TryMarkAttemptAsync, IDownloadGrantStore.TryMarkCompletionAsync]
     provider: Redis
     use_case: SH-11
     source: docs/repositories/share-link-repositories.md
     interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareDownloadGrantStore.cs
-    open_questions:
-      - 두 메서드는 grant ID만 받지만 본문 key는 token 해시다. token 해시를 받도록 바꿀지, grant ID에서 token 해시를 찾는 key를 둘지 P2-06에서 정한다. 어느 쪽이든 아래 기대 결과는 같다.
+    notes:
+      - P2-06에서 두 메서드의 입력을 현재 Guid grantId에서 TokenHash로 바꾼다. SH-11은 ShareGrantStreamContext에 담긴 조회용 TokenHash를 그대로 전달한다.
+      - SH-11의 모든 입력은 SHARE_LINK의 DOWNLOAD grant다. 각 메서드는 한 Lua script에서 key의 존재를 확인하고 최초 표시만 기록한다. GrantId는 본문에 보존한다.
     cases:
       - id: SH-11-REDIS-01
         given: >-
-          같은 링크로 발급한 DOWNLOAD grant G1과 G2가 있다. Redis 서버 시각을 기준으로 두 grant의 IssuedAt은 4분 전이고 ExpiresAt은 1분 뒤다.
+          같은 링크로 발급한 grant G1과 G2는 TokenHash가 서로 다르다.
+          Redis 서버 시각을 기준으로 두 grant의 IssuedAt은 4분 전이고 ExpiresAt은 1분 뒤다.
         when: >-
-          G1에 시도 표시를 두 번, 완료 표시를 두 번 남긴 뒤 G2에 두 표시를 한 번씩 남긴다.
+          G1의 TokenHash로 시도 표시를 두 번, 완료 표시를 두 번 남긴다. 두 grant를 조회한 뒤 G2의 TokenHash로 두 표시를 한 번씩 남긴다.
           각 호출 전후에 별도 연결로 Redis TIME과 두 grant에 속한 모든 key의 PTTL을 읽는다.
         then:
           - G1은 시도와 완료 모두 첫 호출만 true이고 둘째 호출은 false다. G2의 두 호출은 true다.
           - 최초 표시와 중복 표시 전후 모두 각 key의 PTTL은 양수이고 Redis 서버 시각에 PTTL을 더한 값과 최초 ExpiresAt의 차이는 1초 이내다.
-          - 두 grant 모두 시도·완료 표시가 남고 나머지 값은 그대로다.
+          - 중간 조회에서는 G1에만 두 표시가 있다. 마지막에는 두 grant에 각각 시도·완료 표시가 남고 그 외의 값과 key 수는 그대로다.
       - id: SH-11-REDIS-02
         given: 유효한 grant가 있다.
-        when: 독립 연결 10개에서 같은 grant에 동시에 표시를 남긴다. 메서드별로 별도 grant에 검증한다.
+        when: 독립 연결 10개에서 같은 TokenHash로 동시에 표시를 남긴다. 메서드별로 별도 grant에 검증한다.
         then:
           - 메서드마다 정확히 하나만 true이고 나머지 아홉은 false다.
       - id: SH-11-REDIS-03
-        given: Redis 서버 시각으로 2초 뒤 만료되는 grant와 저장한 적 없는 grant ID가 있다.
-        when: 5초 안에 grant의 key가 TTL로 사라지는 것을 확인한 뒤, 두 grant ID에 시도와 완료 표시를 각각 남긴다.
+        given: Redis 서버 시각으로 2초 뒤 만료되는 grant를 저장한다. 이 grant의 TokenHash와 저장한 적 없는 TokenHash를 준비한다.
+        when: 5초 안에 grant의 key가 TTL로 사라지는 것을 확인한 뒤, 두 TokenHash로 각각 조회하고 시도와 완료 표시를 남긴다.
         then:
-          - 네 호출 모두 성공 값 false다. 호출 뒤에도 Redis에 key가 하나도 없다.
+          - 두 조회는 성공 값 null이고 네 표시 호출은 모두 성공 값 false다. 호출 뒤에도 Redis에 key가 하나도 없다.
       - id: SH-11-REDIS-04
         given: 유효한 grant를 저장한 뒤 Redis 컨테이너를 중지했다.
-        when: 시도와 완료 표시를 각각 남긴다.
+        when: 저장한 grant의 TokenHash로 시도와 완료 표시를 각각 남긴다.
         then:
           - 두 호출 모두 예외 대신 DEPENDENCY_UNAVAILABLE 실패를 반환한다.
