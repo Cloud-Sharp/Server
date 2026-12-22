@@ -1,8 +1,10 @@
-# 유즈케이스 근거는 docs/use-cases/trash-use-cases.md의 TR-06이다.
-# 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. 스키마는 현재 EF 모델로 만든다.
+# docs/use-cases/trash-use-cases.md의 TR-01~07·09~11을 따른다. TR-08은 Worker 복구 명세에서 다룬다.
+# 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. 현재 EF 모델을 기본으로 하며 RP-78·79는 감사 매핑이 필요하다.
 # 작업은 적은 순서대로 등록하고 id가 그 순서로 커진다. 상태를 적지 않은 작업은 PENDING이다.
-# 트리는 루트 R 아래에 파일 r과 폴더 F, F 아래에 파일 f와 폴더 N·S, N 아래에 파일 n, S 아래에 파일 s다.
-# TR-02~05·10·11이 쓸 ITrashOperationReader의 나머지 메서드는 그 유즈케이스를 연결할 때 추가한다.
+# RP-72의 트리는 루트 R 아래에 파일 r과 폴더 F, F 아래에 파일 f와 폴더 N·S, N 아래에 파일 n, S 아래에 파일 s다.
+# RP-76·77의 휴지통 루트는 TRASHED이며 자신이 대상인 완료 TRASH 작업을 참조한다.
+# T는 UTC로 고정한 2026-12-01T00:00:00Z다. 경계 비교는 PostgreSQL timestamptz의 마이크로초 단위로 한다.
+# 쓰기는 명시된 예외를 빼고 호출자의 트랜잭션을 사용한다. 커밋·롤백 후 상태는 독립 연결의 SQL로 확인한다.
 contracts:
   - repository_id: RP-69
     entrypoint: ITrashOperationReader.ReadAsync
@@ -97,3 +99,334 @@ contracts:
         when: 조회한다.
         then:
           - 빈 batch를 반환한다.
+
+  - repository_id: RP-73
+    entrypoint: ITrashOperationReader.ReadAsync
+    provider: PostgreSQL
+    use_case: TR-05
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs
+    notes:
+      - Space 내부 ID를 받는 오버로드다. RP-69는 작업 PublicId만 받는다.
+    cases:
+      - id: RP-73-DB-01
+        given: Space A에 사용자 U의 파일 TRASH 작업이 있다. PROCESSING이며 cursor, 처리 수, 시도 수, 시작 시각, 점유자와 lease가 있다.
+        when: A의 내부 ID와 작업 PublicId로 두 번 조회한다.
+        then:
+          - 두 결과의 작업·대상·Space·Mount·요청자 식별자와 진행·점유 값이 DB와 일치한다.
+          - 두 snapshot은 서로 다른 인스턴스다. 조회한 엔티티가 EF에 추적되지 않는다.
+      - id: RP-73-DB-02
+        given: Space A의 보관된 Mount에 요청자가 없는 폴더 PURGE 작업이 있다.
+        when: A의 내부 ID와 작업 PublicId로 조회한다.
+        then:
+          - 폴더 내부 ID와 PublicId, Space·Mount PublicId가 일치하고 RequestedByUserId와 RequesterPublicId가 모두 null이다.
+      - id: RP-73-DB-03
+        given: Space A의 작업이 있고 Space B에는 해당 작업이 없다.
+        when: B의 내부 ID와 A의 작업 PublicId로 조회하고 A의 내부 ID와 없는 작업 PublicId로도 조회한다.
+        then:
+          - 모두 성공 값 null이다. A의 작업이 다른 Space에 노출되지 않는다.
+
+  - repository_id: RP-74
+    entrypoint: ITrashOperationReader.FindUnfinishedAsync
+    provider: PostgreSQL
+    use_case: [TR-02, TR-03, TR-04, TR-07]
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs
+    notes:
+      - 미완료 판정은 TR-02~04의 업무 규칙을 따른다. DB의 부분 유일 인덱스에는 FAILED가 포함되지 않는다.
+    cases:
+      - id: RP-74-DB-01
+        given: 같은 파일 또는 폴더에 같은 유형의 COMPLETED 이력과 미완료 작업 한 건이 있다. TRASH·RESTORE·PURGE와 PENDING·PROCESSING·FAILED를 각각 검증한다.
+        when: 해당 Mount를 잠근 트랜잭션에서 Mount ID, 대상 항목 ID, 작업 유형으로 조회한다.
+        then:
+          - 정확히 미완료 작업의 snapshot을 반환한다. 재시도 대기와 TRASH_RETRY_EXHAUSTED 실패를 모두 찾는다.
+          - 작업 상태·시도 수·lease·이벤트 수가 변하지 않는다.
+      - id: RP-74-DB-02
+        given: RESTORING 파일이 원래 TRASH 작업을 참조한다. 같은 파일을 대상으로 한 별도의 PENDING RESTORE 작업이 있다.
+        when: 해당 Mount에서 파일 ID와 RESTORE로 조회한다.
+        then:
+          - 파일을 대상으로 한 RESTORE 작업의 ID와 PublicId를 반환한다.
+      - id: RP-74-DB-03
+        given: 파일 F에는 완료된 TRASH와 진행 중인 RESTORE가 있다. 같은 Mount의 다른 파일에는 미완료 TRASH가 있다.
+        when: F의 TRASH를 조회한다. 이어서 다른 Mount ID로 F의 RESTORE를 조회한다.
+        then:
+          - 둘 다 성공 값 null이다. 다른 작업 유형·대상·Mount의 행을 사용하지 않는다.
+      - id: RP-74-DB-04
+        given: 연결 A가 폴더 대상 TRASH를 배타 Mount 잠금 아래 등록하고 저장했다. 연결 B의 트랜잭션은 같은 Mount의 잠금을 기다린다.
+        when: A를 커밋한 뒤 B가 잠금을 얻어 해당 폴더의 TRASH 작업을 조회한다. A를 롤백하는 경우도 별도로 검증한다.
+        then:
+          - 커밋한 경우 B가 A의 작업을 찾는다. 롤백한 경우 성공 값 null이다.
+      - id: RP-74-DB-05
+        given: 부분 유일 인덱스가 허용하는 비정상 데이터로 같은 파일의 같은 유형에 FAILED와 PENDING이 하나씩 있다.
+        when: Mount 잠금 아래 해당 대상과 유형의 미완료 작업을 조회한다.
+        then:
+          - InvalidOperationException을 전파한다. 두 작업의 상태와 대상 참조가 유지된다.
+
+  - repository_id: RP-75
+    entrypoint: ITrashOperationReader.ReadFailedPageAsync
+    provider: PostgreSQL
+    use_case: TR-10
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs
+    notes:
+      - TR-10이 지정하지 않은 동률 방향은 RP-43과 같은 PublicId 내림차순으로 설계했다.
+    cases:
+      - id: RP-75-DB-01
+        given: 서로 다른 Space에 재시도 대기 중인 FAILED 작업과 재시도를 소진한 FAILED 작업이 있다. 한 건은 요청자 없는 시스템 작업이다. 더 최근에 변경한 PENDING·PROCESSING·COMPLETED도 있다.
+        when: cursor 없이 limit 2로 첫 페이지를 읽는다.
+        then:
+          - 두 FAILED만 반환한다. 작업별 SpacePublicId·MountPublicId, 작업·대상 PublicId, 유형, 시도 수, 오류 코드, 생성·변경 시각이 원본과 같다.
+          - 다른 상태는 페이지 크기나 다음 페이지 여부에 영향을 주지 않는다. NextCursor는 null이다.
+      - id: RP-75-DB-02
+        given: FAILED 작업 A·B·C·D가 있다. A가 가장 최근에 변경됐고 B와 C의 updated_at이 같으며 B의 PublicId가 더 크다. D가 가장 오래됐다. 생성 순서는 변경 순서와 다르다.
+        when: limit 2로 조회한 뒤 다른 연결에서 B를 재시작해 PENDING으로 커밋하고 첫 페이지의 토큰으로 계속 조회한다.
+        then:
+          - 첫 페이지는 A·B와 다음 토큰, 둘째는 C·D와 null이다. 경계 작업이 실패 목록에서 빠져도 누락이나 중복이 없다.
+      - id: RP-75-DB-03
+        given: FAILED 작업이 없다.
+        when: cursor 없이 첫 페이지를 읽는다.
+        then:
+          - Items가 비고 NextCursor는 null이다.
+      - id: RP-75-DB-04
+        given: 실패 작업이 있다. 형식이 깨진 토큰과 정렬 시각이 없는 위치 토큰을 준비한다.
+        when: 각 토큰으로 페이지를 읽는다.
+        then:
+          - 두 경우 모두 CURSOR_INVALID로 실패한다. 첫 페이지로 돌아가지 않는다.
+      - id: RP-75-DB-05
+        given: 활성 Space의 보관 Mount, 보관 Space, DELETING Space, DELETED Space에 FAILED 작업이 하나씩 있다. 네 작업의 updated_at은 서로 다르다.
+        when: limit 2로 끝까지 읽는다.
+        then:
+          - 네 작업이 updated_at 내림차순으로 한 번씩 나온다. Space·Mount 상태로 거르지 않는다.
+          - 첫 페이지에는 다음 토큰이 있고 둘째 페이지의 NextCursor는 null이다.
+
+  - repository_id: RP-76
+    entrypoint: ITrashListReader.ReadPageAsync
+    provider: PostgreSQL
+    use_case: TR-01
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashListReader.cs
+    notes:
+      - 저장소가 받은 위치 토큰을 검증한다. 서명과 요청자·경로·조회 조건 검사는 API, 조상 경로와 purgeEligibleAt 계산은 Core가 맡는다.
+    cases:
+      - id: RP-76-DB-01
+        given: 폴더 R과 자식 파일 F는 R 대상 TRASH를 참조한다. R의 자식 S는 먼저 따로 버린 폴더로 자신의 TRASH를 참조한다. S를 대상으로 한 과거 완료 TRASH 이력도 있다. 모두 TRASHED다.
+        when: R의 Space·Mount에서 ALL로 한 페이지를 읽는다.
+        then:
+          - R과 S가 한 번씩 나온다. F는 빠진다. S의 부모 내부 ID와 PublicId는 R이고 R의 부모 두 ID는 null이다.
+          - 폴더 크기는 null이며 이름과 trashedAt은 각 항목의 값이다.
+      - id: RP-76-DB-02
+        given: 지정 Mount에 TRASHED 파일과 폴더 루트가 하나씩 있다. 다른 Mount의 루트와 지정 Mount의 ACTIVE·TRASHING·RESTORING·PURGING·PURGED 항목도 있다.
+        when: FILE과 FOLDER로 각각 limit 1을 조회한다. 다른 Space ID와 지정 Mount ID의 조합으로도 조회한다.
+        then:
+          - 각 유형의 적격 항목 한 건과 null 토큰만 반환한다. 파일의 바이트 수와 대상 식별자가 실제 값과 일치한다.
+          - Space가 맞지 않으면 빈 목록과 null 토큰이다.
+      - id: RP-76-DB-03
+        given: 폴더 A·B와 파일 X·Y가 모두 루트다. 비교 이름 순은 폴더 A·B, 파일 X·Y다. X는 10바이트, Y는 2바이트다.
+        when: ALL과 SIZE로 limit 1씩 끝까지 읽는다. ASC와 DESC를 각각 실행한다.
+        then:
+          - ASC는 A·B·Y·X, DESC는 B·A·X·Y 순이다. 폴더 다음에 파일로 넘어간다.
+          - 마지막 페이지에만 NextCursor가 null이다. 폴더 크기를 합산하지 않는다.
+      - id: RP-76-DB-04
+        given: 서로 다른 부모 아래에 비교 이름과 크기, trashed_at이 같은 파일 A·B·C가 있다. 항목 PublicId는 A < B < C이고 작업 PublicId는 반대 순이다.
+        when: FILE로 NAME·SIZE·TRASHED_AT 각각을 ASC와 DESC에서 limit 2로 읽는다. 첫 페이지 뒤 별도 연결에서 B를 복원해 커밋하고 토큰으로 이어 읽는다.
+        then:
+          - ASC는 A·B 다음 C, DESC는 C·B 다음 A다. 둘째 페이지의 NextCursor는 null이다.
+      - id: RP-76-DB-05
+        given: 폴더 A·B와 파일 F가 루트다. A와 B의 원래 이름 순서와 비교 이름 순서가 반대이고 비교 이름은 A가 먼저다. A가 B보다 늦게, F가 가장 최근에 버려졌다. 작업 생성 순서와 항목의 trashed_at 순서가 다르다.
+        when: ALL에서 NAME 오름차순과 TRASHED_AT 오름차순·내림차순을 각각 limit 1로 끝까지 읽는다.
+        then:
+          - NAME 오름차순은 A·B·F, TRASHED_AT 오름차순은 B·A·F, 내림차순은 A·B·F다.
+          - 폴더에서 파일로 넘어갈 때도 누락과 중복이 없다. 마지막 페이지에만 NextCursor가 null이다.
+      - id: RP-76-DB-06
+        given: 여러 폴더의 NAME 첫 페이지 토큰, 형식이 깨진 토큰, SIZE 파일 그룹에 문자열 정렬 값을 넣은 토큰이 있다.
+        when: 각 토큰을 ALL의 SIZE 조회에 사용한다.
+        then:
+          - 모두 CURSOR_INVALID로 실패한다. 폴더 그룹의 정렬 값이 같은 형식이어도 NAME 토큰을 SIZE에 사용하지 않는다.
+
+  - repository_id: RP-77
+    entrypoint: ITrashRetentionReader.ReadExpiredAsync
+    provider: PostgreSQL
+    use_case: TR-07
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashRetentionReader.cs
+    notes:
+      - TR-07의 잠금 후 재검사와 분리해 후보 선정만 검증한다. 한도는 테스트에서 고정하며 포트 호출에는 기준 시각만 전달한다.
+    open_questions:
+      - TR-07 후보 batch 크기의 설정 키와 운영 기본값.
+    cases:
+      - id: RP-77-DB-01
+        given: TRASHED 루트 A·B·C의 trashed_at은 각각 T보다 1마이크로초 전, T, T보다 1마이크로초 후다. A와 함께 처리된 하위 항목과 따로 버린 만료 자식 D가 있다. 기한을 넘긴 RESTORING·PURGING 항목도 있다.
+        when: 한도를 충분히 크게 두고 T를 전달한다.
+        then:
+          - A·B·D만 한 번씩 반환한다. 각 후보의 Space·Mount 내부 ID와 대상 유형·PublicId가 일치한다.
+      - id: RP-77-DB-02
+        given: 만료 루트가 활성 Space의 보관 Mount, 보관 Space, DELETING Space, DELETED Space에 각각 있다. 삭제 중·삭제된 Space의 루트가 더 오래됐다.
+        when: batch 한도 2로 만료 후보를 읽는다.
+        then:
+          - 보관 Mount와 보관 Space의 두 루트를 반환한다. 삭제 중·삭제된 Space는 한도를 적용하기 전에 제외한다.
+      - id: RP-77-DB-03
+        given: 만료 루트 A가 가장 오래됐고 B·C는 같은 시각에 버려졌다. B의 항목 내부 ID가 C보다 작다. batch 한도는 2다.
+        when: 같은 T로 두 번 조회한다. 다른 연결에서 A가 복원된 상태를 커밋하고 같은 T로 다시 읽는다.
+        then:
+          - 처음 두 번은 A·B다. 조회만으로 작업이나 점유를 만들지 않는다. 복원 뒤에는 B·C다.
+      - id: RP-77-DB-04
+        given: 기한 전 루트와 이미 PURGING인 항목만 있다.
+        when: T로 만료 후보를 조회한다.
+        then:
+          - 성공 값은 빈 목록이다. 작업 행이 추가되지 않는다.
+
+  - repository_id: RP-78
+    entrypoint: ITrashOperationAuditWriter.RecordRequestAsync
+    provider: PostgreSQL
+    use_case: [TR-02, TR-04, TR-07]
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationAuditWriter.cs
+    notes:
+      - P3-10의 audit_events 매핑을 갖춘 실제 PostgreSQL에서 실행한다. 현재 EF 모델에는 해당 테이블이 없다.
+      - RP-78·79의 성공 감사마다 event_id는 고유 UUIDv7, source_event_id는 null, outcome은 SUCCESS이며 발생 시각을 기록한다. 감사로 인한 추가 Outbox 메시지는 없다.
+      - 행위자·대상·작업은 원본 행과 직접 대조한다. metadata_json은 허용 목록만 담고 토큰·비밀번호·인증 헤더·파일 본문을 포함하지 않는다.
+    open_questions:
+      - 요청의 event_type 값과 subject_type·subject_public_id·metadata_json 사이의 대상·작업·Mount 필드 배치.
+    cases:
+      - id: RP-78-DB-01
+        given: 사용자 U와 파일 또는 폴더가 있다. 활성 트랜잭션에서 U의 TRASH 또는 PURGE를 등록하고 루트 전이를 등록했다. 새 작업 행은 아직 저장 전이며 snapshot에는 요청자 내부 ID만 있다.
+        when: 요청 감사를 등록하고 같은 트랜잭션에서 audit_events를 직접 읽는다. UnitOfWork로 저장하고 커밋한 뒤 새 연결에서 세 테이블을 읽는다.
+        then:
+          - 등록은 성공하고 저장 전 감사 행은 없다. 커밋 뒤 trash_operations와 outbox_events에 각각 해당 작업과 TrashOperationRequested가 한 건 존재한다.
+          - audit_events에 요청 감사 한 건이 추가된다. actor_type은 USER이고 두 사용자 ID가 U와 같다. 작업 유형·PublicId, 대상 유형·PublicId, Space 내부 ID·PublicId와 Mount PublicId가 일치한다.
+      - id: RP-78-DB-02
+        given: TR-07이 요청자 없는 PURGE를 등록했다. snapshot에 Space·Mount 내부 ID가 있고 Location은 기본값이다.
+        when: 같은 트랜잭션에서 요청 감사를 등록하고 저장·커밋한 뒤 독립 연결로 audit_events를 읽는다.
+        then:
+          - 한 건의 actor_type은 SYSTEM이고 actor_user_id와 actor_public_id는 null이다. 실제 Space·Mount PublicId와 PURGE 대상·작업 PublicId를 보존한다.
+      - id: RP-78-DB-03
+        given: 사용자 요청으로 새 작업과 루트 변경을 등록한 트랜잭션이 있다.
+        when: 요청 감사를 등록해 UnitOfWork로 저장한 뒤 트랜잭션을 롤백한다. 새 연결로 루트·작업·감사·Outbox를 읽는다.
+        then:
+          - 루트의 상태·작업 참조·버전은 원래 값이다. 해당 요청의 작업·감사·Outbox 행은 모두 없다.
+      - id: RP-78-DB-04
+        given: 유효한 작업 snapshot이 있고 활성 트랜잭션은 없다.
+        when: 요청 감사를 등록한다.
+        then:
+          - InvalidOperationException을 던지고 감사 행이 생기지 않는다.
+      - id: RP-78-DB-05
+        given: 격리된 테스트 DB에 새 감사 행의 INSERT를 거절하는 테스트 전용 CHECK 제약을 둔다. 유효한 TRASH 요청을 준비한다.
+        when: 같은 트랜잭션에서 작업과 루트 변경 및 요청 감사를 등록하고 UnitOfWork 저장을 시도한다. 저장 실패 후 롤백한다.
+        then:
+          - 감사 등록은 성공하고 저장 시 제약 위반이 드러난다. 업무 트랜잭션은 커밋되지 않는다.
+          - 새 연결에서 루트의 상태·버전·작업 참조가 원래 값이다. 새 작업·감사·Outbox 행은 모두 없다.
+
+  - repository_id: RP-79
+    entrypoint: ITrashOperationAuditWriter.RecordRestartAsync
+    provider: PostgreSQL
+    use_case: TR-11
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationAuditWriter.cs
+    notes:
+      - RP-78과 같은 감사 스키마와 공통 검증을 적용한다. 원래 요청자는 행위자 결정에 사용하지 않는다.
+    open_questions:
+      - 재시작의 event_type 값과 검증된 사유를 기록할 감사 메타데이터 키.
+    cases:
+      - id: RP-79-DB-01
+        given: 원래 요청자 U와 다른 관리자 A가 있다. FAILED 작업의 최초 요청 감사가 보존돼 있다. 요청자가 없는 시스템 작업도 별도로 검증한다.
+        when: Restart 후 조건부 갱신에 성공한 트랜잭션에서 변경 후 snapshot, A의 내부 ID와 사유로 감사를 등록하고 저장·커밋한다.
+        then:
+          - 새 연결로 보면 최초 감사 행은 그대로다. 재시작 감사 한 건이 별도 event_id와 요청과 다른 event_type으로 추가된다.
+          - actor_type은 USER이고 두 행위자 ID는 A의 값이다. 전달한 사유와 원래 작업·대상·Space·Mount 식별자가 일치한다.
+          - 작업은 PENDING, attempt는 0이다. 이번 재시작의 TrashOperationRequested 한 건만 추가된다.
+      - id: RP-79-DB-02
+        given: FAILED 작업과 원래 요청 감사가 있다. 활성 트랜잭션에서 재시작 조건부 갱신이 성공했다.
+        when: 재시작 감사를 등록하고 저장한 뒤 롤백한다. 새 scope로 같은 작업을 다시 읽고 재시작·감사 등록·저장을 한 번 더 진행해 커밋한다.
+        then:
+          - 롤백 직후 독립 연결에서 원래 FAILED 상태·시도 수·오류와 최초 감사만 보인다. 재시작 이벤트는 없다.
+          - 재시도 커밋 후 재시작 감사와 재시작 이벤트가 각각 한 건만 추가된다.
+      - id: RP-79-DB-03
+        given: 재시작 후 snapshot, 관리자와 사유가 있고 활성 트랜잭션은 없다.
+        when: 재시작 감사를 등록한다.
+        then:
+          - InvalidOperationException을 던지고 감사 행이 추가되지 않는다.
+      - id: RP-79-DB-04
+        given: RESTORING 폴더를 대상으로 한 FAILED RESTORE 작업이 있다. 복원 요청은 감사하지 않으므로 이 작업의 감사 행은 없다.
+        when: Restart 후 조건부 갱신에 성공한 트랜잭션에서 변경 후 snapshot, 관리자 A의 내부 ID와 사유로 감사를 등록하고 저장·커밋한다.
+        then:
+          - 새 연결로 보면 이 작업의 감사는 재시작 한 건뿐이다. 최초 요청 감사를 만들지 않는다.
+          - 작업 유형은 RESTORE이고 두 행위자 ID는 A의 값이다. 전달한 사유와 원래 작업·대상·Space·Mount 식별자가 일치한다.
+
+  - repository_id: RP-80
+    entrypoint: IPurgedContentCleaner.DeleteCompletedOperationsAsync
+    provider: PostgreSQL
+    use_case: TR-09
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/IPurgedContentCleaner.cs
+    notes:
+      - T는 completedAtCutoff다. purgedAtCutoff와 별개로 비교한다.
+    cases:
+      - id: RP-80-DB-01
+        given: 참조받지 않는 COMPLETED 작업 A·B·C의 completed_at은 각각 T보다 1마이크로초 전, T, T보다 1마이크로초 후다. 오래된 PENDING·PROCESSING과 completed_at이 T 전인 FAILED도 있다.
+        when: 활성 트랜잭션에서 T로 작업을 정리하고 저장·커밋한다. 독립 연결로 trash_operations를 조회한다.
+        then:
+          - A·B만 사라진다. C와 미완료 작업은 상태·시도 수·완료 시각을 유지한다.
+      - id: RP-80-DB-02
+        given: 기한에 도달한 완료 작업 A·B·C가 있다. 메타데이터 보존 중인 PURGED 항목 둘만 A를 참조한다. B를 참조하는 항목 중 하나는 PURGED, 하나는 TRASHED다. 작업 C는 RESTORING 항목이 참조한다.
+        when: 작업 정리 후 저장·커밋하고 새 연결로 trash_operations와 directory_entries를 읽는다. 같은 기준으로 다시 실행한다.
+        then:
+          - A를 가리키던 두 trash_operation_id가 null이고 A만 삭제된다. 두 항목의 상태와 purged_at은 그대로다.
+          - B·C와 이를 가리키던 모든 참조가 유지된다. 재실행은 성공하고 추가 변경이 없다.
+      - id: RP-80-DB-03
+        given: 오래된 COMPLETED 작업과 그 작업을 가리키는 PURGED 항목이 있다.
+        when: 작업 정리 직후 같은 트랜잭션에서 두 테이블을 직접 읽고 롤백한다. 독립 연결로 다시 읽는다.
+        then:
+          - 같은 트랜잭션에서는 작업이 없고 항목 참조가 null이다. 롤백 뒤에는 작업 행과 원래 참조가 모두 남는다.
+      - id: RP-80-DB-04
+        given: 정리할 수 있는 완료 작업이 있고 활성 트랜잭션은 없다.
+        when: 작업 정리를 호출한다.
+        then:
+          - InvalidOperationException을 던진다. 작업과 항목 참조가 그대로다.
+
+  - repository_id: RP-81
+    entrypoint: IPurgedContentCleaner.DeleteExpiredContentAsync
+    provider: PostgreSQL
+    use_case: TR-09
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/IPurgedContentCleaner.cs
+    notes:
+      - T는 purgedAtCutoff다. RP-81-DB-04는 공유 링크 정리 포트까지 구현한 뒤 실제 FK를 둔 채 검증한다. 다른 케이스는 링크 정리 후의 상태에서 실행한다.
+    cases:
+      - id: RP-81-DB-01
+        given: PURGED 파일 A·B·C의 purged_at은 각각 T보다 1마이크로초 전, T, T보다 1마이크로초 후다. TRASHED와 PURGING 파일도 있다. 삭제를 막는 작업·링크는 없다.
+        when: 활성 트랜잭션에서 T로 항목을 정리하고 저장·커밋한다. 새 트랜잭션에서 같은 T로 반복한다.
+        then:
+          - 독립 연결의 files와 directory_entries에서 A·B만 사라진다. C와 다른 상태의 파일은 그대로이며 재실행은 성공한다.
+      - id: RP-81-DB-02
+        given: >-
+          기한이 지난 PURGED 폴더 R 아래에 폴더 S와 그 자식 파일 F가 있다. F에는 최신 메타데이터·썸네일 포인터와 과거 분석 행,
+          다른 파일 G와 공유하는 태그가 있다. F에서 이미 떼어 deleted_at이 기록된 다른 태그의 연결 행도 있다. 작업과 링크는 미리 정리했다.
+        when: 항목 정리 후 저장·커밋하고 새 연결로 각 테이블을 조회한다.
+        then:
+          - RESTRICT 위반 없이 F의 file_analyses·file_tags, F의 files, S·R의 folders와 세 directory_entries가 사라진다.
+          - F의 file_tags는 deleted_at이 있는 행까지 남지 않는다.
+          - G와 G의 분석·태그 연결, 공용 tags 행, Space 사용량과 기존 Outbox 행은 그대로다.
+      - id: RP-81-DB-03
+        given: 기한에 도달한 PURGED 폴더 아래에 아직 작업 행의 대상인 파일, 보존 기한 전인 자식, 삭제 가능한 파일이 있다. 보호 대상에도 분석과 태그 연결이 있다.
+        when: RP-80으로 보존할 작업은 남긴 뒤 RP-81을 호출하고 저장·커밋한다.
+        then:
+          - 삭제 가능한 파일만 사라진다. 작업이 남은 대상·기한 전 자식·상위 폴더와 보호 대상의 분석·포인터·태그 연결은 그대로다.
+      - id: RP-81-DB-04
+        given: 기한이 지난 PURGED 파일이 완료 작업을 참조하고 그 작업과 공유 링크도 이 파일을 대상으로 한다. 작업 역시 정리 기한에 도달했다.
+        when: TR-09 순서대로 RP-80, DeleteForPurgedContentAsync, RP-81을 한 트랜잭션에서 호출한다. 저장 뒤 롤백하는 경우와 커밋하는 경우를 따로 검증한다.
+        then:
+          - 롤백한 경우 새 연결에서 작업, 작업 참조, 공유 링크, files와 directory_entries가 모두 원래 값이다.
+          - 커밋한 경우 새 연결에서 해당 작업·링크·파일·항목이 모두 사라진다. 각 단계에서 RESTRICT 위반이 없다.
+      - id: RP-81-DB-05
+        given: 정리할 수 있는 PURGED 항목이 있고 활성 트랜잭션은 없다.
+        when: 항목 정리를 호출한다.
+        then:
+          - InvalidOperationException을 던지고 항목과 종속 행이 그대로다.
+      - id: RP-81-DB-06
+        given: >-
+          기한이 지난 PURGED 파일 A의 부모 폴더 P는 ACTIVE다. 기한이 지난 PURGED 파일 B의 부모 폴더 Q는 PURGED지만
+          purged_at이 T보다 1마이크로초 후다. 삭제를 막는 작업·링크는 없다.
+        when: 활성 트랜잭션에서 T로 항목을 정리하고 저장·커밋한다. 독립 연결로 files, folders와 directory_entries를 조회한다.
+        then:
+          - A와 B의 files와 directory_entries 행만 사라진다. 부모가 정리 대상이 아니어도 기한이 지난 자식은 지운다.
+          - P와 Q의 folders와 directory_entries 행은 상태와 purged_at까지 그대로다.
