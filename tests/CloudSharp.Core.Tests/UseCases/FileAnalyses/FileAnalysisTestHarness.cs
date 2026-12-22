@@ -398,6 +398,13 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(Result.Ok(Copy(snapshot)));
     }
 
+    public Task<Result<FileAccessReadSnapshot?>> FindByIdForUpdateAsync(
+        long fileId, CancellationToken cancellationToken = default)
+    {
+        Transaction.RequireActive();
+        return FindByIdAsync(fileId, cancellationToken);
+    }
+
     public Task<Result<FileAccessReadSnapshot?>> FindByIdAsync(
         long fileId,
         CancellationToken cancellationToken = default)

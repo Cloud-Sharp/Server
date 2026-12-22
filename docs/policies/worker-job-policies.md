@@ -91,7 +91,7 @@ FA-02의 [업무 실패 경보](../use-cases/file-analysis-use-cases.md#실패�
 
 ## 업무 복구
 
-TR-08·FA-03은 `JobDeliveryPolicy`에 RP-64의 `JobDeliverySnapshot?`과 유예 시간을 넘긴다. 성공 값 `null`만 `None`이다. Core가 발행 당시의 담당 그룹을 찾고, 같은 EventId의 계약 위반 격리도 확인한다. **`None`과 `Succeeded`에서만** 업무 조건을 다시 검사해 복구한다. 조회 장애는 상태로 변환하지 않는다.
+TR-06의 대기 해제와 TR-08·FA-03의 복구는 `JobDeliveryPolicy`에 RP-64의 `JobDeliverySnapshot?`과 유예 시간을 넘긴다. 성공 값 `null`만 `None`이다. Core가 발행 당시의 담당 그룹을 찾고, 같은 EventId의 계약 위반 격리도 확인한다. **`None`과 `Succeeded`에서만** 업무 조건을 다시 검사해 복구한다. 조회 장애는 상태로 변환하지 않는다.
 
 | 관찰값 | 전달 상태 | 후속 동작 |
 |---|---|---|

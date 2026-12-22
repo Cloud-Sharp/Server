@@ -23,6 +23,9 @@ internal sealed class RecordingFileAccessReader : IFileAccessReader
         return ReadAsync();
     }
 
+    public Task<Result<FileAccessReadSnapshot?>> FindByIdForUpdateAsync(long fileId, CancellationToken cancellationToken = default) =>
+        throw new InvalidOperationException("Share link reads must not lock the file for update.");
+
     private Task<Result<FileAccessReadSnapshot?>> ReadAsync() =>
         Task.FromResult(Failure is { } failure ? Result.Fail<FileAccessReadSnapshot?>(failure) : Result.Ok(Snapshot));
 }

@@ -11,7 +11,7 @@ RP-69~72를 구현하고 DI에 등록했다. 요청·조회·목록·보존·관
 | 점유 | 쓰기 트랜잭션 | RP-69(트랜잭션 밖) → `PENDING`이면 RP-70 → 작업의 조건부 갱신 → 저장 |
 | 루트 확인 | 없음 | 루트로 RP-30 또는 RP-36 |
 | batch | batch마다 쓰기 트랜잭션 | RP-72 → 항목마다 RP-35·37 `UpdateAsync` → 작업의 조건부 갱신 → 저장 |
-| 완료 | 쓰기 트랜잭션 | 작업의 조건부 갱신 → 루트로 RP-35·37 `UpdateAsync` → RP-71 → 기다리던 작업마다 이벤트 수집 → 저장 |
+| 완료 | 쓰기 트랜잭션 | 작업의 조건부 갱신 → 루트로 RP-35·37 `UpdateAsync` → RP-71로 대기 작업 잠금 → 작업별 RP-64 확인 → 재요청이 허용된 작업의 이벤트 수집 → 저장 |
 
 PURGE는 batch를 두 트랜잭션으로 나누고 그 사이에 저장소 객체를 지운다. 작업의 조건부 갱신은 [TrashOperationWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)가 맡는다. 관찰한 상태와 점유자가 그대로일 때만 1행을 바꾸고, 0행이면 TR-06이 lease 상실로 본다. 복구(TR-08)가 쓰는 잠금 조회는 [RP-65](worker-job-repositories.md#업무-복구용-조회)다.
 
@@ -21,7 +21,7 @@ PURGE는 batch를 두 트랜잭션으로 나누고 그 사이에 저장소 객�
 |---|---|---|---|
 | RP-69 | 작업 조회 · [ITrashOperationReader](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs) `ReadAsync(작업 PublicId)` | Space 범위 없이 작업과, 이벤트에 쓰는 대상·Space·Mount·요청자 PublicId를 `TrashOperationSnapshot`으로 읽는다. 없으면 `null`이다. | 구현 |
 | RP-70 | 앞선 하위 작업 확인 · 같은 포트 `HasEarlierUnfinishedDescendantAsync` | 같은 Mount에서 먼저 만든 `COMPLETED` 이외 작업 중 루트가 지정 작업의 폴더 아래에 있는 것이 있으면 `true`다. 파일 대상은 조회 없이 `false`다. | 구현 |
-| RP-71 | 기다리는 작업 조회 · 같은 포트 `ReadWaitingOnAsync` | 같은 Mount에서 나중에 만든 `PENDING` 폴더 작업 중 지정 작업의 루트를 트리 안에 품은 것을 모두 읽는다. | 구현 |
+| RP-71 | 기다리는 작업 조회 · 같은 포트 `ReadWaitingOnAsync` | 같은 Mount에서 나중에 만든 `PENDING` 폴더 작업 중 지정 작업의 루트를 트리 안에 품은 것을 모두 읽는다. 활성 트랜잭션에서 작업 ID 오름차순으로 `FOR NO KEY UPDATE` 잠금을 잡는다. | 구현 |
 | RP-72 | 하위 항목 batch 조회 · [ITrashTreeReader](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashTreeReader.cs) `ReadBatchAsync` | 작업 유형별로 [아직 바꾸지 않은 항목](#남은-항목)을 batch 크기까지 `Folder`·`File` snapshot으로 읽는다. 루트는 넣지 않는다. 남은 항목이 없으면 빈 batch다. | 구현 |
 
 `ITrashOperationReader`의 나머지 메서드(TR-02~05·10·11용)는 `NotImplementedException`을 던진다. 이 유즈케이스들은 포트를 받는 생성자가 `internal`이라 DI가 무인자 생성자로 만들고, 포트가 등록된 지금도 `DEPENDENCY_UNAVAILABLE`을 반환한다. 연결할 때 메서드를 먼저 구현한다.

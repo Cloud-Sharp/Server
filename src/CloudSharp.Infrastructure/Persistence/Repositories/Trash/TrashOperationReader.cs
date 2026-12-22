@@ -57,6 +57,8 @@ internal sealed class TrashOperationReader(AppDbContext db) : ITrashOperationRea
         TrashOperationSnapshot operation, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(operation);
+        db.RequireTransaction(cancellationToken);
+        // TR-08과 같은 작업 행을 잠근다. 여러 하위 작업이 동시에 끝나도 잠금 순서는 같다.
         return db.ExecuteReadAsync<AppDbContext, IReadOnlyList<TrashOperationSnapshot>>(async (context, ct) =>
             await context.ReadSnapshotsAsync(context.TrashOperations.FromSql($"""
                 WITH RECURSIVE ancestry AS (
@@ -75,6 +77,8 @@ internal sealed class TrashOperationReader(AppDbContext db) : ITrashOperationRea
                   AND later.id > {operation.Id}
                   AND later.status = 'PENDING'
                   AND later.folder_id IN (SELECT folder_id FROM ancestry)
+                ORDER BY later.id
+                FOR NO KEY UPDATE OF later
                 """).OrderBy(x => x.Id), ct), cancellationToken);
     }
 

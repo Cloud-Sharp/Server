@@ -134,6 +134,18 @@ public sealed class WorkerHostTests
             Is.EqualTo(new TrashProcessingSettings(TimeSpan.FromSeconds(75), 7)));
     }
 
+    [TestCase("Workers:FileAnalysis:Executors:Metadata:SchemaVersion", "2")]
+    [TestCase("Workers:FileAnalysis:ScanCancellationBatchSize", "0")]
+    [TestCase("Workers:FileAnalysis:ResultWriteRetryCount", "-1")]
+    public void AddWorkerGroups_ShouldRejectInvalidAnalysisSettingsBeforeConsumption(string key, string value)
+    {
+        var configuration = Configuration((key, value));
+        var services = GroupServices(AnalysisPorts, configuration);
+
+        Assert.That(() => WorkerHost.AddWorkerGroups(services, configuration),
+            Throws.InvalidOperationException.With.Message.Contains(key));
+    }
+
     [TestCase("Workers:TrashRecovery:Interval", "00:00:00")]
     [TestCase("Workers:FileAnalysis:Maintenance:Interval", "-00:00:01")]
     public void AddWorkerGroups_ShouldRejectInvalidRecoveryInterval(string key, string value)

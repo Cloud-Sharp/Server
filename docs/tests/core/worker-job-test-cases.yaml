@@ -356,6 +356,22 @@ use_cases:
           - 저장소 또는 트랜잭션 실행기가 반환한 오류를 그대로 담은 실패를 반환한다. Ack나 Hold로 바꾸지 않는다.
           - RP-63이 오류를 반환하면 0행으로 보지 않아 재조회는 0회다.
 
+  - id: TR-06
+    entrypoint: ProcessTrashOperationUseCase.ExecuteAsync
+    source: docs/use-cases/trash-use-cases.md
+    cases:
+      - id: TR-06-DELIVERY-01
+        given: 하위 작업이 완료되고 RP-71로 잠근 상위 PENDING 작업의 최신 전달 기록이 없다.
+        when: 하위 작업의 완료 트랜잭션에서 상위 작업의 PublicId로 TrashOperationRequested의 전달 상태를 확인한다.
+        then:
+          - 하위 작업의 완료 이벤트와 상위 작업의 TrashOperationRequested 한 건을 함께 커밋한다.
+      - id: TR-06-DELIVERY-02
+        given: 상위 작업의 최신 요청이 미발행이거나 trash 그룹에서 처리 중이거나 발행 후 실행 이력 없이 유예 시간을 넘겼다.
+        when: 하위 작업이 끝나 RP-71로 잠근 상위 작업의 전달 상태를 확인한다.
+        then:
+          - 하위 작업만 완료하고 상위 작업의 새 요청은 만들지 않는다.
+          - 실행 이력 없이 유예 시간을 넘긴 경우에만 Suspected 경보를 한 번 남긴다.
+
   - id: TR-08
     entrypoint: RecoverTrashOperationsUseCase.ExecuteAsync
     source: docs/use-cases/trash-use-cases.md

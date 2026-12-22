@@ -90,6 +90,23 @@ internal sealed class FileAccessReader(AppDbContext dbContext) : IFileAccessRead
         long fileId, CancellationToken cancellationToken = default) =>
         ReadAsync(byPublicId: false, [new NpgsqlParameter("file_id", fileId)], cancellationToken);
 
+    public async Task<Result<FileAccessReadSnapshot?>> FindByIdForUpdateAsync(
+        long fileId, CancellationToken cancellationToken = default)
+    {
+        dbContext.RequireTransaction(cancellationToken);
+        var locked = await dbContext.ExecuteReadAsync((context, ct) => context.Database.SqlQuery<long>($"""
+            SELECT e.id AS "Value"
+            FROM directory_entries e JOIN spaces s ON s.id = e.space_id
+            WHERE e.id = {fileId} AND e.entry_type = 'FILE'
+            FOR NO KEY UPDATE OF e FOR SHARE OF s
+            """).ToListAsync(ct), cancellationToken);
+        if (locked.IsFailed) return Result.Fail<FileAccessReadSnapshot?>(locked.Errors);
+        if (locked.Value.Count == 0) return Result.Ok<FileAccessReadSnapshot?>(null);
+
+        // 잠금을 기다리는 동안 커밋된 검사 판정과 파일 버전을 같은 스냅샷으로 읽는다.
+        return await FindByIdAsync(fileId, cancellationToken);
+    }
+
     private Task<Result<FileAccessReadSnapshot?>> ReadAsync(
         bool byPublicId,
         object[] parameters,

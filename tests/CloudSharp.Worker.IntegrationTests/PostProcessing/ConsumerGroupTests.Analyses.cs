@@ -8,12 +8,14 @@ using CloudSharp.Core.Domain.FileAnalyses.Event;
 using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.Domain.Files.Event;
 using CloudSharp.Core.Domain.SystemSettings.Event;
+using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Messaging;
 using CloudSharp.Infrastructure.Messaging.RedisStreams;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using NUnit.Framework;
 
 namespace CloudSharp.Worker.IntegrationTests;
@@ -220,6 +222,61 @@ public sealed partial class ConsumerGroupTests
         Assert.That(await QueryAsync(host, db => db.OutboxEvents.CountAsync(row => row.EventType == "FileMalwareDetected")), Is.Zero);
         Assert.That((await SingleJobAsync(host, await PlannedAsync(host, FileAnalysisType.MalwareScan))).Status,
             Is.EqualTo(WorkerExecutionStatus.Succeeded));
+    }
+
+    [Test]
+    public async Task Worker_ShouldDiscardThumbnailWhenPurgeWinsTheEntryLock()
+    {
+        var adapters = new AnalysisAdapters();
+        using var host = CreateWorkerHost(adapters);
+        await SeedTreeAsync(host, [new(1, null, "FILE", "TRASHED", 1)],
+            (TrashOperationType.Trash, 1, TrashOperationStatus.Completed));
+        var file = (await EntriesAsync(host)).Single();
+        var thumbnail = Guid.CreateVersion7();
+        var json = """{"magikaGroup":"image","previewKind":"IMAGE"}""";
+        await QueryAsync(host, db => db.Database.ExecuteSqlAsync($"""
+            INSERT INTO file_analyses(public_id, file_id, mount_id, analysis_type, status, schema_version,
+                execution_sequence, attempt, created_at, started_at, completed_at, result_json)
+            VALUES ({Guid.CreateVersion7()}, 1, 1, 'METADATA', 'COMPLETED', 1, 1, 1, now(), now(), now(), {json}::jsonb),
+                   ({thumbnail}, 1, 1, 'THUMBNAIL', 'PENDING', 1, 1, 0, now(), NULL, NULL, NULL);
+            UPDATE files SET latest_metadata_analysis_id = 1 WHERE id = 1;
+            """));
+
+        // 영구 삭제가 먼저 행을 잠갔지만 아직 커밋하지 않아 검사 시점에는 TRASHED가 보인다.
+        await using var connection = new NpgsqlConnection(_postgres.GetConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var purge = new NpgsqlCommand("""
+            INSERT INTO trash_operations (id, public_id, space_id, mount_id, requested_by_user_id, operation_type,
+                target_type, file_id, status, created_at, updated_at)
+                VALUES (2, @op, 1, 1, 1, 'PURGE', 'FILE', 1, 'PENDING', now(), now());
+            UPDATE directory_entries SET lifecycle_status = 'PURGING', trash_operation_id = 2, version = version + 1 WHERE id = 1;
+            """, connection, transaction);
+        purge.Parameters.AddWithValue("op", Guid.CreateVersion7());
+        await purge.ExecuteNonQueryAsync();
+        var now = DateTimeOffset.UtcNow;
+        var message = EventCatalog.Map(new FileAnalysisPlanned(thumbnail, FileAnalysisType.Thumbnail, now, now))!.Message;
+        await SendAsync(message);
+        var processing = Runner(host, Consumers.Metadata).ConsumeAsync(default);
+        try
+        {
+            await UntilAsync(() => QueryAsync(host, db => db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE {connection.ProcessID} = ANY(pg_blocking_pids(pid))) AS "Value"
+                """).SingleAsync()));
+            Assert.That(adapters.Thumbnails, Has.Count.EqualTo(1));
+        }
+        finally
+        {
+            await transaction.CommitAsync();
+            await processing.WaitAsync(Timeout);
+        }
+
+        var stored = await QueryAsync(host, db => db.FileAnalyses.SingleAsync(a => a.PublicId == thumbnail));
+        Assert.That((stored.Status, stored.ErrorCode), Is.EqualTo((FileAnalysisStatus.Failed, ErrorCodes.FileAnalysis.TargetUnavailable)));
+        Assert.That(await QueryAsync(host, db => db.Files.Select(f => f.LatestThumbnailAnalysisId).SingleAsync()), Is.Null);
+        Assert.That(adapters.DeletedThumbnails, Is.EqualTo(new[] { $"derived/{file.PublicId:N}/{thumbnail:N}" }));
+        Assert.That((await JobAsync(host, message.EventId, Consumers.Metadata))!.Status, Is.EqualTo(WorkerExecutionStatus.Succeeded));
+        Assert.That(await PendingAsync(Consumers.Metadata), Is.Zero);
     }
 
     [Test]

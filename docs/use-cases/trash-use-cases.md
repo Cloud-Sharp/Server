@@ -152,7 +152,7 @@ stateDiagram-v2
 1. **전달.** `trash` 그룹은 공용 Stream의 `TrashOperationRequested`를 읽고 작업 PublicId로 TR-06을 실행한다. 같은 이벤트의 중복은 그룹별 실행 이력으로 걸러낸다. 다른 이벤트가 같은 작업을 가리켜도 3단계의 점유 조건을 지킨다. [Outbox와 Worker 설계](../adr/outbox-worker.md)
 2. **앞선 작업 대기(기본값 2).** `PENDING` 작업을 가져가기 전에, 이 작업보다 먼저 만들어졌고 끝나지 않은 작업 중 루트가 이 작업의 루트 아래에 있는 것이 있는지 같은 트랜잭션에서 확인한다. 있으면 가져가지 않고 `PENDING`으로 둔다. 대기는 실패가 아니므로 시도 수도 오르지 않는다.
    - 루트가 중간 상태인 동안 그 아래에는 새 작업이 생기지 않으므로 기다릴 대상은 늘지 않는다. 먼저 만든 작업만 기다리므로 서로 기다리는 일도 없다.
-   - 앞선 작업의 `Complete`에서 완료 이벤트가 생긴다. 대기 작업의 상태는 바뀌지 않으므로 같은 트랜잭션에서 공통 수집기에 대기 작업별 `TrashOperationRequested`를 추가한다. 놓친 전달은 TR-08이 보완한다.
+   - 앞선 작업의 `Complete`에서 완료 이벤트가 생긴다. 같은 트랜잭션에서 RP-71로 대기 작업을 ID 순으로 잠그고 각 작업의 [전달 상태](../policies/worker-job-policies.md#업무-복구)를 다시 확인한다. `None`·`Succeeded`일 때만 공통 수집기에 `TrashOperationRequested`를 추가한다. 조회 실패 시 완료도 롤백한다. 놓친 전달은 TR-08이 보완한다.
    - 앞선 작업이 재시도를 소진해 멈추면 이 작업도 계속 기다린다. 관리자가 원인을 고친 뒤 TR-11로 앞선 작업을 다시 시작해 끝내면 이어서 처리된다.
 3. **claim.** 트랜잭션에서 `PENDING` 작업이나 lease가 끝난 `PROCESSING` 작업을 `Start(workerId, leaseExpiresAt)`로 가져간다. `workerId`는 [실행 이력의 점유 회차](../adr/consumer-group-execution.md#도메인-점유와의-관계)를 포함한 `{JobId:N}:{attempt}`다. 같은 인스턴스가 인계해도 점유자가 달라진다. 점유에 성공하면 휴지통 작업의 시도 수가 1 오른다. 해당 작업의 기존 점유가 유효하거나 작업이 이미 끝났으면 아무것도 바꾸지 않는다. lease가 끝난 작업은 이미 2단계를 지났으므로 다시 확인하지 않는다.
 4. **루트 확인.** 루트가 작업 유형의 중간 상태이고 작업 참조가 맞는지 확인한다. TRASH·PURGE는 루트가 이 작업을, RESTORE는 루트가 TRASH 작업을 가리켜야 한다. 맞지 않으면 `TRASH_INVALID_STATE`로 실패한다.

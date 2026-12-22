@@ -2,6 +2,7 @@ using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.UseCases.Contents.Dtos;
 using CloudSharp.Core.UseCases.Trash;
 using Dapper;
+using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
 using static CloudSharp.Infrastructure.Tests.Persistence.Repositories.FolderRepositoryAssertions;
 using static CloudSharp.Infrastructure.Tests.Persistence.Repositories.FolderRepositoryTestDatabase;
@@ -124,11 +125,18 @@ public sealed class TrashOperationReaderIntegrationTests
         await using var scope = database.CreateScope();
         var operation = RequireSuccess(await scope.TrashReader.ReadAsync(finishing.PublicId))!;
 
+        Assert.Throws<InvalidOperationException>(() => scope.TrashReader.ReadWaitingOnAsync(operation));
+        await using var transaction = await scope.Context.Database.BeginTransactionAsync();
         var waiting = RequireSuccess(await scope.TrashReader.ReadWaitingOnAsync(operation));
 
         Assert.That(waiting.Select(item => item.PublicId), Is.EqualTo(new[] { first.PublicId, second.PublicId }));
         Assert.That(waiting.Select(item => item.Target.PublicId),
             Is.EqualTo(new[] { middle.PublicId!.Value, top.PublicId!.Value }));
+        await using var observer = await database.OpenConnectionAsync();
+        var unlocked = await observer.QueryAsync<long>(
+            "SELECT id FROM trash_operations WHERE id = ANY(@Ids) FOR NO KEY UPDATE SKIP LOCKED",
+            new { Ids = new[] { first.Id, second.Id, finishing.Id } });
+        Assert.That(unlocked, Is.EqualTo(new[] { finishing.Id }));
     }
 
     private async Task<bool> HasEarlierAsync(SeededOperation seeded)

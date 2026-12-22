@@ -470,7 +470,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         FileAccessReadSnapshot? target = null;
         if (analysis.AnalysisType is FileAnalysisType.Metadata or FileAnalysisType.Thumbnail)
         {
-            var targetRead = await FileAccessReader.FindByIdAsync(analysis.FileId, cancellationToken);
+            // 포인터만 옮길 때는 파일 버전 충돌이 없다. 완료 여부를 정하기 전에 영구 삭제와 순서를 확정한다.
+            var targetRead = await FileAccessReader.FindByIdForUpdateAsync(analysis.FileId, cancellationToken);
             if (targetRead.IsFailed)
             {
                 return Result.Fail<ApplicationResult>(targetRead.Errors);

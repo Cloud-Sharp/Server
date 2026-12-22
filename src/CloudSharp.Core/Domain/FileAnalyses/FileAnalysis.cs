@@ -37,6 +37,8 @@ public sealed class FileAnalysis : AggregateRoot
 
     private FileAnalysis() { }
 
+    public static bool SupportsSchemaVersion(int schemaVersion) => schemaVersion == 1;
+
     public static Result<FileAnalysis> Create(
         long fileId, long spaceId, long mountId, FileAnalysisType analysisType, int schemaVersion,
         DateTimeOffset now, int executionSequence = 1, string? provider = null, string? modelVersion = null,
@@ -273,7 +275,7 @@ public sealed class FileAnalysis : AggregateRoot
             RuleFor(analysis => analysis.SpaceId).GreaterThan(0).WithErrorCode(ErrorCodes.Content.InvalidReference);
             RuleFor(analysis => analysis.MountId).GreaterThan(0).WithErrorCode(ErrorCodes.Content.InvalidReference);
             RuleFor(analysis => analysis.AnalysisType).IsInEnum().WithErrorCode(ErrorCodes.FileAnalysis.InvalidState);
-            RuleFor(analysis => analysis.SchemaVersion).Must(FileAnalysisResultValidator.SupportsVersion)
+            RuleFor(analysis => analysis.SchemaVersion).Must(SupportsSchemaVersion)
                 .WithErrorCode(ErrorCodes.FileAnalysis.SchemaInvalid).WithMessage("The analysis result schema version is unsupported.");
             RuleFor(analysis => analysis.ExecutionSequence).GreaterThan(0).WithErrorCode(ErrorCodes.FileAnalysis.InvalidState);
             RuleFor(analysis => analysis.Provider).MaximumLength(100).WithErrorCode(ErrorCodes.FileAnalysis.InvalidState);

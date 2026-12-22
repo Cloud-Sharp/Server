@@ -52,9 +52,11 @@ contracts:
         given: >-
           top 아래에 middle과 sibling, middle 아래에 root, root 아래에 child 폴더가 있다. top의 작업을 먼저 만들고 root의 PROCESSING 작업을 만든다.
           그 뒤 middle과 top의 PENDING 작업, top의 FAILED 작업, child와 sibling의 PENDING 작업을 만든다.
-        when: root의 작업으로 조회한다.
+        when: root의 작업으로 트랜잭션 밖과 안에서 각각 조회한 뒤 별도 연결에서 작업 행의 잠금을 확인한다.
         then:
+          - 트랜잭션 밖의 호출은 InvalidOperationException을 던진다.
           - 나중에 만든 middle과 top의 PENDING 작업만 등록 순서대로 반환한다.
+          - 별도 연결에서 세 작업을 FOR NO KEY UPDATE SKIP LOCKED로 조회하면 root의 작업만 반환된다.
 
   - repository_id: RP-72
     entrypoint: ITrashTreeReader.ReadBatchAsync

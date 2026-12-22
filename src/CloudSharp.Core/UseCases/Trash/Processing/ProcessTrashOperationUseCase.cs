@@ -14,6 +14,7 @@ using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.UseCases.Trash.Dtos;
+using CloudSharp.Core.UseCases.Workers;
 using FluentResults;
 using File = CloudSharp.Core.Domain.Files.File;
 
@@ -46,6 +47,7 @@ public sealed class ProcessTrashOperationUseCase
     private ITrashFileStorageDeleter StorageDeleter { get; }
     private ISpaceRepository SpaceRepository { get; }
     private IEventCollector Collector { get; }
+    private JobDeliveryGuard Delivery { get; }
     private IShareLinkRevoker ShareLinkRevoker { get; }
     private IUnitOfWork UnitOfWork { get; }
     private ITransactionExecutor TransactionExecutor { get; }
@@ -67,7 +69,8 @@ public sealed class ProcessTrashOperationUseCase
         ITransactionExecutor transactionExecutor,
         IClock clock,
         TrashProcessingSettings settings,
-        IShareLinkRevoker shareLinkRevoker)
+        IShareLinkRevoker shareLinkRevoker,
+        JobDeliveryGuard delivery)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(settings.MaxAttempts, 1);
 
@@ -81,6 +84,7 @@ public sealed class ProcessTrashOperationUseCase
         StorageDeleter = storageDeleter;
         SpaceRepository = spaceRepository;
         Collector = collector;
+        Delivery = delivery;
         ShareLinkRevoker = shareLinkRevoker;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
@@ -665,9 +669,19 @@ public sealed class ProcessTrashOperationUseCase
             return Result.Fail<ProcessTrashOperationResultDto>(waitingResult.Errors);
         }
 
+        // PENDING 작업도 최초 요청이 격리됐거나 TR-08이 먼저 재전달했을 수 있다.
         foreach (var waiting in waitingResult.Value)
         {
-            Collector.Add(new TrashOperationRequested(waiting.PublicId, now));
+            var allowed = await Delivery.CanRecoverAsync(nameof(TrashOperationRequested), waiting.PublicId, cancellationToken);
+            if (allowed.IsFailed)
+            {
+                return Result.Fail<ProcessTrashOperationResultDto>(allowed.Errors);
+            }
+
+            if (allowed.Value)
+            {
+                Collector.Add(new TrashOperationRequested(waiting.PublicId, now));
+            }
         }
 
         var saveResult = await UnitOfWork!.SaveChangesAsync(cancellationToken);

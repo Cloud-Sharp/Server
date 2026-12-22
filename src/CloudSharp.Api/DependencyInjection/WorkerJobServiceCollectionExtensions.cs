@@ -64,7 +64,10 @@ internal static class WorkerJobServiceCollectionExtensions
         var executors = Enum.GetValues<FileAnalysisType>().ToDictionary(type => type, type =>
         {
             var executor = section.GetSection($"Executors:{type}");
-            return new FileAnalysisExecutorSettings(executor.GetValue("SchemaVersion", 1),
+            var schemaVersion = executor.GetValue("SchemaVersion", 1);
+            if (!FileAnalysis.SupportsSchemaVersion(schemaVersion))
+                throw new InvalidOperationException($"Unsupported analysis schema version at '{executor.Path}:SchemaVersion'.");
+            return new FileAnalysisExecutorSettings(schemaVersion,
                 executor["Provider"], executor["ModelVersion"], executor.GetValue("MaxAttempts", 3),
                 executor.GetValue("Timeout", TimeSpan.FromMinutes(2)));
         });
@@ -80,10 +83,16 @@ internal static class WorkerJobServiceCollectionExtensions
             || maintenance.UnplannedFileLookback <= maintenance.GracePeriod
             || retry.InitialBackoff < TimeSpan.Zero || retry.MaximumBackoff < retry.InitialBackoff
             || retry.Jitter < TimeSpan.Zero
-            || executors.Values.Any(x => x.SchemaVersion <= 0 || x.MaxAttempts <= 0 || x.Timeout <= TimeSpan.Zero))
+            || executors.Values.Any(x => x.MaxAttempts <= 0 || x.Timeout <= TimeSpan.Zero))
             throw new InvalidOperationException("Invalid worker file analysis recovery settings.");
-        services.AddSingleton(new FileAnalysisWorkerSettings(executors, retry, maintenance,
-            section.GetValue("ResultWriteRetryCount", 2), section.GetValue("ScanCancellationBatchSize", 100)));
+        var resultWriteRetryCount = section.GetValue("ResultWriteRetryCount", 2);
+        var scanCancellationBatchSize = section.GetValue("ScanCancellationBatchSize", 100);
+        if (resultWriteRetryCount < 0)
+            throw new InvalidOperationException($"'{section.Path}:ResultWriteRetryCount' cannot be negative.");
+        if (scanCancellationBatchSize <= 0)
+            throw new InvalidOperationException($"'{section.Path}:ScanCancellationBatchSize' must be positive.");
+        services.AddSingleton(new FileAnalysisWorkerSettings(
+            executors, retry, maintenance, resultWriteRetryCount, scanCancellationBatchSize));
         services.AddLoggedUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto, PlanFileAnalysesUseCase>();
         services.AddLoggedUseCase<RecoverFileAnalysesCommand, RecoverFileAnalysesResultDto, RecoverFileAnalysesUseCase>();
         services.AddLoggedUseCase<RecoverTrashOperationsCommand, RecoverTrashOperationsResultDto, RecoverTrashOperationsUseCase>();

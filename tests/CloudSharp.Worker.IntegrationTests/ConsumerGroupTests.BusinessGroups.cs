@@ -149,6 +149,7 @@ public sealed partial class ConsumerGroupTests
         public ConcurrentQueue<string> Scans { get; } = new();
         public ConcurrentQueue<string> Extractions { get; } = new();
         public ConcurrentQueue<string> Thumbnails { get; } = new();
+        public ConcurrentQueue<string> DeletedThumbnails { get; } = new();
 
         public Func<FileStorageReference, CancellationToken, Task<MalwareScanResult>> Scan { get; init; } =
             (_, _) => Task.FromResult(new MalwareScanResult(MalwareScanVerdict.Passed));
@@ -178,8 +179,11 @@ public sealed partial class ConsumerGroupTests
             return Task.FromResult(Result.Ok(new ThumbnailGenerationResult($"derived/{filePublicId:N}/{analysisPublicId:N}")));
         }
 
-        public Task<Result> DeleteAsync(string storageObjectKey, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Result.Ok());
+        public Task<Result> DeleteAsync(string storageObjectKey, CancellationToken cancellationToken = default)
+        {
+            DeletedThumbnails.Enqueue(storageObjectKey);
+            return Task.FromResult(Result.Ok());
+        }
 
         public string? Select(MetadataExtractionResult metadata) => metadata.Group == "image" ? "IMAGE" : null;
 

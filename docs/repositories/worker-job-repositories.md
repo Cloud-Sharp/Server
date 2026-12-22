@@ -7,7 +7,7 @@
 | 계약 | Core에서 호출하는 곳 | Infrastructure 구현체 |
 |---|---|---|
 | `IJobExecutionRepository` (RP-58~63) | WK-01 실행, WK-03 점유 갱신, WK-04 격리 완료 | `JobExecutionRepository` |
-| `IJobDeliveryStatusReader` (RP-64) | TR-08·FA-03의 복구 전 확인 | `JobDeliveryStatusReader` |
+| `IJobDeliveryStatusReader` (RP-64) | TR-06의 대기 해제와 TR-08·FA-03의 복구 전 확인 | `JobDeliveryStatusReader` |
 
 두 구현체는 `internal sealed`로 두고 scoped 수명으로 등록한다. 복구 대상 잠금(RP-65~67)은 기존 업무 조회 포트를 확장한다. WK-02는 기존 [INotificationStore.StageAsync](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)를 사용한다. `ConsumerGroupRunner`는 Core 유즈케이스만 호출한다.
 
@@ -21,6 +21,7 @@
 | WK-01 → TR-06·FA-01·02·04 | RP-58 조회 → 정책이 신규 등록·인계를 허용하면 RP-60 커밋 → 처리기 호출 → 갱신 종료 확인 → RP-58로 이력 갱신 → RP-62 커밋. 업무는 자체 트랜잭션을 사용한다. |
 | WK-03 점유 갱신 | 처리기와 다른 scope의 짧은 트랜잭션에서 RP-61. 커밋 확인 뒤에만 Redis 유휴 시간을 갱신한다. |
 | WK-04 격리 완료 | WK-01이 반환한 실패를 Redis에 전송한 뒤 RP-58 → RP-63. 경쟁으로 0행이면 RP-58 재확인. |
+| TR-06 대기 해제 | 선행 작업 완료 트랜잭션에서 RP-71로 대기 작업 잠금 → 각 작업의 RP-64 → Core가 허용한 재요청만 저장 |
 | TR-08·FA-03 | 후보마다 별도 트랜잭션에서 RP-65·66·67 중 하나 → 현재 업무 상태 재검사 → RP-64 → Core의 복구 판정 → 허용된 업무 변경·이벤트 저장 |
 
 ## 실행 이력 저장소
@@ -73,7 +74,7 @@ RP-65~67은 현재 트랜잭션에서 `FOR NO KEY UPDATE`로 한 건만 잠근�
 
 1. RP-64는 이벤트 종류와 대상 PublicId로 `outbox_events`를 찾는다. `occurred_at DESC, id DESC` 순서의 첫 행을 쓴다.
 2. `JobDeliverySnapshot`에 EventId, 종류·버전·`analysisType`, 발행 상태·발행 시각·DB 조회 시각, 해당 EventId의 그룹별 실행 상태와 오류 코드를 담는다. 한 SQL 조회에서 최신 이벤트에 이력을 외부 조인한다. 실행 행이 없어도 발행 기록을 유지한다.
-3. TR-08·FA-03이 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)에 조회 결과와 유예 시간을 넘긴다. 담당 그룹 선택, `Suspected` 경보 결정, 재요청 허용 여부는 Core가 정한다.
+3. TR-06·TR-08·FA-03이 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)에 조회 결과와 유예 시간을 넘긴다. 담당 그룹 선택, `Suspected` 경보 결정, 재요청 허용 여부는 Core가 정한다.
 
 기존 `idx_outbox_recovery`와 `(source_event_id, consumer_group)` 유일 인덱스를 쓴다. EF 조회는 [공용 조회 확장](../../src/CloudSharp.Infrastructure/Persistence/DbContext/DbContextReadExtensions.cs)의 context와 token을 사용한다. 알려진 가용성 장애는 `DEPENDENCY_UNAVAILABLE`, 취소·SQL 오류는 예외로 전파한다. 조회 실패를 행 부재나 점유 경쟁으로 바꾸지 않는다.
 

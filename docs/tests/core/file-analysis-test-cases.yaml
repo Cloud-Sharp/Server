@@ -173,7 +173,7 @@ use_cases:
           - 실행의 완료 결과와 FileAnalysisCompleted는 기록하고 파일 포인터·버전·UpdatedAt을 보존한다. 태그 또는 새 THUMBNAIL 등록은 0건이다.
       - id: FA-02-15
         given: 정상 판별 뒤 반영 시점에 파일이 PURGING·PURGED이거나 Space가 DELETING·DELETED로 바뀌었다.
-        when: METADATA 결과를 기록한다.
+        when: METADATA 결과를 저장하는 트랜잭션에서 파일 항목과 Space를 잠근 뒤 최신 상태를 읽는다.
         then:
           - METADATA 실행을 COMPLETED로, 부분 결과면 PARTIAL로 기록하고 해당 분석 이벤트와 함께 커밋한다. 성공 결과의 Status는 기록한 상태다.
           - 최신 파일·Space 상태를 적용해 포인터 전진, 자동 태그, 새 THUMBNAIL 등록은 0회다.
@@ -185,7 +185,7 @@ use_cases:
           - 파일 버전·UpdatedAt 및 이전 분석의 자산을 보존한다. 자산 key와 파일 내용이 분석 이벤트 payload에 포함된 건수는 0건이다.
       - id: FA-02-17
         given: THUMBNAIL 자산을 만든 뒤 최신 파일이 PURGING·PURGED이거나 Space가 DELETING·DELETED가 된다.
-        when: 썸네일 결과를 반영하려 한다.
+        when: 썸네일 결과를 저장하는 트랜잭션에서 파일 항목과 Space를 잠근 뒤 최신 상태를 읽는다.
         then:
           - 실행을 FAILED와 ANALYSIS_TARGET_UNAVAILABLE로 FileAnalysisFailed와 함께 저장·커밋하고 포인터·파일 변경 등록은 0회다.
           - 커밋 뒤 이번 실행의 자산만 삭제 요청한다. 삭제 실패 시에도 커밋한 실행 결과는 보존한다.

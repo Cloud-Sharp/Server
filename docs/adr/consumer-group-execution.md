@@ -343,7 +343,7 @@ Core가 격리 여부와 완료 조건을 정한다. Redis 전송은 두 DB 트�
 
 ## 7. 업무 복구의 전달 상태 조회
 
-TR-08과 FA-03은 복구 대상 행을 잠근 뒤 `IJobDeliveryStatusReader`로 최신 발행·실행 기록을 읽는다. Core의 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)가 해당 기록과 유예 시간으로 `JobDeliveryState`를 정한다.
+TR-08과 FA-03은 복구 대상 행을 잠근 뒤 `IJobDeliveryStatusReader`로 최신 발행·실행 기록을 읽는다. TR-06도 선행 작업이 끝날 때 RP-71로 대기 작업을 잠근 뒤 같은 검사를 거친다. Core의 [JobDeliveryPolicy](../policies/worker-job-policies.md#업무-복구)가 해당 기록과 유예 시간으로 `JobDeliveryState`를 정한다.
 
 ```csharp
 // Core/Abstractions/Persistence/Workers

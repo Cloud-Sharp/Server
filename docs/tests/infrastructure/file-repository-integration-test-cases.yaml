@@ -282,6 +282,21 @@ contracts:
           - 첫 스냅샷에는 ACTIVE 조상과 PENDING 판정이 유지된다.
           - 재조회한 스냅샷에는 같은 커밋에서 바뀐 조상 상태와 검사 상태가 함께 담긴다.
 
+  - repository_id: RP-39
+    entrypoint: IFileAccessReader.FindByIdForUpdateAsync
+    provider: PostgreSQL
+    use_case: FA-02
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Files/IFileAccessReader.cs
+    cases:
+      - id: RP-39-DB-07
+        given: 파일 버전은 1이다. 연결 A가 항목 버전을 2로, 검사 상태를 PASSED로 바꾸고 아직 커밋하지 않았다.
+        when: 트랜잭션 밖에서 호출한 후 연결 B의 트랜잭션에서 다시 호출한다. B가 잠금을 기다리는 동안 A가 커밋한다.
+        then:
+          - 트랜잭션 밖의 호출은 InvalidOperationException을 던진다.
+          - B는 같은 스냅샷에서 버전 2와 PASSED를 읽는다.
+          - B가 커밋하기 전까지 다른 연결의 FOR NO KEY UPDATE SKIP LOCKED 조회에서 파일 항목과 Space가 모두 제외된다.
+
   - repository_id: RP-40
     entrypoint: IMalwareScanPolicyReader.ReadAsync
     provider: 시스템 설정 저장소 (미정)

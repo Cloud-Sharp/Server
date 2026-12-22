@@ -1,10 +1,14 @@
+using System.Text.Json;
+using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Domain.TrashOperations.Event;
 using CloudSharp.Core.Messaging;
+using CloudSharp.Infrastructure.Messaging.RedisStreams;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NUnit.Framework;
 
@@ -39,6 +43,58 @@ public sealed partial class ConsumerGroupTests
         Assert.That(await EventsAsync(host, "TrashOperationRequested"), Is.EqualTo(new[] { outer, inner, outer }));
         Assert.That(await QueryAsync(host, db => db.WorkerJobExecutions.OrderBy(job => job.Id).Select(job => job.ResultJson).ToListAsync()),
             Is.EqualTo(new[] { "{\"status\": \"PENDING\"}", "{\"status\": \"COMPLETED\"}", "{\"status\": \"COMPLETED\"}" }));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Worker_ShouldNotWakeAQuarantinedAncestorWhenAChildFinishes(bool published)
+    {
+        using var host = CreateWorkerHost();
+        var operations = await SeedTreeAsync(host,
+        [
+            new(1, null, "FOLDER", "TRASHING", 2), new(2, 1, "FOLDER", "TRASHING", 1),
+            new(3, 2, "FILE"), new(4, 1, "FILE"),
+        ], (TrashOperationType.Trash, 2, TrashOperationStatus.Pending), (TrashOperationType.Trash, 1, TrashOperationStatus.Pending));
+        var (inner, outer) = (operations[0], operations[1]);
+        var request = new TrashOperationRequested(outer, DateTimeOffset.UtcNow.AddSeconds(-1));
+        await PublishAsync(host, request);
+        var eventId = await QueryAsync(host, db => db.OutboxEvents.Select(e => e.EventId).SingleAsync());
+        await QueryAsync(host, db => db.Database.ExecuteSqlAsync(
+            $"UPDATE outbox_events SET event_version = 2 WHERE event_id = {eventId}"));
+        await using var scope = host.Services.CreateAsyncScope();
+        var relay = scope.ServiceProvider.GetRequiredService<IOutboxRelay>();
+        if (published)
+        {
+            // 새 버전의 발행자가 이미 전달한 경우에는 소비자가 격리한다. 미발행이면 Relay가 격리한다.
+            var message = EventCatalog.Map(request)!.Message with { EventId = eventId, EventVersion = 2 };
+            var streamId = await Redis.StreamAddAsync(Stream, EventStreamCodec.Field,
+                JsonSerializer.Serialize(message, JsonSerializerOptions.Web));
+            await QueryAsync(host, db => db.Database.ExecuteSqlAsync($"""
+                UPDATE outbox_events SET status = 'PUBLISHED', published_at = now(), stream_message_id = {streamId.ToString()}
+                WHERE event_id = {eventId}
+                """));
+            await Runner(host).ConsumeAsync(default);
+            Assert.That((await JobAsync(host, eventId))!.Status, Is.EqualTo(WorkerExecutionStatus.Dead));
+        }
+        else
+        {
+            await relay.PublishBatchAsync(default);
+            Assert.That(await QueryAsync(host, db => db.OutboxEvents.Select(e => e.Status).SingleAsync()),
+                Is.EqualTo(OutboxStatus.Dead));
+        }
+
+        await PublishAsync(host, new TrashOperationRequested(inner, DateTimeOffset.UtcNow));
+        await relay.PublishBatchAsync(default);
+        await Runner(host).ConsumeAsync(default);
+
+        var completed = await QueryAsync(host, db => db.TrashOperations.SingleAsync(row => row.PublicId == inner));
+        Assert.That(completed.Status, Is.EqualTo(TrashOperationStatus.Completed));
+        var original = await QueryAsync(host, db => db.OutboxEvents.SingleAsync(e => e.EventId == eventId));
+        Assert.That(original.Status, Is.EqualTo(published ? OutboxStatus.Published : OutboxStatus.Dead));
+        Assert.That(await Redis.StreamLengthAsync(Dlq), Is.EqualTo(published ? 1 : 0));
+        Assert.That(await EventsAsync(host, "TrashOperationRequested"), Is.EqualTo(new[] { outer, inner }));
+        var waiting = await QueryAsync(host, db => db.TrashOperations.SingleAsync(row => row.PublicId == outer));
+        Assert.That((waiting.Status, waiting.Attempt), Is.EqualTo((TrashOperationStatus.Pending, 0)));
     }
 
     [Test]

@@ -33,6 +33,7 @@ dotnet run --project src/CloudSharp.Api --no-build --no-launch-profile -- --work
 - `Workers:TrashRecovery:Interval`과 `Workers:FileAnalysis:Maintenance:Interval`은 TR-08과 FA-03의 실행 주기다. 기본값은 모두 1분(제안)이고 1ms보다 짧으면 시작을 거부한다.
 - `Workers:TrashRecovery`의 기본값은 `PendingDelay` 1분, `MaxAttempts` 5회, `InitialBackoff` 30초, `MaximumBackoff` 5분, `Jitter` 5초다.
 - `Workers:FileAnalysis:Maintenance`의 `GracePeriod`는 1분, `UnplannedFileLookback`은 24시간, `BatchSize`는 100이다. `Retry`는 초기 30초, 상한 5분, jitter 5초다. `Executors:{MalwareScan|Metadata|Thumbnail}`의 기본 `Timeout`은 2분, `MaxAttempts`는 3회, `SchemaVersion`은 1이다. 업무 그룹을 열기 전에 실제 공급자와 시간 상한, 재시도 간격을 정한다.
+- `Workers:FileAnalysis`에서 실행기별 `SchemaVersion`은 현재 1만 지원한다. `ResultWriteRetryCount`는 0 이상(기본 2), `ScanCancellationBatchSize`는 1 이상(기본 100)이어야 한다. 이 조건을 벗어나면 메시지를 읽기 전에 시작을 거부한다.
 
 ## 전환과 재시작
 
