@@ -108,4 +108,4 @@ Space creation replays the original `201` body, `Location` and `ETag`. Invite ac
        InviteIdempotency.AcceptPolicy.ResultVersion);
    ```
 
-Provision `idempotency_requests` in existing PostgreSQL databases before enabling opted-in routes. The EF Core configuration defines the schema, and the integration tests create it with `EnsureCreatedAsync` in their test database. [Table configuration](../CloudSharp.Infrastructure/Persistence/Configurations/IdempotencyRequestConfiguration.cs) · [Integration test setup](../../tests/CloudSharp.Api.IntegrationTests/README.md#테스트-기반)
+The EF Core configuration defines the `idempotency_requests` schema, and the integration tests create it with `EnsureCreatedAsync` in their test database. [Table configuration](../CloudSharp.Infrastructure/Persistence/Configurations/IdempotencyRequestConfiguration.cs) · [Integration test setup](../../tests/CloudSharp.Api.IntegrationTests/README.md#테스트-기반)

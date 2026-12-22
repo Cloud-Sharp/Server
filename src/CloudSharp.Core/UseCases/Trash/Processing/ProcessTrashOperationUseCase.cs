@@ -36,26 +36,23 @@ public sealed class ProcessTrashOperationUseCase
 
     private readonly record struct PurgeBatch(TrashOperationSnapshot Change, IReadOnlyList<File> Files);
 
-    private ITrashOperationReader OperationReader { get; } = null!;
-    private ITrashOperationWriter OperationWriter { get; } = null!;
-    private ITrashTreeReader TreeReader { get; } = null!;
-    private IFolderReader FolderReader { get; } = null!;
-    private IFileReader FileReader { get; } = null!;
-    private IFolderWriter FolderWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private ITrashFileStorageDeleter StorageDeleter { get; } = null!;
-    private ISpaceRepository SpaceRepository { get; } = null!;
-    private IEventCollector Collector { get; } = null!;
-    private IShareLinkRevoker ShareLinkRevoker { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private TimeSpan LeaseDuration { get; }
-    private int MaxAttempts { get; }
+    private ITrashOperationReader OperationReader { get; }
+    private ITrashOperationWriter OperationWriter { get; }
+    private ITrashTreeReader TreeReader { get; }
+    private IFolderReader FolderReader { get; }
+    private IFileReader FileReader { get; }
+    private IFolderWriter FolderWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private ITrashFileStorageDeleter StorageDeleter { get; }
+    private ISpaceRepository SpaceRepository { get; }
+    private IEventCollector Collector { get; }
+    private IShareLinkRevoker ShareLinkRevoker { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private TrashProcessingSettings Settings { get; }
 
-    public ProcessTrashOperationUseCase() { }
-
-    internal ProcessTrashOperationUseCase(
+    public ProcessTrashOperationUseCase(
         ITrashOperationReader operationReader,
         ITrashOperationWriter operationWriter,
         ITrashTreeReader treeReader,
@@ -69,11 +66,10 @@ public sealed class ProcessTrashOperationUseCase
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
-        TimeSpan leaseDuration,
-        int maxAttempts,
+        TrashProcessingSettings settings,
         IShareLinkRevoker shareLinkRevoker)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(settings.MaxAttempts, 1);
 
         OperationReader = operationReader;
         OperationWriter = operationWriter;
@@ -89,8 +85,7 @@ public sealed class ProcessTrashOperationUseCase
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
-        LeaseDuration = leaseDuration;
-        MaxAttempts = maxAttempts;
+        Settings = settings;
     }
 
     public async Task<Result<ProcessTrashOperationResultDto>> ExecuteAsync(
@@ -103,14 +98,6 @@ public sealed class ProcessTrashOperationUseCase
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<ProcessTrashOperationResultDto>();
-        }
-
-        if (OperationReader is null || OperationWriter is null || TreeReader is null || FolderReader is null
-            || FileReader is null || FolderWriter is null || FileWriter is null || StorageDeleter is null
-            || SpaceRepository is null || Collector is null || ShareLinkRevoker is null || UnitOfWork is null
-            || TransactionExecutor is null || Clock is null)
-        {
-            return Result.Fail<ProcessTrashOperationResultDto>(CommonError.DependencyUnavailable());
         }
 
         var readResult = await OperationReader.ReadAsync(command.OperationPublicId, cancellationToken);
@@ -199,7 +186,7 @@ public sealed class ProcessTrashOperationUseCase
 
         var now = Clock!.UtcNow;
         var domain = observed.ToDomain();
-        if (domain.Start(workerId, now + LeaseDuration, now).IsFailed)
+        if (domain.Start(workerId, now + Settings.LeaseDuration, now).IsFailed)
         {
             return Result.Ok<TrashOperationSnapshot?>(null);
         }
@@ -695,7 +682,7 @@ public sealed class ProcessTrashOperationUseCase
         string failureCode,
         CancellationToken cancellationToken)
     {
-        var recorded = claimed.Attempt >= MaxAttempts ? ErrorCodes.Trash.RetryExhausted : failureCode;
+        var recorded = claimed.Attempt >= Settings.MaxAttempts ? ErrorCodes.Trash.RetryExhausted : failureCode;
         var result = await TransactionExecutor!.ExecuteAsync(
             ct => FailInTransactionAsync(claimed, recorded, failureCode, ct),
             cancellationToken: cancellationToken);
@@ -766,7 +753,7 @@ public sealed class ProcessTrashOperationUseCase
         CancellationToken cancellationToken)
     {
         var domain = current.ToDomain();
-        if (domain.Advance(current.WorkerId!, cursor, processedCount, now + LeaseDuration, now).IsFailed)
+        if (domain.Advance(current.WorkerId!, cursor, processedCount, now + Settings.LeaseDuration, now).IsFailed)
         {
             return Result.Fail<TrashOperationSnapshot>(TrashUseCaseSupport.LeaseLost);
         }

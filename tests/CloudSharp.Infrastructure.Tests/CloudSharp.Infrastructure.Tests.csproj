@@ -18,8 +18,4 @@
     <ProjectReference Include="..\CloudSharp.Core.Tests\CloudSharp.Core.Tests.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Include="../../ops/migrations/add_event_consumers.sql" Link="add_event_consumers.sql" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
 </Project>

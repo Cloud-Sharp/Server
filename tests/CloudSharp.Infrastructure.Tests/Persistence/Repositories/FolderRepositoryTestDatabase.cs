@@ -496,9 +496,16 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFileTagWriter FileTagWriter => scope.ServiceProvider.GetRequiredService<IFileTagWriter>();
     public IFileAnalysisAutoTagReader AutoTagReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisAutoTagReader>();
     public IFileAnalysisWriter AnalysisWriter => scope.ServiceProvider.GetRequiredService<IFileAnalysisWriter>();
+    public IFileAnalysisReader AnalysisReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisReader>();
+    public IFileAnalysisMaintenanceReader AnalysisMaintenance =>
+        scope.ServiceProvider.GetRequiredService<IFileAnalysisMaintenanceReader>();
+    public IFileAnalysisResultPointerWriter ResultPointers =>
+        scope.ServiceProvider.GetRequiredService<IFileAnalysisResultPointerWriter>();
     public IShareLinkWriter ShareLinks => scope.ServiceProvider.GetRequiredService<IShareLinkWriter>();
     public IShareLinkRevoker Revoker => scope.ServiceProvider.GetRequiredService<IShareLinkRevoker>();
     public ITrashOperationWriter Trash => scope.ServiceProvider.GetRequiredService<ITrashOperationWriter>();
+    public ITrashOperationReader TrashReader => scope.ServiceProvider.GetRequiredService<ITrashOperationReader>();
+    public ITrashTreeReader TrashTree => scope.ServiceProvider.GetRequiredService<ITrashTreeReader>();
     public IUnitOfWork UnitOfWork => scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
     public ITransactionExecutor Executor => scope.ServiceProvider.GetRequiredService<ITransactionExecutor>();
 

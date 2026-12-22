@@ -11,15 +11,18 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | `Users/`, `Spaces/`, `Memberships/`, `Invites/`, `Mounts/` | Implemented and registered in `AddPostgreSqlPersistence` |
 | `Contents/` | `ContentTreeLock`, `ContentNameConflictReader`, and RP-45–47 readers implemented and registered; the rest are skeletons |
 | `Folders/` | Implemented and registered in `AddPostgreSqlPersistence` |
-| `FileAnalyses/` | `FileAnalysisAutoTagReader` (RP-57) is implemented and registered |
+| `FileAnalyses/` | Implemented and registered: `FileAnalysisReader` (including RP-66–67), `FileAnalysisWriter`, `FileAnalysisAutoTagReader` (RP-57), and `FileAnalysisResultPointerWriter` (RP-68) |
 | `Tags/` | RP-48–57 readers and writers are implemented and registered |
 | `Files/` | RP-36–44 are implemented and registered; RP-38 projects Tags, with FileAnalysis projection deferred |
-| `ShareLinks/`, `Trash/` | Skeletons |
+| `ShareLinks/` | `ShareLinkWriter` and `ShareLinkRevoker` are implemented and registered; the rest are skeletons |
+| `Trash/` | `TrashOperationWriter`, `TrashMaintenanceReader` (RP-65), and `TrashTreeReader` (RP-72) are implemented and registered. `TrashOperationReader` is registered with RP-69–71 only; its other methods still throw. The rest are skeletons |
 | `Workers/` | `JobExecutionRepository` (RP-58–63) is implemented and registered; its PostgreSQL contract tests run in the normal suite |
 
 ## Skeletons
 
 A skeleton implements its port, and every method throws `NotImplementedException`. Skeletons are not registered in DI. While a port is unregistered, the use cases that need it are built through their parameterless constructor and return `DEPENDENCY_UNAVAILABLE`; registering a skeleton would replace that result with an exception.
+
+`TrashOperationReader` is the exception: TR-06 needs RP-69–71, so it is registered while its TR-02–05, TR-10, and TR-11 methods still throw. Those use cases keep their port constructors `internal`, so DI still uses the parameterless one. Implement the remaining methods before making those constructors public.
 
 To implement one, inject `AppDbContext` (or `DapperDbSession` for Dapper commands), replace the method bodies, register the class as scoped for its port in `PersistenceServiceCollectionExtensions`, and add PostgreSQL integration tests.
 

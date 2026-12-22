@@ -2,7 +2,7 @@
 
 CloudSharp Production v1에서 파일·폴더를 휴지통으로 옮기고, 복원하고, 영구 삭제하는 TrashOperation 유즈케이스를 다룬다. 휴지통 목록, 작업 요청과 조회, 작업을 처리하는 Worker, 보존 기간이 지난 항목의 자동 영구 삭제와 메타데이터 정리가 대상이다. 휴지통에 들어간 항목의 상세·목록·검색·원문 접근 규칙은 [Folder](folder-use-cases.md)·[File](file-use-cases.md)·[Content](content-use-cases.md) 유즈케이스가 맡고, 이 문서는 그 상태를 바꾸는 쪽을 다룬다. [TrashOperation 도메인 설계](../../.llm/domains/trash-operation.md) · [휴지통 파이프라인](../../.llm/pipeline/trash.md) · [휴지통 API 설계](../../.llm/api/trash-tags.md#1-endpoint-목록) · [콘텐츠 테이블](../../.llm/database/content.md#trash_operations) · [권한 계약](../../contracts/permissions/README.md#휴지통태그공유-endpoint) · [휴지통 행위 코드](../../src/CloudSharp.Core/Domain/DirectoryEntries/DirectoryEntry.cs)
 
-Core의 `TrashOperation`과 요청·처리·복구 유즈케이스, [PostgreSQL 쓰기 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)와 [Outbox 적재](../events/trash-operation-events.md#저장-경로)를 구현했다. 조회 포트, endpoint와 소비 Worker의 연결이 남아 있다. Folder·File 유즈케이스가 이 문서로 넘긴 결정(요청의 잠금 방식, 복원 중간 상태, 복원 깊이 초과 오류, 휴지통 API의 Mount 권한, `TRASH_OPERATION_CONFLICT` 조건)과 [휴지통 파이프라인의 미결 항목](../../.llm/pipeline/trash.md#9-미결-항목)을 여기서 정한다. `.llm` 설계에 없거나 설계와 다르게 정한 동작은 [휴지통 기본값](#휴지통-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 기본값은 모두 확정했고 `.llm` 설계와 Folder·File·Content 유즈케이스에 반영했다. [선행 변경](#선행-변경)에 관련 구현 범위를 정리했다.
+Core의 `TrashOperation`과 요청·처리·복구 유즈케이스, [PostgreSQL 쓰기 저장소](../../src/CloudSharp.Infrastructure/Persistence/Repositories/Trash/TrashOperationWriter.cs)와 [Outbox 적재](../events/trash-operation-events.md#저장-경로)를 구현했다. [`trash` 그룹의 처리기](worker-job-use-cases.md#업무별-호출)가 TR-06을, 주기 Worker가 TR-08을 부르며, 저장소 삭제 어댑터가 등록되면 [그룹이 열린다](../adr/consumer-group-execution.md#활성화-조건). 나머지 유즈케이스의 조회 포트와 endpoint가 남아 있다. Folder·File 유즈케이스가 이 문서로 넘긴 결정(요청의 잠금 방식, 복원 중간 상태, 복원 깊이 초과 오류, 휴지통 API의 Mount 권한, `TRASH_OPERATION_CONFLICT` 조건)과 [휴지통 파이프라인의 미결 항목](../../.llm/pipeline/trash.md#9-미결-항목)을 여기서 정한다. `.llm` 설계에 없거나 설계와 다르게 정한 동작은 [휴지통 기본값](#휴지통-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 기본값은 모두 확정했고 `.llm` 설계와 Folder·File·Content 유즈케이스에 반영했다. [선행 변경](#선행-변경)에 관련 구현 범위를 정리했다.
 
 ## 공통 규칙
 
@@ -159,7 +159,7 @@ stateDiagram-v2
 5. **batch.** 하위 항목을 batch로 읽어 도메인 행위로 바꾸고, 같은 트랜잭션에서 작업의 cursor·`processedCount`·lease를 갱신한다.
    - 작업 행은 lease 소유자와 상태를 조건으로 갱신한다. lease를 잃었으면 batch를 롤백하고 멈추며, 다른 Worker가 같은 작업을 이어서 처리한다.
    - 항목은 관찰한 버전으로 저장한다. 검사 판정(FL-04)·자동 태그(TG-08)·격리 해제(FL-07)처럼 휴지통 파일에도 허용된 쓰기와 버전이 충돌하면 그 batch만 다시 읽어 처리한다.
-   - 이미 목표 상태인 항목은 건너뛴다. 처리 대상이 상태와 작업 참조로 정해지므로, cursor를 잃거나 Worker가 중간에 멈춰도 다시 읽으면 같은 결과가 된다. cursor에는 다시 시작할 탐색 위치(예: 깊이 우선 탐색의 폴더별 마지막 처리 ID)를 담으며, 형식은 Repository 설계에서 정한다.
+   - 이미 목표 상태인 항목은 건너뛴다. 처리 대상이 상태와 작업 참조로 정해지므로, cursor를 잃거나 Worker가 중간에 멈춰도 다시 읽으면 같은 결과가 된다. 그래서 [RP-72](../repositories/trash-repositories.md#남은-항목)는 cursor를 쓰지 않고 batch마다 남은 항목을 다시 찾는다(제안).
    - batch와 조회는 Mount 행을 잠그지 않는다. 루트의 중간 상태가 하위의 사용자 쓰기와 새 작업을 막고, 2단계의 대기가 앞선 작업과 겹치지 않게 한다(기본값 2). 조상 폴더의 이름 변경·이동은 허용되며, 트리가 함께 움직이므로 처리에 영향이 없다.
 6. **완료.** 하위 처리가 끝나면 한 트랜잭션에서 루트를 최종 상태로 바꾸고, 작업을 `Complete`하고, 완료 이벤트를 기록한다. 루트를 마지막에 바꿔야 처리하는 동안 트리가 막힌다.
 7. **실패.** 휴지통 작업의 실패는 별도 트랜잭션에서 `Fail(오류 코드)`로 기록하고 TR-08이 재시도한다. 실패를 기록하면 유즈케이스는 성공으로 끝나므로 Worker가 ACK한다. 결과에 작업 상태와 이번 처리의 원래 원인을 담는다. 시도 수가 최대 시도 수(Worker 설정)에 이른 처리가 실패하면 `TRASH_RETRY_EXHAUSTED`를 남기고, Worker 호스트가 결과의 원래 원인을 Error 수준의 구조화 로그와 지표로 남겨 경보에 걸리게 한다(기본값 17). 루트는 중간 상태에 남아 트리를 계속 막으며, 관리자가 원인을 고친 뒤 TR-11로 다시 시작한다.
@@ -290,7 +290,7 @@ TR-08은 작업 행을 잠그고 현재 작업과 `trash` 그룹의 [전달 상�
 - `TrashOperationDto`는 TR-05 응답 필드를, `TrashItemDto`는 TR-01 항목 필드를 담는다. `Ancestors`는 Folder 상세와 같은 `ContentAncestorDto` 목록이다. API는 `operationType` 값에 따라 세 요청 유즈케이스 중 하나를 부른다.
 - TR-01~05와 TR-10·11은 `UseCases/Trash` 아래에 두고 `AddTrashServices`에서 `AddLoggedUseCase`로 등록한다. `Admin`은 File 유즈케이스에서 정한 관리자 context다. TR-06~09는 Worker 호스트의 handler가 부르는 유즈케이스로 두고 API DI에 등록하지 않는다. `.llm`의 `ITrashUseCases` 묶음 인터페이스 대신 유즈케이스별 `IUseCase<TInput, TOutput>` 계약을 따른다.
 - `TrashOperation` 도메인은 `.llm` 설계의 `Start`·`Advance`·`Complete`·`Fail`·`Retry`를 둔다. `Start`는 `PENDING`이나 lease가 끝난 `PROCESSING`에서만 허용하고 시도 수를 올린다. `Advance`는 `PROCESSING`에서 cursor와 처리 수를 갱신하며 처리 수는 줄지 않는다. `Complete`는 `lastErrorCode`를 지운다(기본값 10).
-- TR-06은 lease 길이와 최대 시도 수(Worker 설정)를 받고, 결과로 작업 상태, `lastErrorCode`, 이번 처리의 실패 원인을 돌려준다.
+- TR-06은 lease 길이와 최대 시도 수를 `TrashProcessingSettings`로 받고, 결과로 작업 상태, `lastErrorCode`, 이번 처리의 실패 원인을 돌려준다.
 
 포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다. 잠금과 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
 
@@ -358,7 +358,7 @@ TR-08은 작업 행을 잠그고 현재 작업과 `trash` 그룹의 [전달 상�
 
 ## 추가로 정할 항목
 
-- **Worker 설정.** 최대 시도 수, 재시도 간격, batch 크기, lease 길이, TR-07·TR-08·TR-09의 실행 주기와 "오래 `PENDING`"의 기준을 Worker 설계에서 정한다. 큰 트리의 처리 시간은 P2-09 시험으로 잰다.
+- **Worker 설정.** 최대 시도 수, 재시도 간격, batch 크기, lease 길이, TR-07·TR-08·TR-09의 실행 주기와 "오래 `PENDING`"의 기준을 Worker 설계에서 정한다. 큰 트리의 처리 시간은 P2-09 시험으로 잰다. lease 길이는 `trash` 그룹의 lease로 정했다. 나머지는 지금 코드의 [기본값](../../src/CloudSharp.Api/Workers/README.md#설정)이 있고, batch 크기 100과 TR-08 주기 1분은 제안이다. TR-07·TR-09의 주기는 아직 없다.
 - **Space 삭제와의 순서.** 진행 중인 작업과 Space 삭제 정리의 순서, 삭제 중인 Space의 작업 상태를 Space 삭제 완료 설계에서 정한다.
 
 ## 검증 기준

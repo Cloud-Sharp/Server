@@ -21,28 +21,26 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.Execution;
 
 public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCommand, ExecuteFileAnalysisResultDto>
 {
-    private IFileAnalysisReader AnalysisReader { get; } = null!;
-    private IFileAccessReader FileAccessReader { get; } = null!;
-    private IFileAnalysisWriter AnalysisWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private IFileAnalysisResultPointerWriter ResultPointerWriter { get; } = null!;
-    private IFileAnalysisAutoTagReader AutoTagReader { get; } = null!;
-    private ITagWriter TagWriter { get; } = null!;
-    private IFileTagReader FileTagReader { get; } = null!;
-    private IFileTagWriter FileTagWriter { get; } = null!;
-    private IMalwareScanner MalwareScanner { get; } = null!;
-    private IMetadataExtractor MetadataExtractor { get; } = null!;
-    private IThumbnailGenerator ThumbnailGenerator { get; } = null!;
-    private IFileAnalysisPreviewKindSelector PreviewKindSelector { get; } = null!;
-    private IFileAnalysisAutoTagColorSelector AutoTagColorSelector { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private FileAnalysisWorkerSettings Settings { get; } = null!;
+    private IFileAnalysisReader AnalysisReader { get; }
+    private IFileAccessReader FileAccessReader { get; }
+    private IFileAnalysisWriter AnalysisWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private IFileAnalysisResultPointerWriter ResultPointerWriter { get; }
+    private IFileAnalysisAutoTagReader AutoTagReader { get; }
+    private ITagWriter TagWriter { get; }
+    private IFileTagReader FileTagReader { get; }
+    private IFileTagWriter FileTagWriter { get; }
+    private IMalwareScanner MalwareScanner { get; }
+    private IMetadataExtractor MetadataExtractor { get; }
+    private IThumbnailGenerator ThumbnailGenerator { get; }
+    private IFileAnalysisPreviewKindSelector PreviewKindSelector { get; }
+    private IFileAnalysisAutoTagColorSelector AutoTagColorSelector { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private FileAnalysisWorkerSettings Settings { get; }
 
-    public ExecuteFileAnalysisUseCase() { }
-
-    internal ExecuteFileAnalysisUseCase(
+    public ExecuteFileAnalysisUseCase(
         IFileAnalysisReader analysisReader,
         IFileAccessReader fileAccessReader,
         IFileAnalysisWriter analysisWriter,
@@ -94,16 +92,6 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             return validation.ToFailureResult<ExecuteFileAnalysisResultDto>();
         }
 
-        if (AnalysisReader is null || FileAccessReader is null || AnalysisWriter is null || FileWriter is null
-            || ResultPointerWriter is null || AutoTagReader is null || TagWriter is null || FileTagReader is null
-            || FileTagWriter is null
-            || MalwareScanner is null || MetadataExtractor is null
-            || ThumbnailGenerator is null || PreviewKindSelector is null || AutoTagColorSelector is null
-            || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
-        {
-            return Result.Fail<ExecuteFileAnalysisResultDto>(CommonError.DependencyUnavailable());
-        }
-
         var read = await AnalysisReader.ReadAsync(command.AnalysisPublicId, cancellationToken);
         if (read.IsFailed)
         {
@@ -113,6 +101,13 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         if (read.Value?.Analysis is not { } observed)
         {
             return Result.Ok(new ExecuteFileAnalysisResultDto(null, null, false, null));
+        }
+
+        // 잘못 배정된 메시지가 다른 유형의 실행기를 부르지 않도록 점유와 종료 상태보다 먼저 확인한다.
+        if (observed.AnalysisType != command.AnalysisType)
+        {
+            return Result.Fail<ExecuteFileAnalysisResultDto>(new JobError(
+                ErrorCodes.Job.SchemaUnsupported, "The message analysis type does not match the stored execution."));
         }
 
         if (observed.Status is FileAnalysisStatus.Completed or FileAnalysisStatus.Partial or FileAnalysisStatus.Failed

@@ -47,9 +47,14 @@ internal sealed class ListingIndexesScenario : SqlBenchScenario
             .ExpectIndex("idx_tags_space_status_created")
             .ExpectMaxSharedBuffers(32);
 
-        builder.Variant("without-listing-indexes", "Drop both listing indexes and restore them with the upgrade script",
+        builder.Variant("without-listing-indexes", "Drop both listing indexes, then create them again",
             apply: "DROP INDEX idx_entries_mount_parent_updated, idx_tags_space_status_created;",
-            revert: File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scenarios/ListingIndexes/add_listing_indexes.sql")));
+            revert: """
+                CREATE INDEX idx_entries_mount_parent_updated
+                    ON directory_entries (mount_id, parent_folder_id, entry_type, updated_at, public_id)
+                    WHERE lifecycle_status IN ('ACTIVE', 'TRASHING', 'RESTORING');
+                CREATE INDEX idx_tags_space_status_created ON tags (space_id, status, created_at, public_id);
+                """);
     }
 
     // 유형마다 최대 한 페이지를 읽은 뒤 폴더를 먼저 배치한다. enum 순서에 의존하지 않는다.

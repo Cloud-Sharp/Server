@@ -400,6 +400,14 @@ public static class EventCatalog
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
 
+    internal static FileAnalysisType? ParseAnalysisType(string? name) => name switch
+    {
+        "MALWARE_SCAN" => FileAnalysisType.MalwareScan,
+        "METADATA" => FileAnalysisType.Metadata,
+        "THUMBNAIL" => FileAnalysisType.Thumbnail,
+        _ => null,
+    };
+
     private static string RevocationName(ShareLinkRevocationReason reason) => reason switch
     {
         ShareLinkRevocationReason.Direct => "DIRECT",

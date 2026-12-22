@@ -31,12 +31,6 @@ contracts:
         when: ITransactionExecutor의 두 오버로드에서 각각 재시도한다.
         then:
           - 재시도에서 만든 이벤트만 남는다. 내부 전용 이벤트는 없다.
-      - id: OB-DB-06
-        given: EF로 만든 스키마와 선행 테이블을 참조할 수 있는 업그레이드용 스키마가 있다.
-        when: add_outbox.sql과 add_share_links_and_trash_operations.sql을 순서대로 적용한다.
-        then:
-          - outbox_events, share_links, trash_operations의 열, 기본값, 제약과 인덱스가 일치한다.
-          - directory_entries의 작업 참조 외래 키와 인덱스가 일치한다.
       - id: OB-DB-07
         given: 현재 트랜잭션이 없다.
         when: 공유 링크·휴지통·파일 분석 등록과 영구 삭제에 따른 공유 링크 폐기를 요청한다.

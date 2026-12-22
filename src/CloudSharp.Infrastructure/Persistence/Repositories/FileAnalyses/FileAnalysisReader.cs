@@ -67,10 +67,11 @@ internal sealed class FileAnalysisReader(AppDbContext db) : IFileAnalysisReader,
         db.RequireTransaction(cancellationToken);
         return db.ExecuteReadAsync<AppDbContext, Guid?>(async (context, ct) =>
         {
+            // 파일을 바꾸는 저장과 같은 순서(directory_entries, files)로 잠근다.
             // 잠금을 기다리는 동안 커밋된 분석은 아래 별도 문장의 새 스냅샷에서 확인한다.
             var locked = await context.Database.SqlQuery<long>($"""
                 SELECT f.id AS "Value" FROM files f JOIN directory_entries e ON e.id = f.id
-                WHERE e.public_id = {filePublicId} FOR NO KEY UPDATE OF f, e
+                WHERE e.public_id = {filePublicId} FOR NO KEY UPDATE OF e, f
                 """).ToListAsync(ct);
             if (locked.Count == 0) return null;
             return await Unplanned(context).Where(e => e.PublicId == filePublicId)

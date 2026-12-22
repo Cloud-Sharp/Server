@@ -41,11 +41,48 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         harness.AssertNoDependencyCalls();
     }
 
+    [TestCase(0, TestName = "FA-02-01 ExecuteAsync_ShouldRejectUndefinedAnalysisType_0")]
+    [TestCase(4, TestName = "FA-02-01 ExecuteAsync_ShouldRejectUndefinedAnalysisType_4")]
+    public async Task ExecuteAsync_ShouldRejectUndefinedAnalysisType(int analysisType)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var command = new ExecuteFileAnalysisCommand(
+            PublicId(600_999), FileAnalysisTestData.JobId, (FileAnalysisType)analysisType);
+
+        var result = await harness.Execute.ExecuteAsync(command);
+
+        FileAnalysisTestData.Failure(
+            result, ErrorCodes.Job.SchemaUnsupported, nameof(ExecuteFileAnalysisCommand.AnalysisType));
+        harness.AssertNoDependencyCalls();
+    }
+
+    [TestCase(FileAnalysisStatus.Pending, TestName = "FA-02-38 ExecuteAsync_ShouldRejectMismatchedTypeOfPendingAnalysis")]
+    [TestCase(FileAnalysisStatus.Processing, TestName = "FA-02-38 ExecuteAsync_ShouldRejectMismatchedTypeOfOwnedAnalysis")]
+    [TestCase(FileAnalysisStatus.Completed, TestName = "FA-02-38 ExecuteAsync_ShouldRejectMismatchedTypeOfFinishedAnalysis")]
+    public async Task ExecuteAsync_ShouldRejectMismatchedAnalysisTypeWithoutClaimingOrProcessing(FileAnalysisStatus status)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var analysis = FileAnalysisTestData.Analysis(
+            file: file, type: FileAnalysisType.MalwareScan, status: status, jobId: FileAnalysisTestData.JobId);
+        harness.Seed(analysis, file);
+
+        var result = await harness.Execute.ExecuteAsync(
+            Command(analysis) with { AnalysisType = FileAnalysisType.Metadata });
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Job.SchemaUnsupported);
+        Assert.That(harness.Calls, Has.Count.EqualTo(1), "Only the stored execution is read.");
+        AssertProcessingCalls(harness, 0);
+        harness.AssertNoWrites();
+        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+    }
+
     [TestCase(TestName = "FA-02-02 ExecuteAsync_ShouldReturnEmptyResultForMissingAnalysis")]
     public async Task ExecuteAsync_ShouldReturnEmptyResultForMissingAnalysis()
     {
         var harness = new FileAnalysisTestHarness();
-        var command = new ExecuteFileAnalysisCommand(PublicId(600_999), FileAnalysisTestData.JobId);
+        var command = new ExecuteFileAnalysisCommand(
+            PublicId(600_999), FileAnalysisTestData.JobId, FileAnalysisType.Metadata);
 
         var result = await harness.Execute.ExecuteAsync(command);
 
@@ -1467,7 +1504,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
             schemaVersion: analysis.SchemaVersion, provider: analysis.Provider, modelVersion: analysis.ModelVersion);
 
     private static ExecuteFileAnalysisCommand Command(FileAnalysis analysis) =>
-        new(analysis.PublicId, FileAnalysisTestData.JobId);
+        new(analysis.PublicId, FileAnalysisTestData.JobId, analysis.AnalysisType);
 
     private static void SeedThumbnailPrerequisite(FileAnalysisTestHarness harness, ContentFile file)
     {
@@ -1487,10 +1524,12 @@ public sealed class ExecuteFileAnalysisUseCaseTests
     {
         foreach (var (id, index) in FileAnalysisTestData.InvalidPublicIds().Select((id, index) => (id, index)))
         {
-            yield return new TestCaseData(new ExecuteFileAnalysisCommand(id, FileAnalysisTestData.JobId),
+            yield return new TestCaseData(
+                    new ExecuteFileAnalysisCommand(id, FileAnalysisTestData.JobId, FileAnalysisType.Metadata),
                     nameof(ExecuteFileAnalysisCommand.AnalysisPublicId))
                 .SetName($"FA-02-01 ExecuteAsync_ShouldReturnContentInvalidReferenceForAnalysisPublicId_{index + 1}");
-            yield return new TestCaseData(new ExecuteFileAnalysisCommand(PublicId(600_501), id),
+            yield return new TestCaseData(
+                    new ExecuteFileAnalysisCommand(PublicId(600_501), id, FileAnalysisType.Metadata),
                     nameof(ExecuteFileAnalysisCommand.JobId))
                 .SetName($"FA-02-01 ExecuteAsync_ShouldReturnContentInvalidReferenceForJobId_{index + 1}");
         }

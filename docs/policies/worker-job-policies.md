@@ -58,6 +58,7 @@
 | `Succeeded` | `SUCCEEDED` 커밋 후 ACK. 업무 경보가 있으면 확정 뒤에만 보낸다. non-null `ResultJson`이 `JobValidation.IsResultSummary`를 통과하지 못하면 성공이 아니라 `JOB_PROCESSING_FAILED`로 격리한다. |
 | `Result.Fail`의 어느 오류에든 `DEPENDENCY_UNAVAILABLE`이 있음, 또는 `Failed(DEPENDENCY_UNAVAILABLE)` | 일시 장애. 앞선 영구 업무 오류보다 우선하며 실패를 확정하지 않고 해당 그룹이 대기 후 재시도한다. |
 | DB·Redis 가용성 장애, 시간 초과, 종료에 따른 취소 | 일시 장애. ACK·DLQ 없이 대기한다. 알려진 가용성 예외는 Infrastructure에서 판별해 `DEPENDENCY_UNAVAILABLE` 결과로 변환하며 Core는 공급자 예외를 참조하거나 재판별하지 않는다. |
+| 처리기 밖으로 나온 PostgreSQL 교착(`40P01`)·직렬화 실패(`40001`) | 일시 장애로 본다(제안). 롤백되어 남은 변경이 없으므로 같은 Job을 다시 처리해도 안전하다. 위와 같이 Infrastructure에서 변환한다. |
 | 점유 방식의 `Deferred` | 처리기가 업무를 미뤘다. 갱신을 멈추고 이 항목만 보류한다. |
 | 알림의 `Deferred`, 비어 있는 성공 결과, 분류되지 않은 처리기 예외 | `JOB_PROCESSING_FAILED`로 격리한다. |
 | 나머지 `Result.Fail`·`Failed(code)` | 아래 기준으로 오류 코드를 골라 격리한다. |
@@ -75,17 +76,18 @@
 |---|---|
 | WK-02 수신자 없음 또는 알림 등록 성공 | `Succeeded` |
 | TR-06 `COMPLETED`, 선행 작업 대기 `PENDING` | `Succeeded`. 대기 해제 시 새 요청이 온다. |
-| TR-06 `FAILED` 저장 | `Succeeded`. 이번 호출에 `FailureCode`가 있으면 원인을 남긴다. `TRASH_RETRY_EXHAUSTED`는 Error, 나머지는 Warning으로 제안한다. |
+| TR-06 `FAILED` 저장 | `Succeeded`. 이번 호출에 `FailureCode`가 있으면 원인을 남긴다. `TRASH_RETRY_EXHAUSTED`는 Error, 나머지는 Warning이다(제안). |
 | TR-06 `PROCESSING` | `Deferred`. 이전 도메인 점유가 남아 있거나 처리 중 점유를 잃었다. |
 | TR-06 `RESOURCE_NOT_FOUND` | 정합성 오류로 확정 실패 |
 | FA-01 계획 완료, 대상 없음, 이미 계획됨 | `Succeeded` |
+| FA-01 `ANALYSIS_INVALID_STATE`, `PRECONDITION_FAILED` | 저장이 다른 계획이나 파일 변경과 겹쳤다. 같은 호출에서 한 번 더 부르고, 또 실패하면 확정 실패 |
 | FA-02 대상 없음·이미 종료·다른 JobId가 처리 중·완료·부분 완료 | `Succeeded` |
 | FA-02 `FAILED` 저장 | `Succeeded`. 이번 호출의 `OriginalErrorCode`가 있을 때만 아래 경보 기준을 적용한다. |
 | FA-02 저장 유형 불일치, 결과 반영 경합 재시도 소진 | 각각 `JOB_SCHEMA_UNSUPPORTED`, `PRECONDITION_FAILED`로 확정 실패 |
 | FA-04 중지 완료 | `Succeeded` |
-| FA-04 `ANALYSIS_INVALID_STATE` | [스캔 중지 규칙](../use-cases/file-analysis-use-cases.md#스캔-중지-처리-fa-04)에 따라 일시적인 시계 오차가 확인되면 `Deferred`, 입력 오류면 확정 실패 |
+| FA-04 `ANALYSIS_INVALID_STATE` | [스캔 중지 규칙](../use-cases/file-analysis-use-cases.md#스캔-중지-처리-fa-04)에 따라 끈 시각과 Worker 시각의 차이가 5분 이하(제안)면 `Deferred`, 넘으면 입력 오류로 보고 확정 실패 |
 
-FA-02의 [업무 실패 경보](../use-cases/file-analysis-use-cases.md#실패와-재시도)는 재시도 예약 시 Warning을 제안한다. 제공자 실패·시간 초과로 재시도가 소진되면 `ANALYSIS_RETRY_EXHAUSTED`와 원인을 Error로 남긴다. schema 오류·원본 누락은 Error, 미지원은 Information, 대상 사용 불가·스캔 중지는 별도 경보가 없다.
+FA-02의 [업무 실패 경보](../use-cases/file-analysis-use-cases.md#실패와-재시도)는 재시도 예약 시 Warning이다(제안). 제공자 실패·시간 초과로 재시도가 소진되면 `ANALYSIS_RETRY_EXHAUSTED`와 원인을 Error로 남긴다. schema 오류·원본 누락은 Error, 미지원은 Information, 대상 사용 불가·스캔 중지는 별도 경보가 없다.
 
 ## 업무 복구
 

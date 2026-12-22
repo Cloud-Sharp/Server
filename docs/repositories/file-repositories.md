@@ -2,7 +2,7 @@
 
 File 유즈케이스(FL-01~08)에 필요한 PostgreSQL 저장소 계약이다. 파일 조회와 변경 등록, 분석·태그 일괄 조회, 접근 판정 조회, 스캔 설정 조회, Worker·관리자용 파일 조회를 다룬다. Content·Share·Tag·Trash 유즈케이스도 이 문서의 포트를 같은 계약으로 쓰며, 유즈케이스별 호출 경로는 [저장소 계약](#저장소-계약) 표에 있다. 잠금·폴더 조회·조상 사슬·이름 확인(RP-29~31·34)은 [Folder Repository](folder-repositories.md#저장소-계약)의 포트를 그대로 쓴다. [File 유즈케이스](../use-cases/file-use-cases.md#core-구현-계약) · [콘텐츠 테이블](../../.llm/database/content.md#files) · [공통 Repository 계약](persistence-repositories.md#공통-계약)
 
-RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Share·Tag·Trash 유즈케이스는 RP-36~40을 이미 쓰며, FL-04~08이 쓸 RP-41~44도 PostgreSQL 조회로 구현했다. RP-38은 삭제되지 않은 연결의 `ACTIVE` Tag를 한 번에 읽는 Tag projection을 구현했고, 분석 projection은 후속 작업이다. RP-40은 `MalwareScanPolicy.Default`를 반환하며 시스템 설정 저장소·TTL은 후속 작업이다. 착수 조건과 순서는 후속 유즈케이스의 [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)와 [바이러스 스캔 설정](../decisions/follow-up-use-cases.md#바이러스-스캔-설정)에 있다. `files`·`file_analyses`의 EF 모델과 native enum, 두 `latest_*_analysis_id`의 같은 파일 복합 외래 키를 등록했다. 기존 DB에 적용할 migration은 후속 작업이다. [FileEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/FileEntity.cs) · [FileConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileConfiguration.cs) · [FileAnalysisConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileAnalysisConfiguration.cs)
+RP-36~44와 RP-68은 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Share·Tag·Trash 유즈케이스는 RP-36~40을 이미 쓰며, FL-04~08이 쓸 RP-41~44도 PostgreSQL 조회로 구현했다. RP-38은 삭제되지 않은 연결의 `ACTIVE` Tag를 한 번에 읽는 Tag projection을 구현했고, 분석 projection은 후속 작업이다. RP-40은 `MalwareScanPolicy.Default`를 반환하며 시스템 설정 저장소·TTL은 후속 작업이다. 착수 조건과 순서는 후속 유즈케이스의 [파일 분석과 태그 표시](../decisions/follow-up-use-cases.md#파일-분석과-태그-표시)와 [바이러스 스캔 설정](../decisions/follow-up-use-cases.md#바이러스-스캔-설정)에 있다. `files`·`file_analyses`의 EF 모델과 native enum, 두 `latest_*_analysis_id`의 같은 파일 복합 외래 키를 등록했다. [FileEntity](../../src/CloudSharp.Infrastructure/Persistence/Entities/FileEntity.cs) · [FileConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileConfiguration.cs) · [FileAnalysisConfiguration](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileAnalysisConfiguration.cs)
 
 ## 유즈케이스별 포트
 
@@ -32,12 +32,14 @@ RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Sha
 | RP-42 | 관리자 파일 조회 · [IAdminFileReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IAdminFileReader.cs)                | FL-06 상세, FL-07 · `FindByPublicIdAsync`에 파일 PublicId                                                                                          | Mount 범위 없이 `File`, Space·Mount PublicId, nullable 부모 PublicId를 `AdminFileReadSnapshot` 한 건으로 읽는다. 없는 PublicId와 folder PublicId는 `null`이며, `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일도 반환하므로 상세 404 정책은 UseCase가 적용한다.                                               | 구현                                    |
 | RP-43 | 탐지 파일 목록 조회 · [IAdminFileReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IAdminFileReader.cs)              | FL-06 목록 · `ReadAsync`에 검사 상태(기본 `MALICIOUS`), 해제 여부, cursor, 한도                                                                              | Space 구분 없이 검사 상태와 `malware_released_at`의 null 여부로 거르고, `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일은 제외한다. 생성 시각 내림차순, PublicId 내림차순의 keyset 페이지로 파일·Space·Mount PublicId, 이름, 크기, 수명 주기, 검사 상태, 해제 시각, 생성 시각을 반환한다. 잘못된 cursor와 정렬 시각이 없는 cursor는 `CURSOR_INVALID`다. | 구현                                    |
 | RP-44 | 스캔 대기 파일 조회 · [IScanPendingFileReader](../../src/CloudSharp.Core/Abstractions/Persistence/Files/IScanPendingFileReader.cs)  | FL-08 · `ReadAsync`에 기준 시각과 batch 크기                                                                                                          | 기준 시각보다 먼저 계획된 `PENDING`·`PROCESSING` `MALWARE_SCAN` 분석을 `created_at ASC, id ASC`로 읽고, 분석마다 `AnalysisId`와 대응 `File`을 담는다. 같은 파일의 적격 분석 여러 건은 각각 반환한다. 호출자가 모든 batch에 원래 기준 시각을 전달하므로 처리 중 스캔을 다시 켜도 그 뒤의 검사는 담지 않는다.                                                            | 구현                                    |
+| RP-68 | 분석 결과 포인터 갱신 · [IFileAnalysisResultPointerWriter](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisResultPointerWriter.cs) | FA-02 결과 반영 · `TryAdvanceAsync`에 저장된 `COMPLETED`·`PARTIAL` 실행(`METADATA` 또는 `THUMBNAIL`) | 활성 트랜잭션에서 포인터가 비어 있거나 가리키는 실행보다 순서가 클 때만 `files`의 해당 포인터를 옮긴다. 옮겼는지와 직전 포인터가 비어 있었는지를 바로 반환한다. 파일 버전과 다른 열은 바꾸지 않는다. | 구현 |
 
 ## 잠금과 트랜잭션
 
 - **Mount 잠금.** 트리 위치를 바꾸는 FL-02만 RP-29를 쓴다. 파일에는 하위 항목이 없어 순환이 생기지 않으므로, 부모를 바꿀 때도 공유 잠금이다. 목적지 폴더의 이동과 휴지통 요청은 배타 잠금을 쓰므로 이 잠금과 직렬화된다. 잠금 뒤의 조회는 먼저 커밋된 이동, 휴지통 요청, Mount 보관을 읽는다. [Folder 잠금](folder-repositories.md#잠금과-트랜잭션)
 - **낙관적 동시성.** FL-04·05·07·08은 트리 구조를 바꾸지 않으므로 Mount를 잠그지 않는다. 읽을 때 관찰한 버전을 RP-37에 넘기고, 저장할 때 버전을 검사한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 `PRECONDITION_FAILED`로 롤백한다. FL-04는 분석 결과 반영 트랜잭션을, FL-08은 충돌한 batch를 다시 시도한다. 호출이 처리 실패로 끝나면 [해당 그룹에서 즉시 격리한다](../adr/outbox-worker.md#장애별-동작). 관리자(FL-07)는 412를 받는다.
-- **트랜잭션 요구.** 쓰기 포트 RP-37은 활성 트랜잭션이 없으면 `InvalidOperationException`을 던진다. 조회 포트는 FL-01, CT, SH-08~11처럼 트랜잭션 밖에서도 호출되므로 트랜잭션을 요구하지 않는다.
+- **행 잠금 순서.** 한 파일의 `directory_entries` 행을 `files` 행보다 먼저 잠근다. RP-37의 저장은 EF가 이 순서로 UPDATE를 보낸다. `files`만 바꾸는 RP-68과 두 행을 함께 잠그는 [RP-67](worker-job-repositories.md#업무-복구용-조회)도 항목 행부터 잠근다. 순서가 엇갈리면 같은 파일의 검사 판정과 메타데이터가 동시에 반영될 때 교착된다.
+- **트랜잭션 요구.** 쓰기 포트 RP-37·68은 활성 트랜잭션이 없으면 `InvalidOperationException`을 던진다. 조회 포트는 FL-01, CT, SH-08~11처럼 트랜잭션 밖에서도 호출되므로 트랜잭션을 요구하지 않는다.
   - 트랜잭션 안에서 호출한 조회는 같은 연결에서 실행된다. 그래서 같은 트랜잭션에서 저장하고 아직 커밋하지 않은 변경도 읽는다. TG-07은 태그 연결을 저장한 뒤 RP-38로 응답의 태그를 읽고, FL-02는 저장한 뒤 RP-38·40으로 응답을 만든다.
 - **접근 판정.** RP-39는 다운로드 스트림의 Range 요청마다 호출되므로, 트랜잭션과 잠금 없이 한 SQL 문장으로 읽는다. 판정 직후 커밋된 휴지통 요청이나 탐지는 이미 시작된 응답을 끊지 않으며, 다음 Range 요청부터 반영된다.
 
@@ -62,9 +64,10 @@ RP-36~44는 Core 포트와 scoped DI 등록이 있다. FL-01·02와 Content·Sha
 ## 저장
 
 - **변경.** RP-37의 `UpdateAsync`는 같은 ID의 추적 엔티티가 있으면 재사용하고, 없으면 매핑해 갱신 대상으로 등록한다. 바뀐 값이 없어도 버전 열을 갱신 대상으로 두어, 저장할 때 버전을 검사한다. RP-35와 같은 방식이다.
-  - `files`에서는 File이 바꾸는 `scan_status`·`malware_released_at`만 갱신 대상으로 둔다. storage 참조·크기·MIME·checksum은 생성 후 바뀌지 않는다. `latest_metadata_analysis_id`·`latest_thumbnail_analysis_id`는 분석 결과를 반영하는 흐름이 쓰는 열이며, `File` 도메인에 없다.
+  - `files`에서는 File이 바꾸는 `scan_status`·`malware_released_at`만 갱신 대상으로 둔다. storage 참조·크기·MIME·checksum은 생성 후 바뀌지 않는다. `latest_metadata_analysis_id`·`latest_thumbnail_analysis_id`는 RP-68만 쓰는 열이며, `File` 도메인에 없다.
   - 그래서 `directory_entries` 행은 RP-35처럼 전체를 갱신 대상으로 둬도 되지만, `files` 행을 `DbSet.Update`로 등록하면 안 된다. 모든 열이 갱신 대상이 되어 최신 분석 참조를 `null`로 덮어쓰기 때문이다.
   - 도메인에는 Mount를 바꾸는 행위가 없으므로 Mount는 바뀌지 않는다. 다른 Mount의 snapshot을 넘기는 것은 호출자의 programmer error이며 포트 계약 밖이다.
+- **결과 포인터.** RP-68은 옮겼는지를 같은 트랜잭션에서 바로 알려야 하므로 변경을 등록하지 않고 조건부 UPDATE를 즉시 실행한다. 항목 행을 [먼저 잠그고](#잠금과-트랜잭션) 비교하므로, 먼저 커밋된 더 새로운 결과를 되돌리지 않는다. `MALWARE_SCAN`이나 결과가 없는 실행을 넘기면 `ArgumentException`이다.
 - **추가.** Upload finalize를 구현할 때 `AddAsync`를 더한다. RP-35의 `AddAsync`처럼 `FileEntity.FromDomain`으로 `directory_entries`(`FILE`) 행과 `files` 행을 함께 등록하며, DB가 생성한 공통 ID는 저장할 때 `files` 행에 전달된다.
 - **저장 오류.** Unit of Work는 `ux_entries_parent_name_live` 위반을 `CONTENT_NAME_CONFLICT`로 바꾸며, File 유즈케이스는 이를 `FILE_NAME_CONFLICT`로 다시 바꾼다. 버전 충돌은 `PRECONDITION_FAILED`다. `files`의 CHECK(해제 시각은 `MALICIOUS`에만 있음) 위반은 도메인이 먼저 막으므로, 생기면 내부 제약 실패로 남는다. [저장 오류 변환](../../src/CloudSharp.Infrastructure/Persistence/Transactions/README.md#저장-오류-변환)
 - **스키마.** `files`·`file_analyses`의 EF 엔티티·Configuration과 native enum 매핑을 등록했다. 열·제약·인덱스는 [콘텐츠 테이블](../../.llm/database/content.md#files)을 따르며, `access_status` 대신 `malware_released_at`과 그 CHECK를 둔다. 두 `latest_*_analysis_id`는 `(analysis_id, file_id)`가 `file_analyses(id, file_id)`를 가리키는 복합 외래 키이며 삭제를 RESTRICT로 제한한다. [File 선행 변경](../use-cases/file-use-cases.md#선행-변경)
@@ -85,7 +88,7 @@ File 유즈케이스가 쓰지만 다른 문서나 후속 설계가 계약을 �
 |---|---|---|
 | RP-12 `ISpaceAuthorizationReader` | FL-02 | [Space Repository](space-repositories.md#저장소-계약) |
 | RP-29~31·34 잠금, 폴더 조회, 조상 사슬, 이름 확인 | FL-01·02·06·07 | [Folder Repository](folder-repositories.md#저장소-계약) |
-| 분석 완료·계획·취소, 결과 포인터 갱신 | FL-04·05·08 | [FileAnalysis 유즈케이스의 Core 구현 계약](../use-cases/file-analysis-use-cases.md#core-구현-계약). 포인터 열은 RP-37이 아니라 FileAnalysis 쪽 포트가 쓴다 |
+| 분석 완료·계획·취소 | FL-04·05·08 | [FileAnalysis 유즈케이스의 Core 구현 계약](../use-cases/file-analysis-use-cases.md#core-구현-계약) |
 | AuditEvent 기록 | FL-07 | AuditEvent 저장소 설계 |
 | 저장소 객체 확인·삭제(`IFileStorageObjectChecker`·`ITrashFileStorageDeleter`) | 다운로드 grant 발급(SH-10 포함), TR-06 | Storage adapter. FL-03은 DB에 기록된 상태만 판정하고, 객체 확인은 호출자가 한다 |
 
@@ -105,6 +108,7 @@ PostgreSQL 통합 테스트로 다음을 확인한다.
   - 추적 중인 파일과 추적하지 않은 파일 모두, 갱신 뒤에도 storage 열과 `latest_*_analysis_id`가 그대로다.
   - 서로 다른 파일을 같은 위치에 같은 이름으로 동시에 옮기면 하나는 `CONTENT_NAME_CONFLICT`다.
   - 같은 트랜잭션에서 저장한 뒤 다시 갱신할 수 있다.
+- **결과 포인터.** RP-68은 순서가 더 큰 결과로만 옮기고 파일 버전을 유지하며, 롤백하면 포인터도 되돌아간다. 같은 파일의 검사 판정 저장과 동시에 실행해도 교착되지 않는다.
 - **분석·태그.** Tag projection은 삭제된 연결과 `DELETED` Tag를 빼고, 요청하지 않은 파일과 태그가 없는 파일을 결과에서 생략한다. 사용자·자동 연결을 같은 기준으로 읽고 PublicId·두 이름·색상을 보존한다.
   - 요청 파일 수가 늘어도 Tag 조회 SQL 명령 수가 일정한지, 같은 트랜잭션에서 저장한 교체 연결은 커밋 전에 같은 scope에서만 보이고 독립 scope는 커밋 뒤에 보는지 확인한다.
   - RP-38의 분석 projection을 구현할 때 반영된 결과의 미리보기 종류와 썸네일 유무를 확인한다. 반영된 결과 없이 최신 분석이 `FAILED`인 경우도 확인한다.

@@ -74,10 +74,11 @@ use_cases:
     source: docs/use-cases/file-analysis-use-cases.md
     cases:
       - id: FA-02-01
-        given: AnalysisPublicId 또는 JobId가 Guid.Empty, UUIDv4 또는 RFC variant가 아닌 UUIDv7이다.
+        given: AnalysisPublicId 또는 JobId가 Guid.Empty, UUIDv4 또는 RFC variant가 아닌 UUIDv7이거나, AnalysisType이 정의되지 않은 값이다.
         when: 각 필드의 잘못된 값으로 ExecuteFileAnalysisCommand를 실행한다.
         then:
           - ErrorCode=CONTENT_INVALID_REFERENCE와 해당 PropertyName인 AnalysisPublicId 또는 JobId를 반환한다.
+          - AnalysisType은 ErrorCode=JOB_SCHEMA_UNSUPPORTED, PropertyName=AnalysisType이다.
           - IFileAnalysisReader, ITransactionExecutor와 유형별 처리 포트 호출은 0회다.
       - id: FA-02-02
         given: IFileAnalysisReader가 요청한 실행 PublicId에 대해 null을 반환한다.
@@ -349,6 +350,11 @@ use_cases:
         then:
           - 충돌한 반영 트랜잭션을 롤백하고 같은 판별 결과로 반영만 다시 시도한다. 처리 포트 호출은 1회다.
           - 재시도는 이미 붙은 연결을 보고 연결 추가, FileTagsChanged와 파일 변경 없이 분석 완료와 포인터를 커밋한다.
+      - id: FA-02-38
+        given: 저장된 실행은 MALWARE_SCAN이고 상태는 PENDING, 같은 JobId의 PROCESSING, COMPLETED 중 하나다.
+        when: AnalysisType=METADATA로 실행한다.
+        then:
+          - ErrorCode=JOB_SCHEMA_UNSUPPORTED인 실패를 반환한다. 저장된 실행을 한 번 읽는 것 외에 트랜잭션, 점유, 처리 포트와 저장 호출은 0회다.
 
   - id: FA-03
     entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync

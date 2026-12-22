@@ -11,7 +11,7 @@ using NUnit.Framework;
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.Workers;
 
 // RP-60 TryAcquireAsync: lease 스키마, 신규 등록과 만료 인계, 경합의 null, 트랜잭션 유지, 점유 기간 정밀도.
-// RP-60-DB-02(기존 DB 전환 스크립트)는 구현 범위에서 제외해 명세에서 삭제했다.
+// RP-60-DB-02(기존 DB 전환 스크립트)는 명세에서 삭제했다.
 public sealed partial class JobExecutionRepositoryIntegrationTests
 {
     /// <summary>Start가 만나는 같은 키의 기존 행이다.</summary>

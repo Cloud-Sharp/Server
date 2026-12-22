@@ -58,7 +58,7 @@
 - 성공 시 필요한 경우 작은 `result_json`을 남긴다. 실패는 실패 당시의 `source_stream_id`, UUIDv7 `failure_id`, `last_error_code`와 `completed_at`을 보존한다. RP-63은 이 값을 유지한다. 0행일 때 WK-04는 RP-58로 같은 실패의 `DEAD`를 확인한 경우에만 ACK를 허용한다.
 - RP-60~63은 호출한 유즈케이스가 연 트랜잭션에서 조건부 SQL을 즉시 실행한다. 커밋·롤백은 `ITransactionExecutor`가 맡는다. DB 오류는 0행과 구분하며 WK-01·04는 같은 오류로 반환한다. 커밋 결과가 불확실하면 ACK를 보류하고 재수신 때 이력을 확인한다. 이력 변경 자체로 Outbox 이벤트를 발행하지 않는다.
 
-[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`과 `PROCESSING`에만 만료 시각을 허용하는 제약을 정의한다. RP-61이 바꾸는 `heartbeat_at`·`lease_expires_at`은 인덱스 키와 부분 인덱스 조건에 두지 않는다. 그래야 갱신이 HOT update가 되어 인덱스를 다시 쓰지 않는다. 만료 조회용 부분 인덱스가 있을 때는 갱신의 HOT 비율이 0%였고 인덱스가 2.3배로 커졌다([측정](../../benchmarks/sql/README.md#worker-job-포트)). 만료된 점유는 `(status, completed_at)` 인덱스로 `PROCESSING` 행만 읽어 찾는다. 이전 스키마에는 [전환 스크립트](../../ops/migrations/add_worker_job_leases.sql)를 적용한다.
+[EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/WorkerJobExecutionConfiguration.cs)은 `lease_expires_at`과 `PROCESSING`에만 만료 시각을 허용하는 제약을 정의한다. RP-61이 바꾸는 `heartbeat_at`·`lease_expires_at`은 인덱스 키와 부분 인덱스 조건에 두지 않는다. 그래야 갱신이 HOT update가 되어 인덱스를 다시 쓰지 않는다. 만료 조회용 부분 인덱스가 있을 때는 갱신의 HOT 비율이 0%였고 인덱스가 2.3배로 커졌다([측정](../../benchmarks/sql/README.md#worker-job-포트)). 만료된 점유는 `(status, completed_at)` 인덱스로 `PROCESSING` 행만 읽어 찾는다.
 
 ## 업무 복구용 조회
 
@@ -67,7 +67,7 @@
 | RP-64 | `IJobDeliveryStatusReader.ReadLatestAsync(eventType, aggregatePublicId, ct)` | `Task<Result<JobDeliverySnapshot?>>`. 최신 이벤트와 그 EventId의 그룹별 실행 기록을 한 시점의 값으로 읽는다. Outbox 행이 없을 때만 성공 값 `null`이다. |
 | RP-65 | [ITrashMaintenanceReader](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashMaintenanceReader.cs)에 `ReadForUpdateAsync(operationPublicId, ct)` 추가 | 휴지통 작업 행을 잠그고 최신 `TrashOperationSnapshot`을 읽는다. |
 | RP-66 | [IFileAnalysisMaintenanceReader](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisMaintenanceReader.cs)에 `ReadAnalysisForUpdateAsync(analysisPublicId, ct)` 추가 | 분석 실행 행을 잠그고 최신 `FileAnalysis`를 읽는다. |
-| RP-67 | 같은 포트에 `ReadUnplannedFileForUpdateAsync(filePublicId, ct)` 추가 | 파일 행을 잠근 뒤 계획 대상 여부와 `METADATA` 이력 부재를 다시 확인하고 파일 PublicId를 반환한다. |
+| RP-67 | 같은 포트에 `ReadUnplannedFileForUpdateAsync(filePublicId, ct)` 추가 | 파일의 `directory_entries` 행과 `files` 행을 [이 순서로](file-repositories.md#잠금과-트랜잭션) 잠근 뒤 계획 대상 여부와 `METADATA` 이력 부재를 다시 확인하고 파일 PublicId를 반환한다. |
 
 RP-65~67은 현재 트랜잭션에서 `FOR NO KEY UPDATE`로 한 건만 잠근다. 대상이 사라졌거나 RP-67의 조건을 벗어나면 성공 값 `null`이다. 배치 조회는 후보 선정용이다. 잠금 대기 중 선행 복구가 커밋했을 수 있으므로 **잠금을 얻은 다음 별도 조회로** RP-64를 실행한다.
 

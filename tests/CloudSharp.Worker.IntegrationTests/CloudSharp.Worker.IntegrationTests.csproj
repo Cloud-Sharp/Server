@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <None Include="../../ops/migrations/add_worker_job_leases.sql" Link="add_worker_job_leases.sql" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../ops/migrations/add_event_consumers.sql" Link="add_event_consumers.sql" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter" />
     <PackageReference Include="NUnit.Analyzers" />

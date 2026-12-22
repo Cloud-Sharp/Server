@@ -319,7 +319,7 @@ EF Writer는 변경을 수락한 직후 `dbContext.Events.Capture(aggregate)`를
 | `FileWriter` | 검사 판정·격리 해제·태그 연결 변경 | 판정과 연결이 실제로 바뀐 경우에만 수집한다. 격리 해제의 필수 감사 저장은 별도 작업이다. |
 | `TagWriter` | 사용자 태그 및 자동 태그 생성 | 자동 태그의 중간 저장도 같은 트랜잭션에서 처리한다. |
 
-공유 링크와 휴지통 작업은 등록 시 PostgreSQL 시퀀스에서 내부 ID를 먼저 얻어 관련 행과 Outbox에 사용한다. 공개 이벤트는 Aggregate의 공개 ID를 사용한다. 기존 DB의 [스키마 적용 순서](../../ops/migrations/README.md)와 [PostgreSQL 검증 항목](../tests/infrastructure/outbox-integration-test-cases.yaml)을 함께 확인한다.
+공유 링크와 휴지통 작업은 등록 시 PostgreSQL 시퀀스에서 내부 ID를 먼저 얻어 관련 행과 Outbox에 사용한다. 공개 이벤트는 Aggregate의 공개 ID를 사용한다. 검증 항목은 [PostgreSQL 통합 테스트 명세](../tests/infrastructure/outbox-integration-test-cases.yaml)에 있다.
 
 업로드 완료 경로를 구현하면 `File.Create`가 남긴 `FileCreated` 한 건을 수집한다. 사용자 정의 역할의 권한 변경·삭제, 시스템 검사 설정 변경은 아직 원천 행위가 없다.
 

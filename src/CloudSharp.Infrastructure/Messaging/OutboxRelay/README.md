@@ -1,6 +1,6 @@
 # Outbox Relay 운영
 
-[실행과 종료](../../../CloudSharp.Api/Workers/README.md) · [기존 DB용 SQL](../../../../ops/migrations/add_outbox.sql) · [장애별 복구 기준](../../../../docs/adr/outbox-worker.md#장애별-동작)
+[실행과 종료](../../../CloudSharp.Api/Workers/README.md) · [장애별 복구 기준](../../../../docs/adr/outbox-worker.md#장애별-동작)
 
 [PostgresOutboxRelay](PostgresOutboxRelay.cs)는 발행 가능한 행과 만료된 점유를 한 번에 최대 32건씩 선점한다. PostgreSQL 시각 기준 점유 기간은 30초다. 선점 결과를 모두 읽고 DB 트랜잭션이 끝난 뒤 `cloudsharp:events`의 `event` 필드로 발행한다. 빈 큐는 250ms 후 다시 조회한다.
 

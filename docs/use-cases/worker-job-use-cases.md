@@ -4,7 +4,7 @@
 
 ## 유즈케이스 목록
 
-**현재 구현 범위** — 통합 Worker의 `notification` 그룹에 WK-01·02·04와 PostgreSQL 실행 이력, Redis ACK·DLQ를 연결했다. 점유 그룹의 WK-03과 Redis 유휴 시간 갱신은 테스트용 처리기로 검증한다.
+**현재 구현 범위** — WK-01~04와 [업무별 처리기](#업무별-호출), PostgreSQL 실행 이력, Redis ACK·DLQ·유휴 시간 갱신을 연결했다. 점유 그룹(`trash`, `file-analysis`, `malware-scan`, `metadata`)은 저장소와 분석 어댑터가 [등록되면](../adr/consumer-group-execution.md#활성화-조건) 열린다. 지금은 외부 어댑터만 대역으로 바꾼 통합 테스트로 검증한다.
 
 행위자는 시스템이다. HTTP 엔드포인트는 없다. 네 작업 모두 Core의 [IUseCase](../../src/CloudSharp.Core/UseCases/IUseCase.cs)를 구현한다. 아래 결과 DTO는 `Task<Result<T>>`의 성공 값이다. 입력과 검증기는 기능별 폴더에, 결과는 해당 `Dtos`에 둔다.
 
@@ -89,11 +89,11 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 |---|---|---|
 | `notification` · 알림 10종 | `NotificationJobHandler` → WK-02 | 등록할 알림이 없어도 성공 이력을 남긴다. |
 | `trash` · `TrashOperationRequested` | `ProcessTrashOperationJobHandler` → [TR-06](trash-use-cases.md#작업-처리-tr-06) `ProcessTrashOperationCommand(aggregatePublicId, LeaseOwner)` | `LeaseOwner`는 `{JobId:N}:{Attempt}`다. 인계 후 이전 회차의 저장을 막는다. `PROCESSING`만 연기한다. |
-| `file-analysis` · `FileCreated` | `PlanFileAnalysesJobHandler` → [FA-01](file-analysis-use-cases.md#분석-계획-fa-01) `PlanFileAnalysesCommand(aggregatePublicId)` | 파일이 없거나 계획할 유형이 없으면 성공이다. 이미 계획한 유형은 건너뛴다. |
-| `file-analysis` · `MalwareScanDisabled` | `CancelPendingMalwareScansJobHandler` → [FA-04](file-analysis-use-cases.md#스캔-중지-처리-fa-04) `CancelPendingMalwareScansCommand(occurredAt)` | 중단 후에도 최초 이벤트 시각을 유지해 이후에 시작한 검사를 취소하지 않는다. |
+| `file-analysis` · `FileCreated` | `PlanFileAnalysesJobHandler` → [FA-01](file-analysis-use-cases.md#분석-계획-fa-01) `PlanFileAnalysesCommand(aggregatePublicId)` | 파일이 없거나 계획할 유형이 없으면 성공이다. 이미 계획한 유형은 건너뛴다. 다른 계획이나 파일 변경과 저장이 겹치면 같은 호출에서 한 번 더 부른다. |
+| `file-analysis` · `MalwareScanDisabled` | `CancelPendingMalwareScansJobHandler` → [FA-04](file-analysis-use-cases.md#스캔-중지-처리-fa-04) `CancelPendingMalwareScansCommand(occurredAt)` | 중단 후에도 최초 이벤트 시각을 유지해 이후에 시작한 검사를 취소하지 않는다. 끈 시각이 Worker 시각보다 5분 이내로 늦으면(제안) 시계 오차로 보고 연기한다. |
 | `malware-scan`·`metadata` · `FileAnalysisPlanned` | `ExecuteFileAnalysisJobHandler` → [FA-02](file-analysis-use-cases.md#분석-실행-fa-02) `ExecuteFileAnalysisCommand(analysisPublicId, JobId, analysisType)` | 인계 후에도 같은 JobId를 쓴다. 점유 전에 저장된 분석 유형과 대조한다. 불일치 시 외부 실행 없이 `JOB_SCHEMA_UNSUPPORTED`를 반환한다. |
 
-[현재 FA-02 명령](../../src/CloudSharp.Core/UseCases/FileAnalyses/Execution/ExecuteFileAnalysisCommand.cs)은 ID 두 개만 받는다. `analysisType` 추가와 대조는 6단계 변경이다. 실행 이력과 업무의 성공 여부가 다를 수 있다. 예를 들어 TR-06이 업무 실패를 저장해 정상 반환하면 Job은 성공이다. [업무 결과별 판정](../policies/worker-job-policies.md#업무-결과)
+점유 처리기 네 개는 [LeasedJobHandler](../../src/CloudSharp.Core/UseCases/Workers/LeasedJobHandler.cs)에서 버전·실행 방식·계약 버전 선언을 함께 쓴다. FA-02 처리기는 하나이며 두 실행 그룹에 각각 등록한다. 실행 이력과 업무의 성공 여부가 다를 수 있다. 예를 들어 TR-06이 업무 실패를 저장해 정상 반환하면 Job은 성공이다. [업무 결과별 판정](../policies/worker-job-policies.md#업무-결과)
 
 ## 업무 복구 (TR-08·FA-03)
 

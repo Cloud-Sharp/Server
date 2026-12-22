@@ -29,4 +29,5 @@ CloudSharp PostgreSQL Repository에 적용하는 공통 저장·트랜잭션 계
 - [File Repository](file-repositories.md)
 - [Content Repository](content-repositories.md)
 - [Tag Repository](tag-repositories.md)
-- [Worker Job Repository](worker-job-repositories.md) — 실행 이력, 점유와 결과 확정, 업무 복구 전 전달 상태 조회 (설계)
+- [Trash Repository](trash-repositories.md)
+- [Worker Job Repository](worker-job-repositories.md) — 실행 이력, 점유와 결과 확정, 업무 복구 전 전달 상태 조회

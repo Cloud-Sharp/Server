@@ -1,8 +1,14 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Workers;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Abstractions.Processing;
+using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Messaging;
+using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
+using CloudSharp.Core.UseCases.FileAnalyses.Recoveries;
+using CloudSharp.Core.UseCases.Trash.Dtos;
+using CloudSharp.Core.UseCases.Trash.Recoveries;
 using CloudSharp.Core.UseCases.Workers;
 using CloudSharp.Infrastructure.Auth.Sessions;
 using CloudSharp.Infrastructure.Messaging;
@@ -15,6 +21,14 @@ internal static class WorkerHost
     private const string Combined = "--worker";
     private const string RelayOnly = "--outbox-relay";
     private const string NotificationOnly = "--notification-worker";
+
+    // 업무 그룹은 저장소와 분석 어댑터까지 등록돼야 연다. 어댑터 없이 열면 처리기를 만들지 못해 Worker 전체가 시작하지 못한다.
+    private static readonly Type[] TrashPorts = [typeof(ITrashFileStorageDeleter)];
+    private static readonly Type[] AnalysisPorts =
+    [
+        typeof(IMalwareScanner), typeof(IMetadataExtractor), typeof(IThumbnailGenerator),
+        typeof(IFileAnalysisPreviewKindSelector), typeof(IFileAnalysisAutoTagColorSelector),
+    ];
 
     /// <summary>Worker 실행 옵션이 없으면 기본 HTTP 호스트에 인자를 그대로 넘긴다.</summary>
     public static HostApplicationBuilder? CreateBuilder(string[] args)
@@ -46,24 +60,68 @@ internal static class WorkerHost
             builder.Services.AddOutboxRelay();
             builder.Services.AddHostedService<OutboxRelayWorker>();
         }
-        if (mode is Combined or NotificationOnly)
+        if (mode == NotificationOnly)
         {
-            string[] groups = [Consumers.Notification];
-            builder.Services.AddEventConsumers(builder.Configuration, groups);
+            builder.Services.AddEventConsumers(builder.Configuration, Consumers.Notification);
             builder.Services.AddWorkerJobServices();
-            if (mode == NotificationOnly)
-            {
-                builder.Services.AddStandaloneNotificationConsumer();
-                builder.Services.AddHostedService<NotificationWorker>();
-            }
-            else
-            {
-                builder.Services.AddWorkerRecovery(builder.Configuration);
-                AddConsumerWorkers(builder.Services, groups);
-            }
+            builder.Services.AddStandaloneNotificationConsumer();
+            builder.Services.AddHostedService<NotificationWorker>();
+        }
+        if (mode == Combined)
+        {
+            AddWorkerGroups(builder.Services, builder.Configuration);
         }
 
         return builder;
+    }
+
+    /// <summary>
+    /// <c>notification</c>과, 업무 포트가 모두 등록된 그룹을 연다. 저장소와 분석 어댑터는 이 호출보다 먼저 등록한다.
+    /// 분석은 계획·검사·메타데이터 세 그룹을 함께 연다. 그룹을 열면 그 업무의 복구 주기도 시작한다.
+    /// </summary>
+    internal static void AddWorkerGroups(IServiceCollection services, IConfiguration configuration)
+    {
+        List<string> groups = [Consumers.Notification];
+        List<string> missing = [];
+        services.AddWorkerJobServices();
+        services.AddWorkerRecovery(configuration);
+        if (AllRegistered(TrashPorts))
+        {
+            groups.Add(Consumers.Trash);
+            services.AddTrashJobs();
+            AddRecoveryWorker<RecoverTrashOperationsCommand, RecoverTrashOperationsResultDto>(
+                services, configuration, "Workers:TrashRecovery:Interval");
+        }
+        if (AllRegistered(AnalysisPorts))
+        {
+            groups.AddRange([Consumers.FileAnalysis, Consumers.MalwareScan, Consumers.Metadata]);
+            services.AddFileAnalysisJobs();
+            AddRecoveryWorker<RecoverFileAnalysesCommand, RecoverFileAnalysesResultDto>(
+                services, configuration, "Workers:FileAnalysis:Maintenance:Interval");
+        }
+
+        services.AddEventConsumers(configuration, [.. groups]);
+        AddConsumerWorkers(services, [.. groups]);
+        services.AddSingleton(new InactiveWorkerGroups(missing));
+        services.AddHostedService<InactiveWorkerGroupsNotice>();
+
+        bool AllRegistered(Type[] ports)
+        {
+            var absent = ports.Where(port => services.All(service => service.ServiceType != port)).ToArray();
+            missing.AddRange(absent.Select(port => port.Name));
+            return absent.Length == 0;
+        }
+    }
+
+    private static void AddRecoveryWorker<TCommand, TResult>(
+        IServiceCollection services, IConfiguration configuration, string key) where TCommand : new()
+    {
+        var interval = configuration.GetValue(key, TimeSpan.FromMinutes(1));
+        if (interval < TimeSpan.FromMilliseconds(1) || interval.TotalMilliseconds >= uint.MaxValue)
+            throw new InvalidOperationException($"Invalid worker recovery interval '{key}'.");
+        services.AddSingleton<IHostedService>(provider => new RecoveryWorker<TCommand, TResult>(interval,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            provider.GetRequiredService<ILogger<RecoveryWorker<TCommand, TResult>>>()));
     }
 
     internal static void AddConsumerWorkers(IServiceCollection services, params string[] groups)

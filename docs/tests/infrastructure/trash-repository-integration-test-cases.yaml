@@ -1,0 +1,97 @@
+# 유즈케이스 근거는 docs/use-cases/trash-use-cases.md의 TR-06이다.
+# 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. 스키마는 현재 EF 모델로 만든다.
+# 작업은 적은 순서대로 등록하고 id가 그 순서로 커진다. 상태를 적지 않은 작업은 PENDING이다.
+# 트리는 루트 R 아래에 파일 r과 폴더 F, F 아래에 파일 f와 폴더 N·S, N 아래에 파일 n, S 아래에 파일 s다.
+# TR-02~05·10·11이 쓸 ITrashOperationReader의 나머지 메서드는 그 유즈케이스를 연결할 때 추가한다.
+contracts:
+  - repository_id: RP-69
+    entrypoint: ITrashOperationReader.ReadAsync
+    provider: PostgreSQL
+    use_case: TR-06
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs
+    cases:
+      - id: RP-69-DB-01
+        given: >-
+          점유자, 점유 만료 시각, cursor 문자열과 요청자가 있는 PROCESSING PURGE 작업과,
+          요청자가 없는 TRASH 작업이 같은 폴더를 대상으로 한다.
+        when: 두 작업의 PublicId와 저장되지 않은 PublicId로 각각 조회한다.
+        then:
+          - 작업의 상태, 점유자, 만료 시각, cursor와 대상의 유형·내부 ID·PublicId를 그대로 복원한다. Space·Mount·요청자는 PublicId로 담는다.
+          - 요청자가 없는 작업은 요청자 내부 ID와 PublicId가 모두 null이다. 없는 작업은 null이다.
+          - EF 추적 항목이 남지 않는다.
+
+  - repository_id: RP-70
+    entrypoint: ITrashOperationReader.HasEarlierUnfinishedDescendantAsync
+    provider: PostgreSQL
+    use_case: TR-06
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs
+    cases:
+      - id: RP-70-DB-01
+        given: 루트에서 세 단계 아래 파일을 대상으로 한 작업이 PENDING, PROCESSING 또는 FAILED다. 루트 작업은 그 뒤에 만들었다.
+        when: 루트 작업으로 확인한다.
+        then:
+          - 세 상태 모두 true다.
+      - id: RP-70-DB-02
+        given: >-
+          루트 아래의 COMPLETED 작업, 트리 밖 폴더와 다른 Mount의 PENDING 작업, 루트 자신을 대상으로 한 FAILED 작업을 만든 뒤
+          루트 작업을 만들고, 이어서 루트 아래 파일의 작업을 만든다.
+        when: 루트 작업과 파일 작업으로 각각 확인한다.
+        then:
+          - 모두 false다. 끝난 작업, 트리 밖의 작업, 같은 대상의 작업, 나중에 만든 작업은 기다리지 않는다. 파일에는 하위가 없다.
+
+  - repository_id: RP-71
+    entrypoint: ITrashOperationReader.ReadWaitingOnAsync
+    provider: PostgreSQL
+    use_case: TR-06
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationReader.cs
+    cases:
+      - id: RP-71-DB-01
+        given: >-
+          top 아래에 middle과 sibling, middle 아래에 root, root 아래에 child 폴더가 있다. top의 작업을 먼저 만들고 root의 PROCESSING 작업을 만든다.
+          그 뒤 middle과 top의 PENDING 작업, top의 FAILED 작업, child와 sibling의 PENDING 작업을 만든다.
+        when: root의 작업으로 조회한다.
+        then:
+          - 나중에 만든 middle과 top의 PENDING 작업만 등록 순서대로 반환한다.
+
+  - repository_id: RP-72
+    entrypoint: ITrashTreeReader.ReadBatchAsync
+    provider: PostgreSQL
+    use_case: TR-06
+    source: docs/repositories/trash-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashTreeReader.cs
+    notes:
+      - NextCursor는 항상 null이다. 저장하지 않으면 같은 batch를 다시 반환한다.
+    cases:
+      - id: RP-72-DB-01
+        given: R을 대상으로 한 TRASH 작업이 F를 이미 TRASHED로 바꿨다. S는 앞서 끝난 다른 작업으로 TRASHED이고 나머지는 ACTIVE다.
+        when: TRASH 작업으로 조회한다.
+        then:
+          - r, f, N, n만 반환한다. 이 작업이 옮긴 F 아래는 이어서 읽고 S와 그 하위는 뺀다. 루트도 뺀다.
+      - id: RP-72-DB-02
+        given: >-
+          R은 RESTORING이고 원래 TRASH 작업을 가리킨다. r, N, n은 같은 작업의 TRASHED이고 F는 이미 ACTIVE로 돌아왔다.
+          S와 s는 다른 작업의 TRASHED이고 f는 PURGED다.
+        when: 원래 TRASH 작업의 내부 ID를 넘겨 조회한다. 이어서 그 ID 없이 조회한다.
+        then:
+          - r, N, n만 반환한다. 원래 작업의 ID가 없으면 ArgumentNullException이다.
+      - id: RP-72-DB-03
+        given: >-
+          R을 대상으로 한 PURGE 작업에서 R, F, N, n은 PURGING이고 r, f는 PURGED다.
+          S와 s는 다른 작업의 TRASHED다.
+        when: 조회하고, n·S·s, N, F를 차례로 PURGED로 바꾸며 다시 조회한다.
+        then:
+          - 처음에는 저장소 삭제가 끝나지 않은 n과, S, s를 반환한다. 하위가 남은 N과 F는 뺀다.
+          - 이어서 N만, 그다음 F만, 마지막에는 빈 batch를 반환한다. 루트는 끝까지 반환하지 않는다.
+      - id: RP-72-DB-04
+        given: 루트 아래에 ACTIVE 파일 5개가 있고 batch 크기는 2다.
+        when: 저장하지 않고 두 번 조회한다.
+        then:
+          - 두 번 모두 같은 파일 2개를 서로 다른 인스턴스로 반환한다. EF 추적 항목이 남지 않는다.
+      - id: RP-72-DB-05
+        given: 파일을 대상으로 한 TRASH 또는 PURGE 작업이 있다.
+        when: 조회한다.
+        then:
+          - 빈 batch를 반환한다.

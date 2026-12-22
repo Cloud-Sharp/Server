@@ -61,7 +61,7 @@ P1-07에서 공용 이벤트 Stream과 그룹별 처리 이력, 처리 실패의
 
 RP-38 `IFileAnnotationReader`는 모든 파일에 빈 결과를 반환한다. 그래서 이 포트를 쓰는 FL-01·02·06·07, CT-01~04, SH-08~10, TG-07의 파일 응답은 미리보기가 `PENDING`, `thumbnailAvailable`이 false, 태그가 빈 목록이다. 분석된 파일도 태그도 없는 지금 상태와 같은 값이어서, 이 값으로 FL-01·02를 먼저 연결했다. [File Repository](../repositories/file-repositories.md#조회)
 
-- **분석.** `IFileAnalysisWriter`가 `file_analyses`에 실행을 저장하고 계획·종료 이벤트를 수집한다. `files.latest_*_analysis_id`를 반영할 `IFileAnalysisResultPointerWriter`와 분석 Worker는 후속 작업이다. 미리보기에 결과를 노출하려면 FA-02의 결과 반영과 함께 연결한다. 로드맵은 P3-02·P3-03 (P1)이다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
+- **분석.** `IFileAnalysisWriter`가 `file_analyses`에 실행을 저장하고 계획·종료 이벤트를 수집하며, `IFileAnalysisResultPointerWriter`(RP-68)가 `files.latest_*_analysis_id`를 옮긴다. 분석 Worker의 처리기와 복구도 연결했다. 남은 것은 검사기·Magika·썸네일 어댑터, 미리보기 종류와 자동 태그 색상 정책, RP-38의 분석 projection이다. 앞의 다섯 포트가 모두 등록되면 [분석 그룹이 열린다](../adr/consumer-group-execution.md#활성화-조건). 로드맵은 P3-02·P3-03 (P1)과 P3-04 (P0)이다. [FileAnalysis 공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
 - **태그.** `tags`·`file_tags`의 EF 매핑은 완료했다. Tag 저장소는 모든 메서드가 `NotImplementedException`이고 DI에 등록되지 않았다. RP-38의 태그 projection은 늦어도 태그 교체(TG-07)와 자동 태그(TG-08)를 연결할 때 함께 구현한다. TG-07은 연결을 저장한 뒤 RP-38로 응답의 태그를 읽으므로, 빈 결과가 남아 있으면 저장한 태그가 응답과 FL-01에 나오지 않는다. 로드맵은 P2-08 (P1)이다. [Tag 테이블](../../.llm/database/content.md#tags) · [TG-07의 조회](../repositories/file-repositories.md#잠금과-트랜잭션)
 
 ### 바이러스 스캔 설정
@@ -69,7 +69,7 @@ RP-38 `IFileAnnotationReader`는 모든 파일에 빈 결과를 반환한다. �
 RP-40 `IMalwareScanPolicyReader`는 저장소를 읽지 않고 설치 직후 값인 `MalwareScanPolicy.Default`(스캔 꺼짐, `WARN`)를 반환한다. 그래서 모든 파일의 `accessStatus`가 `AVAILABLE`이고, 원문 접근 정책(FL-03)은 탐지 파일을 제한하지 않는다. [File Repository](../repositories/file-repositories.md#조회)
 
 - **착수 조건.** 스캔 사용 여부와 대응 단계는 시스템 설정이 소유하지만, 시스템 설정 설계가 없다. 설정을 둘 곳과 캐시 TTL, 변경 endpoint, FL-08에 넘길 스캔을 끈 시각의 기록 위치를 이 설계에서 정한 뒤 구현한다. [바이러스 스캔 정책](virus-scan-policy.md#설정-주체) · [File Repository의 정할 것](../repositories/file-repositories.md#정할-것) · [관리자 API](../../.llm/api/admin-internal.md#6-바이러스-스캔)
-- **착수 순서.** 늦어도 설정 변경 endpoint와 함께 구현한다. endpoint가 먼저 생기면 RP-40이 바뀐 값을 무시하므로, 단계를 바꾸면 이미 탐지된 파일에도 바로 적용한다는 정책을 지키지 못한다. 또 스캐너 adapter와 분석 Worker 없이 스캔을 켜면 새 파일은 검사되지 않은 채 `PENDING`에 남는다.
+- **착수 순서.** 늦어도 설정 변경 endpoint와 함께 구현한다. endpoint가 먼저 생기면 RP-40이 바뀐 값을 무시하므로, 단계를 바꾸면 이미 탐지된 파일에도 바로 적용한다는 정책을 지키지 못한다. 또 스캐너 adapter 없이 스캔을 켜면 분석 그룹이 열리지 않아 새 파일은 검사되지 않은 채 `PENDING`에 남는다.
 - 로드맵은 P3-04 (P0)다. 시스템 설정 저장소는 백로그에 별도 항목이 없다.
 
 ## v1 뒤로 미룬 기능

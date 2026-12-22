@@ -6,3 +6,8 @@
 - [WK-02 영속 알림 등록](../Notifications/Projections/ProjectNotificationsUseCase.cs)
 - [WK-03 점유 갱신](LeaseRenewals/RenewJobLeaseUseCase.cs)
 - [WK-04 격리 완료](DeadLetterConfirmations/ConfirmJobDeadLetterUseCase.cs)
+
+처리기는 이벤트를 업무 명령으로, 업무 결과를 [JobOutcome](../../Abstractions/Messaging/IJobHandler.cs)으로 바꾼다. [업무별 호출](../../../../docs/use-cases/worker-job-use-cases.md#업무별-호출)
+
+- [알림](NotificationJobHandler.cs)은 WK-01의 트랜잭션 안에서 실행한다.
+- [휴지통](ProcessTrashOperationJobHandler.cs), [분석 계획](PlanFileAnalysesJobHandler.cs), [스캔 중지](CancelPendingMalwareScansJobHandler.cs), [분석 실행](ExecuteFileAnalysisJobHandler.cs)은 [LeasedJobHandler](LeasedJobHandler.cs)를 상속하고 점유 후 실행한다.

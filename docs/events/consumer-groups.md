@@ -33,7 +33,8 @@ DLQ Stream: 그룹별 실패를 보관한다. 자동으로 소비하지 않는�
 | `trash` | `TrashOperationRequested` | TR-06 작업 처리. 대상 영구 삭제에 따른 공유 링크 폐기(SH-13)를 포함한다. |
 | `notification` | 아래 [알림 수신자](#알림-수신자) 표의 10종 | 사용자별 Notification을 PostgreSQL에 저장한다. |
 
-- 현재 `--worker`는 `notification`만 활성화한다. 휴지통과 분석 그룹은 업무 포트를 연결한 뒤 시작한다. `FileAnalysisPlanned`의 유형이나 버전을 해석할 수 없으면 `file-analysis`만 격리한다.
+- 다섯 그룹의 처리기는 모두 연결했다. 휴지통과 분석 그룹은 저장소와 분석 어댑터가 [등록되면](../adr/consumer-group-execution.md#활성화-조건) 열리며, 어댑터가 없는 지금은 `--worker`가 `notification`만 연다.
+- `FileAnalysisPlanned`의 유형이나 버전을 해석할 수 없으면 `file-analysis`만 격리한다.
 - 각 그룹의 업무 처리는 독립적이다. 화면 갱신만 필요한 이벤트를 위해 Worker 그룹을 만들지 않는다.
 
 ## 알림 수신자

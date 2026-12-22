@@ -145,7 +145,7 @@ CloudSharp Production v1에서 Mount 안의 파일과 폴더를 함께 조회하
 ## 선행 변경
 
 - **목록 계약(반영함).** `IContentChildrenReader`는 인가된 Space·Mount의 내부 ID를 받고 `ContentEntryReadPage`를 반환한다. 파일 snapshot의 기본 필드와 내부 ID를 사용한 [항목](#항목) 계산은 목록 유즈케이스가 맡는다. 공개 공유 탐색에는 이 포트에 조건을 더하지 않고, `ACTIVE` 항목만 읽는 별도 포트 `IActiveContentChildrenReader`를 두었다. 두 포트의 PostgreSQL 구현(RP-45·46)을 [Content Repository](../repositories/content-repositories.md#저장소-계약)에 맞춰 등록했다. [Share Link 기본값 9](share-link-use-cases.md#공유-기본값)
-- **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티와 migration을 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`·`RESTORING`으로 맞춘다(`.llm/database/content.md`에는 반영함). `UPDATED_AT`·`SIZE` 정렬은 [Content Repository 기본값 2·3](../repositories/content-repositories.md#저장소-기본값)에서 정해 `.llm/database/content.md`에 반영했다. 검색에 쓸 인덱스는 [검색 색인](#추가로-정할-항목) 방식과 함께 정한다.
+- **스키마.** Folder 유즈케이스에서 정한 대로 `directory_entries`·`folders`·`files`의 EF 엔티티를 만든다. 목록 인덱스 `idx_entries_mount_parent_live`의 조건은 `ACTIVE`에서 이름 유일성 인덱스와 같은 `ACTIVE`·`TRASHING`·`RESTORING`으로 맞춘다(`.llm/database/content.md`에는 반영함). `UPDATED_AT`·`SIZE` 정렬은 [Content Repository 기본값 2·3](../repositories/content-repositories.md#저장소-기본값)에서 정해 `.llm/database/content.md`에 반영했다. 검색에 쓸 인덱스는 [검색 색인](#추가로-정할-항목) 방식과 함께 정한다.
 - **검색 계약.** 검색 Query·DTO·포트와 입력 검증 오류 코드를 추가한다. `CONTENT_LIST_LIMIT_INVALID`·`CONTENT_LIST_TYPE_INVALID`·`CONTENT_LIST_SORT_INVALID`는 재사용한다. 검색어 길이·개수, 태그 수, 허용하지 않는 `lifecycleStatus`, 조건 누락, `RELEVANCE`와 맞지 않는 `q`·`direction`에 쓸 코드는 구현할 때 추가한다. 검증 오류는 `PropertyName`을 담아 400 필드 오류로 나가므로 HTTP 카탈로그에 등록하지 않는다.
 - **설계 문서.** Folder·File 유즈케이스의 목록 내용을 이 문서로 옮겼다. [검색 기본값](#검색-기본값)은 `.llm/api/content-transfer.md`의 검색 절에 허용 값·기본 정렬·검색어 규칙으로 반영했다.
 

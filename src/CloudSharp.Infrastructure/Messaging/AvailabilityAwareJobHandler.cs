@@ -7,7 +7,7 @@ using StackExchange.Redis;
 
 namespace CloudSharp.Infrastructure.Messaging;
 
-/// <summary>처리기 밖으로 전파된 공급자 연결 장애만 Core의 일시 장애로 분류한다.</summary>
+/// <summary>처리기 밖으로 전파된 공급자 연결 장애와 PostgreSQL이 경합으로 되돌린 트랜잭션만 Core의 일시 장애로 분류한다.</summary>
 internal sealed class AvailabilityAwareJobHandler(IJobHandler inner) : IJobHandler
 {
     public string ConsumerGroup => inner.ConsumerGroup;
@@ -24,7 +24,8 @@ internal sealed class AvailabilityAwareJobHandler(IJobHandler inner) : IJobHandl
             return await inner.HandleAsync(context, message, cancellationToken);
         }
         catch (Exception error) when (error is RedisConnectionException
-            || PostgresAvailabilityErrors.IsDependencyUnavailable(error))
+            || PostgresAvailabilityErrors.IsDependencyUnavailable(error)
+            || PostgresAvailabilityErrors.IsRolledBackByContention(error))
         {
             return Result.Fail<JobOutcome>(CommonError.DependencyUnavailable());
         }

@@ -84,7 +84,7 @@ dotnet run --project benchmarks/sql -- db down
 dotnet run --project benchmarks/sql -- run listing-indexes --variant without-listing-indexes
 ```
 
-기준선은 EF 모델의 두 인덱스를 사용한다. 비교할 때는 두 인덱스를 제거하고 같은 데이터를 읽은 뒤 [기존 DB용 SQL](../../ops/migrations/add_listing_indexes.sql)로 복원한다. RP-45·46은 `idx_entries_mount_parent_updated`, RP-48은 `idx_tags_space_status_created` 사용 여부와 공유 버퍼 접근 상한을 확인한다.
+기준선은 EF 모델의 두 인덱스를 사용한다. 비교할 때는 두 인덱스를 제거하고 같은 데이터를 읽은 뒤 다시 만든다. RP-45·46은 `idx_entries_mount_parent_updated`, RP-48은 `idx_tags_space_status_created` 사용 여부와 공유 버퍼 접근 상한을 확인한다.
 
 PostgreSQL 17.11에서 Space 하나에 항목 100만 건과 태그 1만 건을 넣고, 다른 Space에 항목 5만 건과 태그 1천 건을 추가했다. 한 페이지는 다음 항목을 포함해 101행이다. 워밍업 1회 뒤 5회 실행한 서버 시간 중앙값과 해당 실행의 공유 버퍼 hit/read를 비교했다.
 
@@ -176,6 +176,34 @@ dotnet run --project benchmarks/sql -- sql worker-job-ports -f benchmarks/sql/Sc
 | fillfactor 90, 제거한 인덱스 | 0.0% | 2,376 kB | 3,392 kB |
 
 정상 상태에서는 pruning이 페이지에 자리를 만들므로 fillfactor를 낮추지 않았다. 확정(RP-62)과 격리 완료(RP-63)는 `status`를 바꾸므로 HOT update가 될 수 없다. 작업마다 한 번이라 그대로 둔다.
+
+## Trash 포트
+
+[trash-ports](Scenarios/TrashPorts/TrashPortsScenario.cs)는 TR-06이 부르는 RP-70~72를, 처리가 서로 다른 지점에서 멈춘 트리 8개로 잰다. FA-02의 포인터 갱신 RP-68도 함께 잰다. 트리 6개는 폴더 5,051개와 파일 25,000개로 이루어지고, 2개는 한 폴더에 파일 50,000개가 있다. 같은 Mount에 파일 5만 개와 작업 2만 건, 다른 Mount에 파일 10만 개를 더했다.
+
+```powershell
+dotnet run --project benchmarks/sql -- run trash-ports
+```
+
+2026-12 검토에서 RP-72의 영구 삭제 조건에 `lifecycle_status IN ('TRASHED', 'PURGING')`을 따로 적었다. 같은 뜻이 `OR` 안에만 있으면 플래너가 인덱스 조건으로 쓰지 못한다. 그래서 파일 5만 개 폴더의 80%를 지운 시점에 batch마다 이미 지운 40,000행을 읽고 버렸다. 고친 뒤 4.839ms·1,699버퍼가 0.460ms·413버퍼로 줄었고 다른 케이스는 그대로였다.
+
+워밍업 1회 뒤 5회 실행한 서버 시간 중앙값과 그 실행의 공유 버퍼 hit이다(read는 모두 0). batch는 100개다.
+
+| 조회 | ms | 버퍼 |
+|---|---:|---:|
+| RP-72 TRASH, 시작 직후 | 0.420 | 419 |
+| RP-72 TRASH, 폴더 전부와 파일 절반 처리 | 4.462 | 8,307 |
+| RP-72 TRASH, 남은 항목 없음(전체 순회) | 11.469 | 30,468 |
+| RP-72 RESTORE, 폴더 전부와 파일 절반 처리 | 4.866 | 8,301 |
+| RP-72 PURGE, 폴더 절반을 파일과 함께 처리 | 5.367 | 8,455 |
+| RP-72 PURGE, 파일 전부와 폴더 절반 처리 | 0.910 | 887 |
+| RP-72 TRASH, 한 폴더의 파일 5만 개 중 80% 처리 | 0.483 | 412 |
+| RP-72 PURGE, 한 폴더의 파일 5만 개 중 80% 처리 | 0.504 | 413 |
+| RP-70, 트리 밖의 끝나지 않은 작업 200건 | 0.666 | 1,704 |
+| RP-71, 기다리는 작업 없음 | 0.038 | 3 |
+| RP-68, 파일의 첫 메타데이터 결과 | 0.518 | 51 |
+
+RP-72는 batch마다 루트부터 다시 내려가므로 비용이 열린 폴더 수에 비례하며, 폴더 하나에 약 6버퍼다. [cursor를 쓰지 않는 이유](../../docs/repositories/trash-repositories.md#남은-항목)
 
 ## 시나리오 작성
 

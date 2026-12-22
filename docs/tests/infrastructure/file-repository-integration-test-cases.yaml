@@ -451,3 +451,37 @@ contracts:
         when: T와 양수 배치 크기로 조회한다.
         then:
           - 성공한 빈 배치를 반환한다.
+
+  - repository_id: RP-68
+    entrypoint: IFileAnalysisResultPointerWriter.TryAdvanceAsync
+    provider: PostgreSQL
+    use_case: FA-02
+    source: docs/repositories/file-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisResultPointerWriter.cs
+    notes:
+      - 조건부 UPDATE를 활성 트랜잭션에서 즉시 실행한다. SaveChangesAsync 없이 커밋된다.
+      - 항목 행을 먼저 잠근 뒤 files 행을 바꾼다.
+    cases:
+      - id: RP-68-DB-01
+        given: 같은 파일에 COMPLETED METADATA, PENDING THUMBNAIL, COMPLETED MALWARE_SCAN 실행이 있다.
+        when: 트랜잭션 없이 METADATA로 호출하고, 트랜잭션 안에서 THUMBNAIL과 MALWARE_SCAN으로 각각 호출한다.
+        then:
+          - 트랜잭션이 없으면 InvalidOperationException이고, 결과가 없거나 포인터가 없는 유형이면 ArgumentException이다.
+          - 두 포인터는 null로 남는다.
+      - id: RP-68-DB-02
+        given: 버전 7인 파일에 순서 1·2·3의 METADATA 결과와 순서 1의 THUMBNAIL 결과가 있다. 순서 2는 PARTIAL이다.
+        when: METADATA를 순서 2, 1, 2, 3으로, 이어서 THUMBNAIL을 각각 커밋하며 호출한다.
+        then:
+          - 처음은 옮기고 직전 포인터가 비어 있었다고 알린다. 더 작거나 같은 순서는 옮기지 않는다. 순서 3은 옮기고 비어 있지 않았다고 알린다.
+          - THUMBNAIL 포인터는 따로 옮긴다. 항목의 버전 7과 updated_at은 그대로다.
+      - id: RP-68-DB-03
+        given: 포인터가 비어 있는 파일과 COMPLETED METADATA 결과가 있다.
+        when: 포인터를 옮긴 트랜잭션 콜백이 실패를 반환한다.
+        then:
+          - 롤백되어 포인터가 null로 남는다.
+      - id: RP-68-DB-04
+        given: A와 B가 같은 파일을 버전 1로 읽었다. A는 자동 태그, B는 검사 통과를 반영하려 한다.
+        when: A가 포인터를 옮긴 뒤 B가 검사 판정을 저장한다. B의 대기를 확인하고 A가 파일 버전을 올려 커밋한다.
+        then:
+          - 교착 없이 A가 커밋된다. B는 A를 기다렸다가 PRECONDITION_FAILED를 반환한다.
+          - 포인터는 A의 결과를 가리킨다.

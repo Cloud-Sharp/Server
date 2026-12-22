@@ -149,11 +149,17 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFileTagWriter, FileTagWriter>();
         services.AddScoped<IFileAnalysisAutoTagReader, FileAnalysisAutoTagReader>();
         services.AddScoped<IFileAnalysisWriter, FileAnalysisWriter>();
+        services.AddScoped<IFileAnalysisResultPointerWriter, FileAnalysisResultPointerWriter>();
         services.AddScoped<IFileAnalysisReader, FileAnalysisReader>();
         services.AddScoped<IFileAnalysisMaintenanceReader, FileAnalysisReader>();
         services.AddScoped<IShareLinkWriter, ShareLinkWriter>();
         services.AddScoped<IShareLinkRevoker, ShareLinkRevoker>();
         services.AddScoped<ITrashOperationWriter, TrashOperationWriter>();
+        services.AddScoped<ITrashOperationReader, TrashOperationReader>();
+        var trashBatchSize = configuration.GetValue("Workers:Trash:BatchSize", 100);
+        if (trashBatchSize < 1) throw new InvalidOperationException("Invalid worker trash batch size.");
+        services.AddScoped<ITrashTreeReader>(provider =>
+            new TrashTreeReader(provider.GetRequiredService<AppDbContext>(), trashBatchSize));
         var recovery = configuration.GetSection("Workers:TrashRecovery").Get<TrashRecoverySettings>()
             ?? new TrashRecoverySettings();
         if (recovery.MaxAttempts < 1 || recovery.PendingDelay < TimeSpan.Zero
