@@ -103,10 +103,10 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 |---|---|---|
 | [TR-08](trash-use-cases.md#작업-재시도복구-tr-08) | RP-65 작업 → `TrashOperationRequested`와 작업 PublicId | 재시도 가능 실패는 `Retry`, 전달 지연·도메인 점유 만료는 새 요청 이벤트를 등록한다. 재시도 소진 건은 제외한다. |
 | [FA-03](file-analysis-use-cases.md#실행-복구-fa-03) 전달 누락·시간 초과 | RP-66 분석 → `FileAnalysisPlanned`와 **분석 PublicId** | 대기 중인 실행은 같은 분석 ID로 재전달한다. 시간 상한을 넘긴 실행은 실패 처리 후 업무 재시도 규칙을 적용한다. |
-| FA-03 계획 누락 | RP-67 파일 → `FileCreated`와 **파일 PublicId** | FA-01의 계획·저장 단계를 재사용한다. |
+| FA-03 계획 누락 | RP-67 파일 → `FileCreated`와 **파일 PublicId** | FA-01과 같은 [계획 흐름](../../src/CloudSharp.Core/UseCases/FileAnalyses/FileAnalysisPlanningWorkflow.cs)으로 다시 계획한다. |
 
 - `Unpublished`·`InFlight`·`Quarantined`·`Suspected`는 업무 변경과 이벤트 등록을 모두 건너뛴다. `Suspected`는 원본을 보존하고 경보에 필요한 EventId·그룹·경과 시간을 운영 로그에 전달한다. 조회 장애는 실패로 반환하고 남은 후보 처리를 중단한다.
-- [현재 FA-01](../../src/CloudSharp.Core/UseCases/FileAnalyses/Planning/PlanFileAnalysesUseCase.cs)은 직접 트랜잭션을 연다. FA-03은 `PlanLockedAsync`로 계획과 저장을 기존 트랜잭션 안에서 실행한다. RP-67 잠금을 풀고 FA-01을 다시 시작하거나 트랜잭션을 중첩하지 않는다.
+- FA-03은 FA-01을 호출하지 않는다. 두 유즈케이스가 `FileAnalysisPlanningWorkflow`를 함께 쓰고 트랜잭션은 각자 연다. FA-01은 저장만 트랜잭션으로 묶고, FA-03은 RP-67 잠금을 보유한 트랜잭션에서 준비와 저장을 모두 실행한다.
 - 실제로 저장된 건만 복구 건수에 포함한다. 업무 요청은 새 EventId를 발급한다. 인프라 인계는 기존 EventId와 JobId를 유지한다.
 
 ## 검증 기준

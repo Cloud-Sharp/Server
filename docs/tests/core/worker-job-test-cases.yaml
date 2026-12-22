@@ -414,7 +414,7 @@ use_cases:
           - 다음 페이지까지 진행하고 메타데이터 실행에 대해서만 새 EventId의 FileAnalysisPlanned를 등록한다.
       - id: FA-03-DELIVERY-03
         given: RP-67이 잠근 파일에 메타데이터 이력이 없고 FileCreated의 전달 이력이 없다.
-        when: FA-03이 FA-01의 계획 단계를 호출한다.
+        when: FA-03이 FA-01과 공유하는 계획 흐름을 실행한다.
         then:
           - 잠금과 분석 등록, 이벤트 저장을 같은 트랜잭션에서 실행하고 실제로 계획한 파일 수만 센다.
       - id: FA-03-DELIVERY-04

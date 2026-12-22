@@ -152,8 +152,8 @@ public sealed class RecoverFileAnalysesUseCaseTests
         Assert.That(harness.FileUpdates, Is.Empty);
     }
 
-    [TestCase(TestName = "FA-03-06 ExecuteAsync_ShouldReplanEligibleFileThroughPlanningUseCase")]
-    public async Task ExecuteAsync_ShouldReplanEligibleFileThroughPlanningUseCase()
+    [TestCase(TestName = "FA-03-06 ExecuteAsync_ShouldReplanEligibleFile")]
+    public async Task ExecuteAsync_ShouldReplanEligibleFile()
     {
         var harness = new FileAnalysisTestHarness();
         var file = FileAnalysisTestData.File(
@@ -178,6 +178,50 @@ public sealed class RecoverFileAnalysesUseCaseTests
         Assert.That(planned.AnalysisPublicId, Is.EqualTo(add.Analysis.PublicId));
         Assert.That(planned.TransactionId, Is.EqualTo(add.TransactionId));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldSkipDisabledScanInReplanTransaction()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File(version: 7);
+        harness.ScanPolicy = FileAnalysisTestData.ScanPolicy(enabled: false);
+        harness.SeedFile(file);
+        harness.UnplannedFilePublicIds = [file.PublicId];
+
+        var result = await harness.Recover.ExecuteAsync(new RecoverFileAnalysesCommand());
+
+        var dto = FileAnalysisTestData.Success(result);
+        Assert.That(dto.ReplannedFileCount, Is.EqualTo(1));
+        var transactionId = harness.Transaction.CommittedTransactionIds.Single();
+        Assert.That(harness.Transaction.TransactionIds, Is.EqualTo(new[] { transactionId }));
+        var add = harness.AnalysisAdds.Single();
+        Assert.That(add.Analysis.AnalysisType, Is.EqualTo(FileAnalysisType.Metadata));
+        Assert.That(add.TransactionId, Is.EqualTo(transactionId));
+        var update = harness.FileUpdates.Single();
+        Assert.That(update.ExpectedVersion, Is.EqualTo(7));
+        Assert.That(update.File.ScanStatus, Is.EqualTo(FileScanStatus.Skipped));
+        Assert.That(update.TransactionId, Is.EqualTo(transactionId));
+        Assert.That(harness.Saves.Single().TransactionId, Is.EqualTo(transactionId));
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ShouldRollbackReplanOnSaveFailure()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        harness.SeedFile(file);
+        harness.UnplannedFilePublicIds = [file.PublicId];
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable));
+
+        var result = await harness.Recover.ExecuteAsync(new RecoverFileAnalysesCommand());
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        Assert.That(harness.AnalysisAdds.Select(item => item.Analysis.AnalysisType),
+            Is.EqualTo(new[] { FileAnalysisType.MalwareScan, FileAnalysisType.Metadata }));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.Transaction.CommitCount, Is.Zero);
+        Assert.That(harness.CommittedCalls, Is.Empty);
     }
 
     [TestCase(TestName = "FA-03-07 ExecuteAsync_ShouldStopAfterDependencyFailureAndPreservePriorCommit")]
