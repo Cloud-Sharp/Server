@@ -41,6 +41,19 @@ public sealed class ShareLinkTests
         Assert.That(result.Value.Version, Is.EqualTo(1));
     }
 
+    [Test]
+    public void Reconstitute_ShouldRejectAccessBeforeCreation()
+    {
+        // Arrange
+        var beforeCreation = Now.AddDays(-1).AddTicks(-1);
+
+        // Act
+        TestDelegate act = () => Stored(ShareLinkStatus.Active, lastAccessedAt: beforeCreation);
+
+        // Assert
+        Assert.That(act, Throws.ArgumentException);
+    }
+
     [TestCase(ShareLinkStatus.Active)]
     [TestCase(ShareLinkStatus.Disabled)]
     public void GetEffectiveStatus_ShouldReturnExpiredAtExpiryTime(ShareLinkStatus status)

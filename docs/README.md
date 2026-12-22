@@ -60,6 +60,7 @@
 - [File Repository](repositories/file-repositories.md) — 파일 조회·변경 등록, 분석·태그 일괄 조회, 접근 판정·스캔 설정 조회와 후속 Worker·관리자 조회
 - [Content Repository](repositories/content-repositories.md) — 위치 목록·공개 탐색 목록·검색 조회, 유즈케이스별 포트 호출 순서와 재사용 포트, 정렬 인덱스·cursor 기본값
 - [Tag Repository](repositories/tag-repositories.md) — Tag 목록·조회와 잠금 조회, 이름 확인, Tag·연결 변경과 일괄 제거·이동, 자동 태그 Tag 조회, 저장 오류 변환
+- [Share Link Repository](repositories/share-link-repositories.md) — SH-01~14가 요구하는 포트, RP-82~94 관리·공개 접근 조회와 변경·집계·정리, Redis grant 저장소, 포트가 없는 요구와 저장소 기본값
 - [Trash Repository](repositories/trash-repositories.md) — RP-69~72 휴지통 작업 조회, 앞선 작업 대기, 하위 항목 batch 조회
 
 ## 도메인 이벤트

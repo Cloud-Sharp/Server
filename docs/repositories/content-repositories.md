@@ -83,7 +83,7 @@ Content 유즈케이스와 SH-09가 쓰지만 다른 문서가 계약을 정하�
 | RP-38 `IFileAnnotationReader` | CT-01~04, SH-09(미리보기·태그) | [File Repository](file-repositories.md#저장소-계약) | 태그 projection 구현 · 분석 projection 후속 |
 | RP-40 `IMalwareScanPolicyReader` | CT-01~04, SH-09(접근 상태) | [File Repository](file-repositories.md#저장소-계약) | `Default` 반환 · 설정 저장소 후속 |
 | `IMountAuthorizationService`(RP-23·12), `ISpaceAuthorizationService`(RP-12) | CT-01~03은 [Mount 인가 필터](../../src/CloudSharp.Api/Endpoints/Mounts/MountAuthorizationFilter.cs), CT-04는 [Space 인가 필터](../../src/CloudSharp.Api/Endpoints/Spaces/SpaceAuthorizationFilter.cs)가 유즈케이스 전에 호출 | [Mount Repository](mount-repositories.md#저장-선행-조건과-트랜잭션) · [Space Repository](space-repositories.md#저장소-계약) | 구현 · endpoint와 함께 연결 |
-| `IShareLinkAccessReader`, `IShareLinkDownloadCounter` | SH-09(링크 접근 조회, 접근 시각 갱신) | [Share Link 유즈케이스](../use-cases/share-link-use-cases.md#core-구현-계약) | 구현 · 등록 |
+| RP-86 `IShareLinkAccessReader`, RP-90 `IShareLinkDownloadCounter` | SH-09(링크 접근 조회, 접근 시각 갱신) | [Share Link Repository](share-link-repositories.md#저장소-계약) | 후속 |
 
 ## 저장소 기본값
 

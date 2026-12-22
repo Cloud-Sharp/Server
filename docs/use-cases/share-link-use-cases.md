@@ -54,22 +54,22 @@ stateDiagram-v2
 
 ## 유즈케이스 목록
 
-| ID | 유즈케이스 | 사용 주체 | API | 행위자·조건 | 성공 결과 |
-|---|---|---|---|---|---|
-| SH-01 | 공유 링크 목록 조회 | API | `GET M/share-links` | Mount `FILES_READ`와 Space `SHARES_VIEW` | 200, `items`, `nextCursor` |
-| SH-02 | 공유 링크 생성 | API | `POST M/share-links` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한(기본값 1), `Idempotency-Key` | 201, 링크, 한 번만 주는 `shareToken`·`shareUrl`, `ETag`, `Location: L` |
-| SH-03 | 공유 링크 상세 조회 | API | `GET L` | `FILES_READ`와 `SHARES_VIEW` | 200, 링크와 ETag |
-| SH-04 | 공유 정책 변경 | API | `PATCH L` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match` | 200, 링크와 ETag |
-| SH-05 | 공유 링크 비활성화 | API | `POST L/disable` | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match` | 200, 링크와 ETag |
-| SH-06 | 공유 링크 다시 활성화 | API | `POST L/activate` | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match` | 200, 링크와 ETag |
-| SH-07 | 공유 링크 폐기 | API | `DELETE L` | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match` | 204와 ETag |
-| SH-08 | 공개 검증 | API | `POST P/verify` | 유효한 token, 비밀번호 | 200, 공개 링크 정보 |
-| SH-09 | 공개 탐색 | API | `POST P/browse` | 유효한 token, 비밀번호, 폴더 링크 | 200, `folder`, `ancestors`, `items`, `nextCursor` |
-| SH-10 | 공개 다운로드 grant 발급 | API | `POST P/download-grants` | 유효한 token, 비밀번호, 링크 정책 | 201, `downloadUrl`, `expiresAt` |
-| SH-11 | 공유 grant 스트림 검사·집계 (내부) | API | 없음. `GET /public/v2/downloads/{downloadToken}`의 Download 유즈케이스가 호출 | subject가 `SHARE_LINK`인 grant | 스트림 허용 여부, 시도·완료 수 |
-| SH-12 | 만료 처리 (내부) | Worker | 없음. 주기 Worker | 시스템 | 만료 시각이 지난 링크의 `EXPIRED` 전이 |
-| SH-13 | 대상 영구 삭제에 따른 폐기 (내부) | Worker | 없음. TR-06의 PURGE batch가 호출 | 시스템 | 대상 링크의 `REVOKED` 전이 |
-| SH-14 | 끝난 링크 정리 (내부) | Worker | 없음. 주기 cleanup job과 TR-09 | 시스템 | 링크 행 hard delete |
+| ID    | 유즈케이스                   | 사용 주체  | API                                                                | 행위자·조건                                                                         | 성공 결과                                                           |
+| ----- | ----------------------- | ------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| SH-01 | 공유 링크 목록 조회             | API    | `GET M/share-links`                                                | Mount `FILES_READ`와 Space `SHARES_VIEW`                                        | 200, `items`, `nextCursor`                                      |
+| SH-02 | 공유 링크 생성                | API    | `POST M/share-links`                                               | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한(기본값 1), `Idempotency-Key` | 201, 링크, 한 번만 주는 `shareToken`·`shareUrl`, `ETag`, `Location: L` |
+| SH-03 | 공유 링크 상세 조회             | API    | `GET L`                                                            | `FILES_READ`와 `SHARES_VIEW`                                                    | 200, 링크와 ETag                                                   |
+| SH-04 | 공유 정책 변경                | API    | `PATCH L`                                                          | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match`            | 200, 링크와 ETag                                                   |
+| SH-05 | 공유 링크 비활성화              | API    | `POST L/disable`                                                   | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match`               | 200, 링크와 ETag                                                   |
+| SH-06 | 공유 링크 다시 활성화            | API    | `POST L/activate`                                                  | `FILES_READ`와 `SHARES_MANAGE`, 활성 Space·Mount, 권한 상한, 링크 `If-Match`            | 200, 링크와 ETag                                                   |
+| SH-07 | 공유 링크 폐기                | API    | `DELETE L`                                                         | `FILES_READ`와 `SHARES_MANAGE`, 보관 상태에서도 허용(기본값 4), 링크 `If-Match`               | 204와 ETag                                                       |
+| SH-08 | 공개 검증                   | API    | `POST P/verify`                                                    | 유효한 token, 비밀번호                                                                | 200, 공개 링크 정보                                                   |
+| SH-09 | 공개 탐색                   | API    | `POST P/browse`                                                    | 유효한 token, 비밀번호, 폴더 링크                                                         | 200, `folder`, `ancestors`, `items`, `nextCursor`               |
+| SH-10 | 공개 다운로드 grant 발급        | API    | `POST P/download-grants`                                           | 유효한 token, 비밀번호, 링크 정책                                                         | 201, `downloadUrl`, `expiresAt`                                 |
+| SH-11 | 공유 grant 스트림 검사·집계 (내부) | API    | 없음. `GET /public/v2/downloads/{downloadToken}`의 Download 유즈케이스가 호출 | subject가 `SHARE_LINK`인 grant                                                   | 스트림 허용 여부, 시도·완료 수                                              |
+| SH-12 | 만료 처리 (내부)              | Worker | 없음. 주기 Worker                                                      | 시스템                                                                            | 만료 시각이 지난 링크의 `EXPIRED` 전이                                      |
+| SH-13 | 대상 영구 삭제에 따른 폐기 (내부)    | Worker | 없음. TR-06의 PURGE batch가 호출                                         | 시스템                                                                            | 대상 링크의 `REVOKED` 전이                                             |
+| SH-14 | 끝난 링크 정리 (내부)           | Worker | 없음. 주기 cleanup job과 TR-09                                          | 시스템                                                                            | 링크 행 hard delete                                                |
 
 구현은 기획서 로드맵의 share link(P2-07, P0)에 맞추며, 선행 작업인 download grant·stream(P2-06)과 Folder·File metadata(P2-02) 뒤에 진행한다. [공유 링크 저장소](../events/share-link-events.md#저장-경로)가 업무 변경과 Outbox 이벤트를 같은 트랜잭션에서 저장한다. TR-06에서 SH-13의 대상별 폐기까지 연결했다. 감사 저장과 TR-09의 영구 삭제 대상 링크 정리는 별도 작업이다.
 
@@ -308,7 +308,7 @@ SH-01 항목, SH-02~06 응답과 SH-03 상세는 같은 형식이다.
 Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Range 요청마다 호출하는 공유 쪽 검사와 집계다. grant 자체의 검증, Range·`If-Range` 처리, 응답 header와 저장소 경로 확인은 Download 설계가 정한다. 실패는 다운로드 계약대로 404다.
 
 1. **재검사(기본값 12).** 링크를 내부 ID로 다시 읽는다(`IShareLinkAccessReader`). 유효 상태가 `ACTIVE`이고, 버전이 grant의 정책 버전과 같고, Space가 `ACTIVE`·`ARCHIVED`여야 한다. 그다음 FL-03(`SHARE`)과 공유 root 범위(폴더 링크) 또는 대상 일치(파일 링크)를 다시 확인한다. 그래서 정책 변경·비활성화·폐기·만료, 대상의 휴지통 이동, root 밖으로의 이동, 탐지와 대응 단계 상향이 다음 Range 요청부터 반영된다.
-2. **시작(기본값 6).** `DOWNLOAD` grant에 시도 표시가 아직 없으면 첫 스트림 요청으로 본다. 이때 한도가 있고 완료 수가 한도에 이르렀으면 404로 거부한다. 통과하면 grant 기록에 시도 표시를 원자적으로 남기고(예: Redis `HSETNX`), 표시를 처음 남긴 요청만 `download_attempt_count`를 1 올린다. 이미 시작한 grant의 이어받기는 한도 때문에 끊지 않는다.
+2. **시작(기본값 6).** `DOWNLOAD` grant에 시도 표시가 아직 없으면 첫 스트림 요청으로 본다. 이때 한도가 있고 완료 수가 한도에 이르렀으면 404로 거부한다. 통과하면 grant 기록에 시도 표시를 원자적으로 남기고, 표시를 처음 남긴 요청만 `download_attempt_count`를 1 올린다. 이미 시작한 grant의 이어받기는 한도 때문에 끊지 않는다. 그 사이 만료된 grant에는 시도·완료 표시를 남기지 않는다([저장소 기본값 6](../repositories/share-link-repositories.md#저장소-기본값)).
 3. **완료(기본값 6).** 파일의 마지막 바이트를 담은 응답을 끝까지 보낸 뒤 grant 기록에 완료 표시를 원자적으로 남기고, 처음 남긴 경우에만 완료 수를 조건부로 1 올린다. 조건은 완료 수가 시도 수보다 작고, 한도가 있으면 한도보다 작은 것이다. 조건 때문에 올리지 못하면 로그와 지표만 남긴다.
 4. **오류 격리.** 집계가 실패해도 전송을 실패시키지 않는다. 집계는 링크 버전을 올리지 않는다.
 
@@ -432,7 +432,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 - 공개 입력과 생성 결과의 `ToString`은 token, 비밀번호, 공유 URL을 가린다.
 - **도메인.** `ShareLink`는 `.llm` 설계의 속성에 Mount 내부 ID(기본값 3)와 제목(기본값 8)을 더한다. 다운로드 수와 접근 시각은 읽기 전용 snapshot 값이다(기본값 6·13). 행위는 `Create`·`Reconstitute`, `UpdatePolicy`, `Disable`·`Activate`, `Revoke`·`Expire`, `CanBrowse`·`CanPreview`·`CanDownload`이며, 시각은 `DateTimeOffset now`로 받는다. 유효 상태 계산(기본값 5)을 더하고, `.llm`의 `RecordAttempt`·`RecordCompleted` 대신 집계 포트를 쓴다(기본값 6). `Revoke`는 끝난 링크에서 바꾸지 않고 성공한다(`.llm`의 반복 폐기 멱등). `Disable`·`Activate`는 이미 목표 상태이면 바꾸지 않는다(기본값 7).
 
-포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다. 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
+포트 이름은 구현할 때 조정할 수 있지만 책임은 다음과 같이 나눈다. 유즈케이스별 호출 순서와 PostgreSQL·Redis 저장소 계약은 [Share Link Repository](../repositories/share-link-repositories.md)에 있다. 쓰기 포트를 트랜잭션 밖에서 호출하면 programmer error로 처리한다.
 
 | 포트 | 책임 |
 |---|---|
@@ -440,7 +440,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | `IShareLinkListReader` | Mount의 링크를 유효 상태·대상·생성자 조건과 생성 시각·PublicId 순서로 한 페이지 읽는다. 대상 요약과 생성자를 함께 읽는다. |
 | `IShareLinkWriter` | 새 링크를 등록하고 내부 ID를 돌려준다. 정책·상태 변경을 관찰한 버전으로 등록하며 다운로드 수와 접근 시각 열은 쓰지 않는다. 한도 CHECK 위반은 `SHARE_DOWNLOAD_LIMIT_TOO_SMALL`로 바꾼다. |
 | `IShareLinkAccessReader` | token 해시나 링크 내부 ID로 링크, Space·Mount 상태, 공유 대상(종류·이름·상태, 파일이면 공개 파일 필드)과 조상 사슬의 상태를 한 번의 조회로 읽는다. 공개 요청과 스트림의 Range 요청마다 호출되기 때문이다. |
-| `IShareLinkDownloadCounter` | 시도 수 증가, 조건부 완료 수 증가, 접근 시각의 조건부 갱신을 버전 밖에서 한다(기본값 6·13). |
+| `IShareLinkDownloadCounter` | 시도 수 증가, 조건부 완료 수 증가, 접근 시각의 조건부 갱신을 버전 밖에서 한다(기본값 6·13). 트랜잭션을 요구하지 않는다. 링크가 이미 정리되어 없으면 오류로 보지 않는다([저장소 기본값 3](../repositories/share-link-repositories.md#저장소-기본값)). |
 | `IShareLinkRevoker` | 현재 트랜잭션에서 지정 항목들을 대상으로 하는 `ACTIVE`·`DISABLED` 링크를 읽어 폐기를 등록한다(SH-13). |
 | `IShareLinkMaintenanceReader` | 만료 시각이 지난 `ACTIVE`·`DISABLED` 링크를 batch로 읽는다(SH-12). |
 | `IShareLinkCleaner` | 보존 기간이 지난 끝난 링크를 batch로 지운다(SH-14). TR-09에는 `purgedAt`이 기준 시각 이전인 `PURGED` 항목을 참조하는 링크를 집합 단위로 지우는 메서드를 따로 두며, TR-09가 같은 기준 시각으로 메타데이터 정리보다 먼저 호출한다. |
@@ -484,7 +484,7 @@ Download 유즈케이스의 스트림이 subject가 `SHARE_LINK`인 grant의 Ran
 | 10  | 공개 오류 코드와 확인 순서      | 링크 수준 실패는 `SHARE_NOT_FOUND`, 유효한 링크 안의 항목 수준 실패는 하나의 404 `SHARE_ITEM_NOT_FOUND`로 묶는다(`SHARE_BROWSE_OUT_OF_SCOPE` 대신). 비밀번호를 대상 상태보다 먼저 확인하고, 파일 링크의 탐색은 409 `SHARE_INVALID_TARGET`이다.                                                                                                                                                                                        | 범위 밖 항목만 `SHARE_BROWSE_OUT_OF_SCOPE`, 없는 항목은 `SHARE_NOT_FOUND`로 한다. 존재하는 PublicId를 가려낼 수 있고, 항목 하나를 못 찾았는데 링크 전체가 죽은 것처럼 보인다. 대상 상태를 먼저 확인하면 비밀번호 없이 대상이 휴지통에 있는지 알 수 있다.                                               |
 | 11  | 공개 grant의 멱등 키       | 공개 다운로드 grant 발급에 `Idempotency-Key`를 요구하지 않는다. 발급에는 DB 부수 효과가 없고 응답은 재생할 수 없는 secret이라 같은 키의 재시도는 항상 409가 되며, 익명 요청마다 `idempotency_requests` 행이 24시간 남는다. 사용자 grant의 같은 질문은 Download 설계에서 함께 정한다.                                                                                                                                                                            | `.llm` 공통 계약대로 필수로 두고, 링크 내부 식별자를 actor 구획으로 쓴다.                                                                                                                                                                        |
 | 12  | 공유 grant의 재검증        | 공유 grant의 정책 버전은 발급할 때의 링크 버전이다. 스트림은 Range 요청마다 링크의 유효 상태와 버전, FL-03, 공유 root 범위를 다시 확인한다. 정책·상태가 바뀌면(제목 변경 포함) 이미 발급한 grant가 다음 요청부터 거부되고, 방문자는 새 grant를 받는다.                                                                                                                                                                                                              | (a) 사용자 grant처럼 발급 시점의 정책으로 TTL 동안 유효하게 둔다. 폐기나 비밀번호 변경 뒤에도 최대 5분 동안 내려받을 수 있다. (b) 정책 항목별로 비교한다. 항목마다 비교 규칙이 필요하다.                                                                                                     |
-| 13  | 접근 기록                | 성공한 공개 요청이 `last_accessed_at`을 갱신하되, 마지막 값에서 5분 이상 지났을 때만 조건부로 바꾼다. 실패는 무시하고 버전은 바꾸지 않으며, 관리 응답에 `lastAccessedAt`으로 보인다. `ShareLinkAccessed` 이벤트는 소비자가 없으므로 v1에서 남기지 않는다.                                                                                                                                                                                                    | 요청마다 갱신하고 이벤트를 남긴다. 공개 읽기마다 쓰기와 Outbox 행이 생긴다. 접근 기록을 두지 않으면 오래 쓰지 않은 링크를 찾을 수 없다.                                                                                                                                      |
+| 13  | 접근 기록                | 성공한 공개 요청이 `last_accessed_at`을 갱신하되, 마지막 값에서 5분 이상 지났을 때만 조건부로 바꾼다. 링크 생성 시각보다 이른 값은 저장하지 않는다([저장소 기본값 4](../repositories/share-link-repositories.md#저장소-기본값)). 실패는 무시하고 버전은 바꾸지 않으며, 관리 응답에 `lastAccessedAt`으로 보인다. `ShareLinkAccessed` 이벤트는 소비자가 없으므로 v1에서 남기지 않는다.                                                                                                        | 요청마다 갱신하고 이벤트를 남긴다. 공개 읽기마다 쓰기와 Outbox 행이 생긴다. 접근 기록을 두지 않으면 오래 쓰지 않은 링크를 찾을 수 없다.                                                                                                                                      |
 | 14  | 공개 요청 제한             | 기획서의 IP·token 기준 분당 30회를 비밀번호 확인 실패에 적용하고(IP와 token 해시 조합), 미등록·형식 오류 token은 IP 기준 분당 30회로 센다. 넘으면 그 범위의 공개 공유 요청을 429 `RATE_LIMITED`와 `Retry-After`로 거절한다. 성공한 요청은 IP 기준의 별도 상한(설정값)으로 센다. 제한 저장소 장애는 fail closed로 503이고, 차단은 감사 대상이다.                                                                                                                                      | 모든 요청을 IP·token 기준 분당 30회로 센다. 큰 폴더에서 파일을 하나씩 받는 방문자가 금방 막힌다.                                                                                                                                                           |
 | 15  | 비밀번호 규칙과 멱등 지문       | 계정 비밀번호 등록 정책과 같이 8~128자, 공백만 된 값 거부, trim·정규화 없음으로 하고 `IPasswordHasher`로 해시한다. 공개 요청의 비밀번호는 생략할 수 있고, 보내면 공백만 된 값이 아니고 128자 이하여야 한다. 생성의 멱등 지문에는 비밀번호 원문 대신 유무만 넣는다.                                                                                                                                                                                                        | 4자 이상 PIN을 허용한다. 요청 제한만으로 추측을 막아야 한다. 지문에 비밀번호의 HMAC을 넣는다. 빠른 HMAC 값이 남아, 느린 비밀번호 해시를 우회하는 추측 대상이 된다.                                                                                                                   |
 | 16  | 감사 범위                | 사용자의 생성·정책 변경·비활성화·다시 활성화·폐기, 대상 영구 삭제에 따른 시스템 폐기, 공개 요청 제한 차단과 비밀번호 실패 임계 초과를 AuditEvent로 남긴다. 만료와 성공한 공개 접근·grant 발급은 남기지 않는다. 기록에는 행위자, Space·Mount, 링크 PublicId, 대상 유형과 PublicId, 바뀐 정책 항목의 이름(값 아님), 결과를 담는다.                                                                                                                                                           | `.llm` 범위(생성·폐기·사용 거부)만 남긴다. 비밀번호 제거나 다운로드 허용 같은 노출 확대가 감사에 남지 않는다.                                                                                                                                                     |
