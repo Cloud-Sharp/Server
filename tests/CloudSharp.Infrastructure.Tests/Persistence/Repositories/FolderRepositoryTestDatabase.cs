@@ -14,6 +14,8 @@ using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
+using CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
+using CloudSharp.Infrastructure.Persistence.Repositories.Trash;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using Dapper;
 using FluentResults;
@@ -85,6 +87,8 @@ internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAs
                 SpacePublicId = Guid.CreateVersion7(),
                 OtherSpacePublicId = Guid.CreateVersion7(),
             });
+        await sql.ExecuteAsync(
+            "SELECT setval(pg_get_serial_sequence('spaces', 'id'), (SELECT MAX(id) FROM spaces));");
     }
 
     /// <summary>항목과 태그, Mount를 지우고 기본 Mount M·N·X를 다시 저장한다.</summary>
@@ -94,11 +98,14 @@ internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAs
         await sql.ExecuteAsync("""
             UPDATE spaces
             SET status = 'ACTIVE'::space_status_t, version = 1, updated_at = @CreatedAt,
+                storage_used_bytes = 0, storage_reserved_bytes = 0,
                 archived_at = NULL, deleting_at = NULL, deleted_at = NULL
             WHERE id = ANY(@SpaceIds);
             """, new { SpaceIds = new[] { SpaceId, OtherSpaceId }, CreatedAt });
         await sql.ExecuteAsync(
             "TRUNCATE TABLE outbox_events, mount_user_grants, file_analyses, file_tags, tags, directory_entries, files, folders, mounts RESTART IDENTITY CASCADE");
+        await sql.ExecuteAsync("DELETE FROM spaces WHERE id NOT IN (@SpaceId, @OtherSpaceId);",
+            new { SpaceId, OtherSpaceId });
         var ids = (await sql.QueryAsync<(long Id, long SpaceId)>("""
             INSERT INTO mounts (public_id, space_id, name, visibility, created_at, updated_at)
             VALUES (@MountPublicId, @SpaceId, 'Mount M', 'PRIVATE', @CreatedAt, @CreatedAt),
@@ -385,6 +392,11 @@ internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAs
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
+        services.TryAddScoped<IShareLinkCleaner, ShareLinkCleaner>();
+        services.TryAddScoped<ITrashListReader, TrashListReader>();
+        services.TryAddScoped<ITrashRetentionReader, TrashRetentionReader>();
+        services.TryAddScoped<ITrashOperationAuditWriter, TrashOperationAuditWriter>();
+        services.TryAddScoped<IPurgedContentCleaner, PurgedContentCleaner>();
         return services.BuildServiceProvider();
     }
 
@@ -503,9 +515,17 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
         scope.ServiceProvider.GetRequiredService<IFileAnalysisResultPointerWriter>();
     public IShareLinkWriter ShareLinks => scope.ServiceProvider.GetRequiredService<IShareLinkWriter>();
     public IShareLinkRevoker Revoker => scope.ServiceProvider.GetRequiredService<IShareLinkRevoker>();
+    public IShareLinkCleaner ShareLinkCleaner => scope.ServiceProvider.GetRequiredService<IShareLinkCleaner>();
     public ITrashOperationWriter Trash => scope.ServiceProvider.GetRequiredService<ITrashOperationWriter>();
     public ITrashOperationReader TrashReader => scope.ServiceProvider.GetRequiredService<ITrashOperationReader>();
     public ITrashTreeReader TrashTree => scope.ServiceProvider.GetRequiredService<ITrashTreeReader>();
+    public ITrashListReader TrashList => scope.ServiceProvider.GetRequiredService<ITrashListReader>();
+    public ITrashRetentionReader TrashRetention =>
+        scope.ServiceProvider.GetRequiredService<ITrashRetentionReader>();
+    public ITrashOperationAuditWriter TrashAudit =>
+        scope.ServiceProvider.GetRequiredService<ITrashOperationAuditWriter>();
+    public IPurgedContentCleaner PurgedContent =>
+        scope.ServiceProvider.GetRequiredService<IPurgedContentCleaner>();
     public IUnitOfWork UnitOfWork => scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
     public ITransactionExecutor Executor => scope.ServiceProvider.GetRequiredService<ITransactionExecutor>();
 
