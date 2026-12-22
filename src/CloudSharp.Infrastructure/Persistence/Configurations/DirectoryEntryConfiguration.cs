@@ -103,6 +103,9 @@ public sealed class DirectoryEntryConfiguration : IEntityTypeConfiguration<Direc
         builder.HasIndex(entry => new { entry.TrashOperationId, entry.MountId })
             .HasFilter("trash_operation_id IS NOT NULL")
             .HasDatabaseName("idx_entries_trash_operation");
+        builder.HasIndex(entry => new { entry.TrashedAt, entry.Id })
+            .HasFilter("lifecycle_status = 'TRASHED'")
+            .HasDatabaseName("idx_entries_trashed_at");
         builder.HasIndex(entry => entry.PurgedAt)
             .HasFilter("lifecycle_status = 'PURGED'")
             .HasDatabaseName("idx_entries_purged_at");

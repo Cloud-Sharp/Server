@@ -35,7 +35,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     {
         await database.StartAsync();
         data = new TrashRepositoryTestData(database);
-        await data.EnsureAuditSchemaAsync();
     }
 
     [SetUp]
@@ -52,8 +51,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     [TestCase(TrashOperationType.Trash, true)]
     [TestCase(TrashOperationType.Purge, false)]
     [TestCase(TrashOperationType.Purge, true)]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-78-DB-01")]
     public async Task RecordRequestAsync_ShouldAppendUserAuditOnlyWhenUnitOfWorkSaves(
         TrashOperationType type,
@@ -98,8 +95,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-78-DB-02")]
     public async Task RecordRequestAsync_ShouldRecordSystemPurgeWithResolvedSpaceAndMount()
     {
@@ -131,8 +126,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-78-DB-03")]
     public async Task RecordRequestAsync_WhenTransactionRollsBack_ShouldLeaveRootAndNoAuditWorkOrOutbox()
     {
@@ -169,8 +162,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-78-DB-04")]
     public async Task RecordRequestAsync_WithoutActiveTransaction_ShouldThrowWithoutAuditRow()
     {
@@ -190,8 +181,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-78-DB-05")]
     public async Task RecordRequestAsync_WhenAuditInsertConstraintFailsOnSave_ShouldRollBackRequest()
     {
@@ -241,8 +230,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
 
     [TestCase(FolderRepositoryTestDatabase.UserId)]
     [TestCase(null)]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-79-DB-01")]
     public async Task RecordRestartAsync_ShouldAppendAdministratorAuditAfterConditionalRestart(
         long? originalRequesterUserId)
@@ -292,8 +279,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-79-DB-02")]
     public async Task RecordRestartAsync_AfterRollbackThenRetry_ShouldAppendOnlyOneRestartAuditAndEvent()
     {
@@ -356,8 +341,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-79-DB-03")]
     public async Task RecordRestartAsync_WithoutActiveTransaction_ShouldThrowWithoutAuditRow()
     {
@@ -383,8 +366,6 @@ public sealed class TrashOperationAuditWriterIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-79-DB-04")]
     public async Task RecordRestartAsync_ShouldRecordOnlyRestartAuditForFailedRestoreOperation()
     {

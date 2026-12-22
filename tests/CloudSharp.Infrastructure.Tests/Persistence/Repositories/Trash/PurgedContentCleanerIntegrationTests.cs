@@ -33,8 +33,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     public async Task StopAsync() => await database.DisposeAsync();
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-80-DB-01")]
     public async Task DeleteCompletedOperationsAsync_ShouldDeleteOnlyCompletedOperationsAtOrBeforeCutoff()
     {
@@ -84,8 +82,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-80-DB-02")]
     public async Task DeleteCompletedOperationsAsync_ShouldDetachPurgedItemsAndPreserveOtherReferences()
     {
@@ -172,8 +168,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-80-DB-03")]
     public async Task DeleteCompletedOperationsAsync_ShouldMakeCleanupVisibleInTransactionAndRollback()
     {
@@ -213,8 +207,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-80-DB-04")]
     public async Task DeleteCompletedOperationsAsync_WithoutActiveTransaction_ShouldThrowWithoutChanges()
     {
@@ -240,8 +232,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-81-DB-01")]
     public async Task DeleteExpiredContentAsync_ShouldDeleteOnlyExpiredPurgedItemsInclusively()
     {
@@ -305,8 +295,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-81-DB-02")]
     public async Task DeleteExpiredContentAsync_ShouldDeleteDependentsSubtreeAndPreserveSharedRows()
     {
@@ -392,8 +380,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-81-DB-03")]
     public async Task DeleteExpiredContentAsync_ShouldDeleteDeletableChildAndPreserveProtectedSubtree()
     {
@@ -468,8 +454,6 @@ public sealed class PurgedContentCleanerIntegrationTests
 
     [TestCase(true)]
     [TestCase(false)]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-81-DB-04")]
     public async Task DeleteExpiredContentAsync_InTr09Order_ShouldCommitOrRollBackAllCleanupSteps(bool commit)
     {
@@ -528,8 +512,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-81-DB-05")]
     public async Task DeleteExpiredContentAsync_WithoutActiveTransaction_ShouldThrowWithoutChanges()
     {
@@ -561,8 +543,6 @@ public sealed class PurgedContentCleanerIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-81-DB-06")]
     public async Task DeleteExpiredContentAsync_ShouldDeleteExpiredChildEvenWhenParentIsRetained()
     {
@@ -603,6 +583,69 @@ public sealed class PurgedContentCleanerIntegrationTests
                 Is.EqualTo(activeParentBefore));
             Assert.That(await FolderRepositoryAssertions.ReadEntryAsync(sql, retainedParent.Id),
                 Is.EqualTo(retainedParentBefore));
+        });
+    }
+
+    [Test]
+    [Property("CaseId", "RP-81-DB-07")]
+    public async Task DeleteExpiredContentAsync_ShouldRetainWholePathAboveProtectedDescendantAndLinkedTargets()
+    {
+        var t = FolderRepositoryTestDatabase.CreatedAt;
+        var created = t.AddHours(-5);
+        var trashedAt = t.AddHours(-2);
+        var expiredAt = t.AddTicks(-10);
+        var root = await database.InsertFolderAsync(
+            database.MountId, null, "R", status: ContentLifecycleStatus.Purged,
+            createdAt: created, trashedAt: trashedAt, purgedAt: expiredAt);
+        var middle = await database.InsertFolderAsync(
+            database.MountId, root.Id, "S", status: ContentLifecycleStatus.Purged,
+            createdAt: created, trashedAt: trashedAt, purgedAt: expiredAt);
+        var expiredFile = await database.InsertFileAsync(
+            database.MountId, middle.Id, "F.txt", status: ContentLifecycleStatus.Purged,
+            createdAt: created, trashedAt: trashedAt, purgedAt: expiredAt);
+        var retainedFile = await database.InsertFileAsync(
+            database.MountId, middle.Id, "G.txt", status: ContentLifecycleStatus.Purged,
+            createdAt: created, trashedAt: trashedAt, purgedAt: t.AddTicks(10));
+        var linkedFolder = await database.InsertFolderAsync(
+            database.MountId, null, "X", status: ContentLifecycleStatus.Purged,
+            createdAt: created, trashedAt: trashedAt, purgedAt: expiredAt);
+        var retainedLink = await data.InsertShareLinkAsync(retainedFile, createdAt: created);
+        var expiredLink = await data.InsertShareLinkAsync(linkedFolder, createdAt: created);
+        await using var sql = await database.OpenConnectionAsync();
+        long[] keptIds = [root.Id, middle.Id, retainedFile.Id];
+        var keptBefore = await ReadReferencesAsync(sql, keptIds);
+        var retainedLinkBefore = await ReadShareLinkStateAsync(sql, retainedLink.Id);
+
+        await using (var scope = database.CreateScope())
+        {
+            await using var transaction = await scope.Context.Database.BeginTransactionAsync();
+            AssertSuccess(await scope.PurgedContent.DeleteExpiredContentAsync(t));
+            await transaction.CommitAsync();
+        }
+
+        await Assert.MultipleAsync(async () =>
+        {
+            Assert.That(await CountRowAsync(sql, "directory_entries", expiredFile.Id), Is.Zero);
+            Assert.That(await CountRowAsync(sql, "folders", linkedFolder.Id), Is.EqualTo(1));
+            Assert.That(await CountRowAsync(sql, "share_links", expiredLink.Id), Is.EqualTo(1));
+            Assert.That(await ReadReferencesAsync(sql, keptIds), Is.EqualTo(keptBefore));
+        });
+
+        await using (var scope = database.CreateScope())
+        {
+            await using var transaction = await scope.Context.Database.BeginTransactionAsync();
+            AssertSuccess(await scope.ShareLinkCleaner.DeleteForPurgedContentAsync(t));
+            AssertSuccess(await scope.PurgedContent.DeleteExpiredContentAsync(t));
+            await transaction.CommitAsync();
+        }
+
+        await Assert.MultipleAsync(async () =>
+        {
+            Assert.That(await CountRowAsync(sql, "share_links", expiredLink.Id), Is.Zero);
+            Assert.That(await CountRowAsync(sql, "folders", linkedFolder.Id), Is.Zero);
+            Assert.That(await CountRowAsync(sql, "directory_entries", linkedFolder.Id), Is.Zero);
+            Assert.That(await ReadReferencesAsync(sql, keptIds), Is.EqualTo(keptBefore));
+            Assert.That(await ReadShareLinkStateAsync(sql, retainedLink.Id), Is.EqualTo(retainedLinkBefore));
         });
     }
 

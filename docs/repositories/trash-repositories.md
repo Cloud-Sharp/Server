@@ -2,7 +2,7 @@
 
 휴지통 요청·조회·처리, 보존 기간 만료, 관리자 재시작과 영구 삭제 후 정리에 쓰는 PostgreSQL 계약이다. [Trash 유즈케이스](../use-cases/trash-use-cases.md#core-구현-계약) · [콘텐츠 테이블](../../.llm/database/content.md#trash_operations) · [공통 Repository 계약](persistence-repositories.md#공통-계약)
 
-RP-69~72는 구현하고 DI에 등록했다. **RP-73~81은 설계와 [PostgreSQL 통합 테스트 명세](../tests/infrastructure/trash-repository-integration-test-cases.yaml)까지 작성했다.** 현재 구현체의 해당 메서드 9개는 `NotImplementedException`을 던진다.
+RP-69~81을 모두 구현하고 DI에 등록했다. [PostgreSQL 통합 테스트 명세](../tests/infrastructure/trash-repository-integration-test-cases.yaml)로 검증한다. 이 포트를 쓰는 유즈케이스의 [DI 연결](#후속-포트)은 남아 있다.
 
 ## 유즈케이스별 포트
 
@@ -50,7 +50,7 @@ PURGE는 batch를 두 트랜잭션으로 나누고 그 사이에 저장소 객�
 | RP-80 | [IPurgedContentCleaner](../../src/CloudSharp.Core/Abstractions/Persistence/Trash/IPurgedContentCleaner.cs) `DeleteCompletedOperationsAsync(completedAtCutoff)` | 완료 작업 참조 해제와 작업 행 정리 |
 | RP-81 | 같은 포트 `DeleteExpiredContentAsync(purgedAtCutoff)` | 보존 기한에 도달한 영구 삭제 항목과 종속 행 정리 |
 
-RP-73~75는 이미 등록된 `TrashOperationReader`에 구현한다. 나머지 네 구현체는 해당 메서드를 구현한 뒤 scoped로 등록한다. 포트를 받는 생성자가 `internal`인 유즈케이스에는 DI 연결도 필요하다. 현재 무인자 생성자로 만든 유즈케이스는 유효한 요청에 `DEPENDENCY_UNAVAILABLE`을 반환한다.
+RP-73~75는 `TrashOperationReader`에 있고, 나머지는 포트마다 구현체를 두어 scoped로 등록했다. 포트를 받는 유즈케이스 생성자는 아직 `internal`이다. DI가 무인자 생성자로 만든 유즈케이스는 유효한 요청에 `DEPENDENCY_UNAVAILABLE`을 반환한다.
 
 ### 작업 조회와 중복 확인
 
@@ -66,8 +66,9 @@ RP-75·76은 필터를 적용한 뒤 정렬 위치를 기준으로 `limit + 1`�
 - **RP-75**는 Space·Mount 상태와 무관하게 `status = 'FAILED'`인 작업만 읽는다. 재시도 대기와 소진을 모두 포함한다. `updated_at DESC, public_id DESC`로 정렬하고 두 값을 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)에 담는다. TR-10은 동률 방향을 명시하지 않아 관리자 파일 목록 RP-43과 같은 내림차순을 제안한다.
 - **RP-76·77의 공통 루트 조건**은 `directory_entries.lifecycle_status = 'TRASHED'`이고 현재 `trash_operation_id`가 가리키는 TRASH 작업의 파일 또는 폴더 대상이 그 항목 자신인 것이다. 같은 Mount의 작업과 항목을 연결한다. 함께 처리된 하위 항목은 빠지고, 먼저 따로 휴지통에 들어간 자식은 부모도 휴지통에 있어도 포함한다. 과거 작업이 같은 항목을 가리켜도 현재 참조만 읽는다.
 - **RP-76**은 Space와 Mount를 모두 제한하고 `ALL`·`FILE`·`FOLDER`를 적용한다. `TrashRootReadSnapshot`에는 대상 유형·PublicId, 원래 이름, 부모 내부 ID·PublicId(최상위는 둘 다 `null`), 파일 크기(폴더는 `null`), 루트의 `trashed_at`을 담는다. 조상 경로와 `purgeEligibleAt`은 [TR-01](../use-cases/trash-use-cases.md#휴지통-목록-tr-01)이 구성한다.
+- **RP-76의 조회 비용.** Mount의 루트를 모아 정렬한다. PostgreSQL은 TRASH 작업마다 대상 항목을 찾거나 Mount의 휴지통 항목을 한 번에 읽는 계획 중 싼 쪽을 고른다. 그래서 큰 폴더 하나가 휴지통에 있어도 그 하위 항목을 모두 읽지 않는다. 부모 PublicId와 파일 크기는 정렬 뒤 한 페이지에만 붙인다. `SIZE` 정렬만 모든 루트의 크기를 먼저 읽는다. Space는 작업의 `space_id`로 확인한다. 항목의 `mount_id`와 `space_id`를 함께 거르면 PostgreSQL이 행 수를 너무 적게 추정해 Mount 전체를 읽는 계획을 고른다. 두 테이블 모두 `(mount_id, space_id)`가 같은 Mount를 참조하므로 결과는 같다. [측정](../../benchmarks/sql/README.md#trash-수명-주기-포트)
 - `ALL`은 방향과 무관하게 폴더 다음 파일이다. 그룹 안에서 `TRASHED_AT`은 항목의 `trashed_at`, `NAME`은 `normalized_name`, `SIZE`는 파일의 `size_bytes`와 폴더의 `normalized_name`을 쓴다. 동률에는 항목 PublicId에 같은 방향을 적용한다. 위치 토큰은 정렬 종류·그룹·그룹별 정렬 값·PublicId를 담는다. 폴더의 `SIZE` 토큰도 `NAME` 토큰과 구분한다.
-- **RP-77**은 모든 Mount에서 `trashed_at <= trashedAtCutoff`인 루트를 읽는다. 보관된 Space·Mount는 포함하고 `DELETING`·`DELETED` Space는 제외한다. `trashed_at ASC`, 동률에는 항목 `id ASC`(제안)로 정렬한 뒤 batch 한도를 적용한다. 후보는 Space·Mount 내부 ID와 대상 유형·PublicId다. 조회는 행을 점유하지 않는다. [TR-07](../../src/CloudSharp.Core/UseCases/Trash/RetentionPurges/PurgeExpiredTrashUseCase.cs)이 준 기준 시각을 사용하며 실제 PURGE 등록 여부는 잠금 뒤 다시 판단한다. 한도는 포트 인수가 아니므로 테스트에서는 주입값을 고정한다. 운영 설정 키와 기본값은 미정이다.
+- **RP-77**은 모든 Mount에서 `trashed_at <= trashedAtCutoff`인 루트를 읽는다. 보관된 Space·Mount는 포함하고 `DELETING`·`DELETED` Space는 제외한다. `trashed_at ASC`, 동률에는 항목 `id ASC`(제안)로 정렬한 뒤 batch 한도를 적용한다. 후보는 Space·Mount 내부 ID와 대상 유형·PublicId다. 조회는 행을 점유하지 않는다. [TR-07](../../src/CloudSharp.Core/UseCases/Trash/RetentionPurges/PurgeExpiredTrashUseCase.cs)이 준 기준 시각을 사용하며 실제 PURGE 등록 여부는 잠금 뒤 다시 판단한다. 한도는 포트 인수가 아니라 `Workers:TrashRetention:BatchSize`로 받으며 기본값은 100이다(키와 기본값 모두 제안). 1보다 작으면 시작을 거부한다. 만료된 항목은 부분 인덱스 `idx_entries_trashed_at`으로 찾는다. 부분 인덱스를 쓰려면 상태 조건이 SQL에 상수로 있어야 한다.
 
 ## TR-06 조회
 
@@ -96,7 +97,7 @@ RP-78~81은 호출자의 활성 트랜잭션이 필요하다. 없으면 `Invalid
 
 ### 요청과 재시작 감사
 
-[감사 도메인](../../.llm/domains/audit-event.md)과 [audit_events 설계](../../.llm/database/integration-operations.md#audit_events)를 따른다. 현재 EF 모델에는 감사 테이블 매핑이 없다. RP-78·79의 저장 검증에는 P3-10의 영속 감사 스키마가 필요하다.
+[감사 도메인](../../.llm/domains/audit-event.md)과 [audit_events 설계](../../.llm/database/integration-operations.md#audit_events)를 따른다. 테이블은 [감사 EF 설정](../../src/CloudSharp.Infrastructure/Persistence/Configurations/AuditEventConfiguration.cs)이 매핑한다. 공통 감사 포트와 조회는 P3-10에서 만든다.
 
 | 계약 | 등록 시점 | 행위자와 감사 내용 |
 |---|---|---|
@@ -105,16 +106,28 @@ RP-78~81은 호출자의 활성 트랜잭션이 필요하다. 없으면 `Invalid
 
 - 두 메서드는 기존 행을 수정하지 않고 시도당 한 건을 추가 등록한다. `event_id`는 독립 UUIDv7이고 `source_event_id`는 `null`, `outcome`은 `SUCCESS`다. 요청과 재시작의 감사 유형을 구분하고 Space 내부 ID·PublicId, Mount PublicId, 작업 유형·PublicId, 대상 유형·PublicId와 발생 시각을 보존한다. 감사 자체로 추가 Outbox 이벤트를 만들지 않는다.
 - [새 작업 등록](../../src/CloudSharp.Core/UseCases/Trash/TrashRequestSupport.cs) 시 작업 행은 아직 저장 전이고 snapshot에 요청자 PublicId가 없을 수 있다. 작업과 대상은 전달된 snapshot을 쓰고, 행위자 PublicId는 사용자 내부 ID로 확인한다. [TR-07](../../src/CloudSharp.Core/UseCases/Trash/RetentionPurges/PurgeExpiredTrashUseCase.cs)은 `Location`을 생략하므로 누락된 Space·Mount PublicId를 두 내부 ID로 확인한다. 재시작은 전달받은 변경 후 snapshot과 관리자 ID를 쓴다. 원본 작업을 정리해도 감사 이력은 유지한다.
-- 허용한 필드만 기록하고 토큰·비밀번호·인증 헤더·파일 본문을 담지 않는다. 감사 유형별 `event_type` 값, `subject_*`와 `metadata_json` 사이의 필드 배치 및 재시작 사유 키는 P3-10에서 확정한다. 복원·기존 작업 반환·조건부 갱신 거절·PURGE 완료 시 감사 포트를 생략하는 것은 Core의 책임이다.
+- 허용한 필드만 기록하고 토큰·비밀번호·인증 헤더·파일 본문을 담지 않는다. 복원·기존 작업 반환·조건부 갱신 거절·PURGE 완료 시 감사 포트를 생략하는 것은 Core의 책임이다.
+
+필드 배치는 다음과 같다(제안). P3-10에서 다른 감사 유형과 함께 확정한다.
+
+| 열 | 값 |
+|---|---|
+| `event_type` | 요청은 `TRASH_OPERATION_REQUESTED`, 재시작은 `TRASH_OPERATION_RESTARTED` |
+| `subject_type`·`subject_public_id` | 작업 대상의 유형(`FILE`·`FOLDER`)과 PublicId. 작업 행이 정리된 뒤에도 대상으로 이력을 찾을 수 있다. |
+| `metadata_json` | `mountPublicId`, `operationPublicId`, `operationType`. 재시작에는 `reason`을 더한다. |
+| `occurred_at` | 요청은 작업의 생성 시각, 재시작은 작업의 마지막 변경 시각 |
+| `request_id`·`trace_id`·`ip_address_hash`·`user_agent_summary` | 비워 둔다. 요청 문맥을 전달하는 방법은 P3-10에서 정한다. |
 
 ### 완료 작업과 영구 삭제 항목 정리
 
 [TR-09 호출 코드](../../src/CloudSharp.Core/UseCases/Trash/Cleanups/CleanupPurgedContentUseCase.cs)가 한 번 읽은 시각에서 작업 보존 기간(기본 14일)과 항목 보존 기간(기본 30일)을 각각 뺀다. 포트는 받은 UTC 기준 시각을 포함해 비교한다. [외래 키 순서](../../.llm/database/content.md#관계-생성삭제-순서)에 맞춰 같은 트랜잭션의 앞선 정리 결과를 다음 단계에서 볼 수 있도록 집합 단위 SQL을 실행한다.
 
 1. **RP-80**은 `status = 'COMPLETED'`이고 `completed_at <= completedAtCutoff`인 작업 중 참조 항목이 없거나 전부 `PURGED`인 작업만 고른다. 한 항목이라도 다른 상태이면 해당 작업과 모든 참조를 그대로 둔다. 선택한 작업을 가리키는 `PURGED` 항목의 `trash_operation_id`를 먼저 `null`로 바꾼 뒤 작업을 삭제한다. 항목의 보존 기한은 이 단계에서 검사하지 않는다. `FAILED`도 `completed_at`이 있으므로 시각만으로 삭제하지 않는다.
-2. **공유 링크 정리**는 [IShareLinkCleaner](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkCleaner.cs)가 맡는다. TR-09가 RP-81과 같은 항목 기준 시각을 넘긴다. RP-81은 공유 링크의 별도 보존 정책을 실행하지 않는다.
+2. **공유 링크 정리**는 [IShareLinkCleaner](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkCleaner.cs)가 맡는다. TR-09가 RP-81과 같은 항목 기준 시각을 넘긴다. RP-81은 공유 링크의 별도 보존 정책을 실행하지 않는다. TR-09가 쓰는 `DeleteForPurgedContentAsync`는 구현했다. 파일 대상과 폴더 대상을 두 문장으로 나눠 지우므로, 비용이 전체 링크 수가 아니라 정리할 항목 수에 비례한다. 같은 포트의 `DeleteEndedAsync`(SH-14)가 아직 없어 포트를 DI에 등록하지 않았다.
 3. **RP-81**은 `PURGED`이고 `purged_at <= purgedAtCutoff`인 항목을 대상으로 한다. 보존할 작업·공유 링크가 대상으로 참조하거나 남겨야 할 자식이 있으면 그 항목과 필요한 상위 경로는 다음 실행까지 보존한다(제안). 삭제할 수 있는 항목을 먼저 확정하고 그 항목에 대해서만 종속 행을 정리한다.
-4. 파일의 `latest_metadata_analysis_id`·`latest_thumbnail_analysis_id`를 비운 뒤 `file_analyses`와 `file_tags`를 정리한다. 하위 항목부터 `files`·`folders` 행과 해당 `directory_entries` 행을 지운다. 다른 파일과 공유하는 `tags`, 감사 기록, Outbox는 보존한다. 실제 객체 삭제와 사용량 해제는 TR-06의 책임이다.
+4. 파일의 `latest_metadata_analysis_id`·`latest_thumbnail_analysis_id`를 비운 뒤 `file_analyses`와 `file_tags`를 정리한다. `directory_entries`는 상위와 하위를 한 문장으로 지우고 `files`·`folders` 행은 CASCADE로 함께 지운다. 부모 참조의 RESTRICT는 문장이 끝날 때 검사하므로 깊이별로 나누지 않는다. 다른 파일과 공유하는 `tags`, 감사 기록, Outbox는 보존한다. 실제 객체 삭제와 사용량 해제는 TR-06의 책임이다.
+
+RP-81은 삭제할 항목 수에 비례하는 시간이 든다. 하루치 3,000개에 0.7초, 밀린 33,000개에 8.2초였고 대부분이 행마다 도는 외래 키 확인이다. [측정](../../benchmarks/sql/README.md#trash-수명-주기-포트) 한 번에 지우는 건수의 한도는 두지 않는다. 그래서 십만 건 넘게 밀리면 명령 제한 시간(기본 30초)에 걸릴 수 있다.
 
 대상이 없거나 같은 기준으로 재실행하면 변경 없이 성공한다. 동시 변경으로 외래 키 등 제약을 위반하면 오류를 숨기지 않는다. 한 단계의 실패로 앞선 참조 해제나 링크 삭제만 남지 않도록 전체를 롤백한다.
 

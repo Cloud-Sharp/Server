@@ -36,8 +36,6 @@ public sealed class TrashListReaderIntegrationTests
     public async Task StopAsync() => await database.DisposeAsync();
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-76-DB-01")]
     public async Task ReadPageAsync_ShouldListOnlyTrashRootsWithParentMetadata()
     {
@@ -88,8 +86,6 @@ public sealed class TrashListReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-76-DB-02")]
     public async Task ReadPageAsync_ShouldApplyMountTypeAndLifecycleFilters()
     {
@@ -147,8 +143,6 @@ public sealed class TrashListReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-76-DB-03")]
     public async Task ReadPageAsync_ShouldSortFolderGroupBySizeAndPageAllEntries()
     {
@@ -193,8 +187,6 @@ public sealed class TrashListReaderIntegrationTests
     [TestCase(TrashListSort.Size, true)]
     [TestCase(TrashListSort.TrashedAt, false)]
     [TestCase(TrashListSort.TrashedAt, true)]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-76-DB-04")]
     public async Task ReadPageAsync_ShouldContinueAfterRestoredBoundaryWithItemPublicIdTieBreak(
         TrashListSort sort,
@@ -259,8 +251,6 @@ public sealed class TrashListReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-76-DB-05")]
     public async Task ReadPageAsync_ShouldOrderByNameAndTrashedAtWithoutGapsAcrossGroups()
     {
@@ -309,8 +299,6 @@ public sealed class TrashListReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-76-DB-06")]
     public async Task ReadPageAsync_ShouldRejectMismatchedMalformedAndWrongValueCursors()
     {

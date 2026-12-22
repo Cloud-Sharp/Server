@@ -1,5 +1,5 @@
 # docs/use-cases/trash-use-cases.md의 TR-01~07·09~11을 따른다. TR-08은 Worker 복구 명세에서 다룬다.
-# 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. 현재 EF 모델을 기본으로 하며 RP-78·79는 감사 매핑이 필요하다.
+# 케이스와 입력 변형마다 PostgreSQL 데이터를 격리한다. 현재 EF 모델을 기본으로 한다.
 # 작업은 적은 순서대로 등록하고 id가 그 순서로 커진다. 상태를 적지 않은 작업은 PENDING이다.
 # RP-72의 트리는 루트 R 아래에 파일 r과 폴더 F, F 아래에 파일 f와 폴더 N·S, N 아래에 파일 n, S 아래에 파일 s다.
 # RP-76·77의 휴지통 루트는 TRASHED이며 자신이 대상인 완료 TRASH 작업을 참조한다.
@@ -251,8 +251,6 @@ contracts:
     interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashRetentionReader.cs
     notes:
       - TR-07의 잠금 후 재검사와 분리해 후보 선정만 검증한다. 한도는 테스트에서 고정하며 포트 호출에는 기준 시각만 전달한다.
-    open_questions:
-      - TR-07 후보 batch 크기의 설정 키와 운영 기본값.
     cases:
       - id: RP-77-DB-01
         given: TRASHED 루트 A·B·C의 trashed_at은 각각 T보다 1마이크로초 전, T, T보다 1마이크로초 후다. A와 함께 처리된 하위 항목과 따로 버린 만료 자식 D가 있다. 기한을 넘긴 RESTORING·PURGING 항목도 있다.
@@ -282,11 +280,11 @@ contracts:
     source: docs/repositories/trash-repositories.md
     interface: src/CloudSharp.Core/Abstractions/Persistence/Trash/ITrashOperationAuditWriter.cs
     notes:
-      - P3-10의 audit_events 매핑을 갖춘 실제 PostgreSQL에서 실행한다. 현재 EF 모델에는 해당 테이블이 없다.
+      - audit_events는 EF 모델이 만든 테이블을 사용한다.
       - RP-78·79의 성공 감사마다 event_id는 고유 UUIDv7, source_event_id는 null, outcome은 SUCCESS이며 발생 시각을 기록한다. 감사로 인한 추가 Outbox 메시지는 없다.
       - 행위자·대상·작업은 원본 행과 직접 대조한다. metadata_json은 허용 목록만 담고 토큰·비밀번호·인증 헤더·파일 본문을 포함하지 않는다.
     open_questions:
-      - 요청의 event_type 값과 subject_type·subject_public_id·metadata_json 사이의 대상·작업·Mount 필드 배치.
+      - 저장소 계약에 제안한 event_type 값과 필드 배치의 확정(P3-10).
     cases:
       - id: RP-78-DB-01
         given: 사용자 U와 파일 또는 폴더가 있다. 활성 트랜잭션에서 U의 TRASH 또는 PURGE를 등록하고 루트 전이를 등록했다. 새 작업 행은 아직 저장 전이며 snapshot에는 요청자 내부 ID만 있다.
@@ -325,7 +323,7 @@ contracts:
     notes:
       - RP-78과 같은 감사 스키마와 공통 검증을 적용한다. 원래 요청자는 행위자 결정에 사용하지 않는다.
     open_questions:
-      - 재시작의 event_type 값과 검증된 사유를 기록할 감사 메타데이터 키.
+      - 저장소 계약에 제안한 재시작 event_type 값과 사유 키의 확정(P3-10).
     cases:
       - id: RP-79-DB-01
         given: 원래 요청자 U와 다른 관리자 A가 있다. FAILED 작업의 최초 요청 감사가 보존돼 있다. 요청자가 없는 시스템 작업도 별도로 검증한다.
@@ -430,3 +428,11 @@ contracts:
         then:
           - A와 B의 files와 directory_entries 행만 사라진다. 부모가 정리 대상이 아니어도 기한이 지난 자식은 지운다.
           - P와 Q의 folders와 directory_entries 행은 상태와 purged_at까지 그대로다.
+      - id: RP-81-DB-07
+        given: >-
+          기한이 지난 PURGED 폴더 R 아래에 폴더 S가 있고 S에는 기한이 지난 파일 F와 purged_at이 T보다 1마이크로초 후인 파일 G가 있다.
+          기한이 지난 PURGED 폴더 X와 G를 각각 대상으로 한 공유 링크가 있다.
+        when: 링크를 정리하지 않고 RP-81을 호출해 커밋한다. 이어서 새 트랜잭션에서 DeleteForPurgedContentAsync와 RP-81을 같은 T로 호출해 커밋한다.
+        then:
+          - 첫 실행은 F만 지운다. G의 상위 경로인 S·R과 링크의 대상인 X는 남는다.
+          - 둘째 실행은 X와 그 링크를 지운다. G와 그 링크, S·R은 그대로다.

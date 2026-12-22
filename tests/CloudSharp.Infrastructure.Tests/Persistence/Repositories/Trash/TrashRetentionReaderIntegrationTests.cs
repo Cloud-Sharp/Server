@@ -17,7 +17,7 @@ public sealed class TrashRetentionReaderIntegrationTests
 {
     private const int BatchLimit = 2;
 
-    private readonly FolderRepositoryTestDatabase database = new("cloudsharp_trash_retention_reader");
+    private readonly FolderRepositoryTestDatabase database = new("cloudsharp_trash_retention_reader", BatchLimit);
     private TrashRepositoryTestData data = null!;
 
     [OneTimeSetUp]
@@ -34,11 +34,13 @@ public sealed class TrashRetentionReaderIntegrationTests
     public async Task StopAsync() => await database.DisposeAsync();
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-77-DB-01")]
     public async Task ReadExpiredAsync_ShouldReturnOnlyExpiredTrashRootsInclusively()
     {
+        await using var database = new FolderRepositoryTestDatabase("cloudsharp_trash_retention_reader_batch_three", 3);
+        await database.StartAsync();
+        await database.ResetAsync();
+        var data = new TrashRepositoryTestData(database);
         var t = FolderRepositoryTestDatabase.CreatedAt;
         var rootA = await database.InsertFolderAsync(database.MountId, null, "A", createdAt: t.AddHours(-6));
         var childOfA = await database.InsertFileAsync(database.MountId, rootA.Id, "a.txt", createdAt: t.AddHours(-6));
@@ -46,8 +48,19 @@ public sealed class TrashRetentionReaderIntegrationTests
             TrashOperationType.Trash, rootA, TrashOperationStatus.Completed);
         await data.SetStatesAsync(
             ContentLifecycleStatus.Trashed, operationA, [rootA, childOfA], trashedAt: t.AddTicks(-10));
-        var rootB = await SeedRootAsync(false, "B", trashedAt: t);
-        var rootC = await SeedRootAsync(false, "C", trashedAt: t.AddTicks(10));
+        var rootBEntry = await database.InsertFileAsync(
+            database.MountId, null, "B", createdAt: t.AddHours(-6), updatedAt: FolderRepositoryTestDatabase.UpdatedAt);
+        var rootBOperation = await data.InsertOperationAsync(
+            TrashOperationType.Trash, rootBEntry, TrashOperationStatus.Completed);
+        await data.SetStatesAsync(ContentLifecycleStatus.Trashed, rootBOperation, [rootBEntry], trashedAt: t);
+        var rootB = (Entry: rootBEntry, Operation: rootBOperation);
+        var rootCEntry = await database.InsertFileAsync(
+            database.MountId, null, "C", createdAt: t.AddHours(-6), updatedAt: FolderRepositoryTestDatabase.UpdatedAt);
+        var rootCOperation = await data.InsertOperationAsync(
+            TrashOperationType.Trash, rootCEntry, TrashOperationStatus.Completed);
+        await data.SetStatesAsync(
+            ContentLifecycleStatus.Trashed, rootCOperation, [rootCEntry], trashedAt: t.AddTicks(10));
+        var rootC = (Entry: rootCEntry, Operation: rootCOperation);
         var expiredChild = await database.InsertFolderAsync(database.MountId, rootA.Id, "D", createdAt: t.AddHours(-6));
         var expiredChildOperation = await data.InsertOperationAsync(
             TrashOperationType.Trash, expiredChild, TrashOperationStatus.Completed);
@@ -102,8 +115,6 @@ public sealed class TrashRetentionReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-77-DB-02")]
     public async Task ReadExpiredAsync_ShouldIncludeArchivedAndExcludeDeletingSpacesBeforeLimit()
     {
@@ -150,8 +161,6 @@ public sealed class TrashRetentionReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-77-DB-03")]
     public async Task ReadExpiredAsync_ShouldLimitDeterministicallyAndReflectRestoredRoot()
     {
@@ -211,8 +220,6 @@ public sealed class TrashRetentionReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-77-DB-04")]
     public async Task ReadExpiredAsync_ShouldReturnEmptyWithoutClaimingOperationsWhenNothingExpired()
     {

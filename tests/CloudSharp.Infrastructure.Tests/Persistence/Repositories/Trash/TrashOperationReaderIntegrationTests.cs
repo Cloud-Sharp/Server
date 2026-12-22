@@ -153,8 +153,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-73-DB-01")]
     public async Task ReadAsync_ShouldRestoreSpaceScopedSnapshotWithoutTracking()
     {
@@ -191,8 +189,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-73-DB-02")]
     public async Task ReadAsync_ShouldRestoreRequesterlessOperationInArchivedMount()
     {
@@ -221,8 +217,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-73-DB-03")]
     public async Task ReadAsync_ShouldHideOperationFromOtherSpaceAndReturnNullWhenMissing()
     {
@@ -266,8 +260,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [TestCaseSource(nameof(UnfinishedOperationCases))]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-74-DB-01")]
     public async Task FindUnfinishedAsync_ShouldReturnUnfinishedOperationIgnoringCompletedHistory(
         TrashOperationType type,
@@ -291,8 +283,15 @@ public sealed class TrashOperationReaderIntegrationTests
         var result = await scope.TrashReader.FindUnfinishedAsync(database.MountId, target.Id, type);
 
         var found = RequireSuccess(result);
-        Assert.That(found, Is.Not.Null);
-        TrashRepositoryAssertions.AssertOperationMatchesRow(found!, before);
+        if (status == TrashOperationStatus.Completed)
+        {
+            Assert.That(found, Is.Null);
+        }
+        else
+        {
+            Assert.That(found, Is.Not.Null);
+            TrashRepositoryAssertions.AssertOperationMatchesRow(found!, before);
+        }
         var after = await data.ReadOperationAsync(unfinished.Id);
         var eventsAfter = await independent.ExecuteScalarAsync<int>("SELECT COUNT(*)::int FROM outbox_events");
         Assert.Multiple(() =>
@@ -303,8 +302,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-74-DB-02")]
     public async Task FindUnfinishedAsync_ShouldReturnPendingRestoreTargetingRestoringFile()
     {
@@ -331,8 +328,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-74-DB-03")]
     public async Task FindUnfinishedAsync_ShouldNotUseOtherTypeTargetOrMountRows()
     {
@@ -359,8 +354,6 @@ public sealed class TrashOperationReaderIntegrationTests
 
     [TestCase(true)]
     [TestCase(false)]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-74-DB-04")]
     public async Task FindUnfinishedAsync_ShouldObserveRegistrationOnlyAfterMountLockHolderCommits(bool commit)
     {
@@ -415,8 +408,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-74-DB-05")]
     public async Task FindUnfinishedAsync_WithDuplicateUnfinishedRows_ShouldPropagateInvalidOperationException()
     {
@@ -445,8 +436,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-75-DB-01")]
     public async Task ReadFailedPageAsync_ShouldReadOnlyFailedOperationsWithTheirIdentifiers()
     {
@@ -505,8 +494,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-75-DB-02")]
     public async Task ReadFailedPageAsync_ShouldContinueWithoutGapAfterBoundaryOperationRestarts()
     {
@@ -557,8 +544,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-75-DB-03")]
     public async Task ReadFailedPageAsync_ShouldReturnEmptyPageWithoutCursorWhenNoFailedOperationsExist()
     {
@@ -574,8 +559,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-75-DB-04")]
     public async Task ReadFailedPageAsync_ShouldReturnCursorInvalidForMalformedOrPositionlessTokens()
     {
@@ -592,8 +575,6 @@ public sealed class TrashOperationReaderIntegrationTests
     }
 
     [Test]
-    [Explicit("Pending trash repository implementation.")]
-    [Category("TrashRepositoryPendingContract")]
     [Property("CaseId", "RP-75-DB-05")]
     public async Task ReadFailedPageAsync_ShouldReadFailedOperationsAcrossAllSpaceAndMountStates()
     {

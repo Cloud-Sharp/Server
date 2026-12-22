@@ -32,7 +32,9 @@ namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories;
 /// Folder·Content 저장소 계약 테스트가 공유하는 PostgreSQL 환경이다. 케이스마다 <see cref="ResetAsync"/>로
 /// Mount와 항목을 격리하고, scope와 독립 연결은 호출자가 각자 만든다.
 /// </summary>
-internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAsyncDisposable
+internal sealed class FolderRepositoryTestDatabase(
+    string applicationName,
+    int trashRetentionBatchSize = 100) : IAsyncDisposable
 {
     public const long SpaceId = 1;
     public const long OtherSpaceId = 2;
@@ -62,7 +64,7 @@ internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAs
     public async Task StartAsync()
     {
         postgres = await RepositoryDatabase.CreateAsync(applicationName);
-        services = CreateServices(ConnectionString);
+        services = CreateServices(ConnectionString, trashRetentionBatchSize);
 
         await using var scope = CreateScope();
         await scope.Context.Database.EnsureCreatedAsync();
@@ -376,13 +378,14 @@ internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAs
     };
 
     /// <summary>연결 문자열마다 저장소를 갖춘 컨테이너를 만든다. 케이스 전용 데이터베이스도 같은 구성을 쓴다.</summary>
-    private static ServiceProvider CreateServices(string connectionString)
+    private static ServiceProvider CreateServices(string connectionString, int trashRetentionBatchSize)
     {
         var services = new ServiceCollection();
         services.AddPostgreSqlPersistence(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:PostgreSql"] = connectionString,
+                ["Workers:TrashRetention:BatchSize"] = trashRetentionBatchSize.ToString(),
             })
             .Build());
         services.TryAddScoped<IFileReader, FileReader>();
@@ -393,10 +396,6 @@ internal sealed class FolderRepositoryTestDatabase(string applicationName) : IAs
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.TryAddScoped<IShareLinkCleaner, ShareLinkCleaner>();
-        services.TryAddScoped<ITrashListReader, TrashListReader>();
-        services.TryAddScoped<ITrashRetentionReader, TrashRetentionReader>();
-        services.TryAddScoped<ITrashOperationAuditWriter, TrashOperationAuditWriter>();
-        services.TryAddScoped<IPurgedContentCleaner, PurgedContentCleaner>();
         return services.BuildServiceProvider();
     }
 
