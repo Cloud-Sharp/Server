@@ -2,11 +2,11 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Text.Json;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.UseCases;
-using CloudSharp.Core.UseCases.Workers;
 using CloudSharp.Core.UseCases.Workers.DeadLetterConfirmations;
 using CloudSharp.Core.UseCases.Workers.Dtos;
-using CloudSharp.Core.UseCases.Workers.Executions;
+using CloudSharp.Core.Workers;
 using CloudSharp.Infrastructure.Messaging.DeadLetter;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -122,19 +122,24 @@ internal sealed class ConsumerGroupRunner(
             && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var parsed) ? parsed : null;
         var eventType = isObject && root.TryGetProperty("eventType", out var type)
             && type.ValueKind == JsonValueKind.String ? type.GetString() : null;
-        var command = new ExecuteWorkerJobCommand(group, _consumer, entry.Id.ToString(),
+        var received = new ReceivedJobMessage(group, _consumer, entry.Id.ToString(),
             eventId, eventType, isObject ? EventStreamCodec.Decode(root) : null);
 
         await using var scope = scopes.CreateAsyncScope();
-        var execute = scope.ServiceProvider
-            .GetRequiredService<IUseCase<ExecuteWorkerJobCommand, ExecuteWorkerJobResultDto>>();
-        var result = await execute.ExecuteAsync(command, ct);
-        if (result.IsFailed) throw new InvalidOperationException("Worker execution was not confirmed.");
+        var pipeline = scope.ServiceProvider.GetRequiredService<IWorkerJobPipeline>();
+        var result = await pipeline.ExecuteAsync(received, ct);
+        if (result.IsFailed)
+        {
+            logger.LogDebug("Worker execution failed in {ConsumerGroup} at {StreamId} ({ErrorCodes})",
+                group, entry.Id, result.Errors.Select(error =>
+                    error.Metadata.GetValueOrDefault(CloudSharpError.ErrorCodeMetadataKey)).ToArray());
+            throw new InvalidOperationException("Worker execution was not confirmed.");
+        }
 
         string outcome;
         switch (result.Value)
         {
-            case ExecuteWorkerJobResultDto.Hold hold:
+            case WorkerJobResult.Hold hold:
                 if (hold.Reason is JobHoldReason.Uncataloged or JobHoldReason.Unidentifiable
                     && _alerts.ShouldReport(hold.Reason == JobHoldReason.Uncataloged ? eventType! : string.Empty))
                     logger.LogError("Delivery held in {ConsumerGroup} at {StreamId} for {EventId} ({Reason})",
@@ -144,7 +149,7 @@ internal sealed class ConsumerGroupRunner(
                         group, eventId, hold.Reason);
                 return hold.Reason.ToString();
 
-            case ExecuteWorkerJobResultDto.WriteDeadLetter(var failure):
+            case WorkerJobResult.WriteDeadLetter(var failure):
                 if (_alerts.ShouldReport($"failure/{failure.FailureId:N}"))
                     logger.LogError("Quarantining {ConsumerGroup} event {EventId}, job {JobId}, failure {FailureId} ({ErrorCode})",
                         group, eventId, failure.JobId, failure.FailureId, failure.ErrorCode);
@@ -158,7 +163,7 @@ internal sealed class ConsumerGroupRunner(
                 outcome = "Dead";
                 break;
 
-            case ExecuteWorkerJobResultDto.Ack ack:
+            case WorkerJobResult.Ack ack:
                 if (ack.Notice is { } notice)
                 {
                     var level = notice.Level switch

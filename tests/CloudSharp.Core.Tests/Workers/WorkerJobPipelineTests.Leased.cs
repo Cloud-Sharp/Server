@@ -3,15 +3,15 @@ using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases.Workers.Dtos;
-using CloudSharp.Core.UseCases.Workers.Executions;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using FluentResults;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     [Test]
     [Property("CaseId", "WK-01-10")]
@@ -24,9 +24,9 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         harness.Repository.EnqueueFinish(completion =>
             SucceededFrom(completion, slot.Require().Delivery, Now, slot.Require().JobId));
         var handler = harness.RegisterTrashHandler();
-        var command = DefaultTrashCommand();
+        var received = DefaultTrashMessage();
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.Succeeded);
         var start = harness.Repository.AcquireCalls.Single().Claim as JobClaim.Start;
@@ -56,7 +56,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             Assert.That(call.Context.ConsumerName, Is.EqualTo(TrashConsumer));
             Assert.That(call.Context.SourceEventId, Is.EqualTo(EventId));
             Assert.That(call.Context.LeaseOwner, Is.EqualTo($"{jobId:N}:1"));
-            Assert.That(call.Message, Is.EqualTo(command.Message));
+            Assert.That(call.Message, Is.EqualTo(received.Message));
         });
         Assert.That(harness.Handlers.Lookups, Has.Count.EqualTo(1));
         WorkerJobAssertions.AssertOrdered(harness.Log.Entries,
@@ -86,11 +86,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         EnqueueClaimResponse(harness, slot);
         var handler = harness.RegisterTrashHandler();
         handler.EnqueueOutcome(new JobOutcome.Deferred());
-        var command = TrashCommand(
+        var received = TrashMessage(
             EventId, TrashEventType, TrashRequested(EventId),
             consumerName: "trash-w2", sourceMessageId: NewMessageId);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertHold(result, JobHoldReason.Deferred);
         var takeOver = harness.Repository.AcquireCalls.Single().Claim as JobClaim.TakeOver;
@@ -118,7 +118,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             Assert.That(call.Context.ConsumerName, Is.EqualTo("trash-w2"));
             Assert.That(call.Context.SourceEventId, Is.EqualTo(EventId));
             Assert.That(call.Context.LeaseOwner, Is.EqualTo($"{JobId:N}:3"));
-            Assert.That(call.Message, Is.EqualTo(command.Message));
+            Assert.That(call.Message, Is.EqualTo(received.Message));
         });
         Assert.That(harness.Handlers.Lookups, Has.Count.EqualTo(1));
         WorkerJobAssertions.AssertOrdered(harness.Log.Entries,
@@ -132,7 +132,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         });
     }
 
-    private static async Task<(WorkerJobTestHarness Harness, Result<ExecuteWorkerJobResultDto> Result)>
+    private static async Task<(WorkerJobTestHarness Harness, Result<WorkerJobResult> Result)>
         ExecuteContentionAsync(string initialKind, string secondKind)
     {
         var harness = new WorkerJobTestHarness();
@@ -176,7 +176,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         }
 
         harness.RegisterTrashHandler();
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
         return (harness, result);
     }
 
@@ -299,9 +299,9 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         harness.Repository.EnqueueRead(() => slot.Require());
         harness.Repository.EnqueueFinish(completion =>
             FailedFrom(completion, slot.Require().Delivery, Now, slot.Require().JobId));
-        var command = TrashCommand(EventId, TrashEventType, message);
+        var received = TrashMessage(EventId, TrashEventType, message);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         var start = harness.Repository.AcquireCalls.Single().Claim as JobClaim.Start;
         Assert.That(start, Is.Not.Null);
@@ -363,9 +363,9 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         harness.Repository.EnqueueFinish(completion =>
             FailedFrom(completion, slot.Require().Delivery, Now, slot.Require().JobId));
         var handler = harness.RegisterTrashHandler();
-        var command = TrashCommand(EventId, TrashEventType, message);
+        var received = TrashMessage(EventId, TrashEventType, message);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         var start = harness.Repository.AcquireCalls.Single().Claim as JobClaim.Start;
         Assert.That(start, Is.Not.Null);

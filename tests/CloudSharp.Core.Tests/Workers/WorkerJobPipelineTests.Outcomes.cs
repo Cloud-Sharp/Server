@@ -2,14 +2,15 @@ using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
-using CloudSharp.Core.UseCases.Workers.Dtos;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using FluentResults;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     [Test]
     [Property("CaseId", "WK-01-15")]
@@ -36,7 +37,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         harness.Repository.EnqueueFinish(completion =>
             SucceededFrom(completion, slot.Require().Delivery, Now.AddSeconds(10), slot.Require().JobId));
 
-        var execution = harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var execution = harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
         var run = await harness.Heartbeat.RunStarted.Task;
         await run.StopStarted.Task;
 
@@ -107,7 +108,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         var handler = harness.RegisterTrashHandler();
         handler.EnqueueResult(PermanentFailureResult(label));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         var failure = WorkerJobAssertions.AssertDeadLetter(result);
         var finish = harness.Repository.FinishCalls.Single().Completion as JobCompletion.Failed;
@@ -186,7 +187,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         var handler = harness.RegisterTrashHandler();
         EnqueueUnclassifiedFailure(handler, label);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         var failure = WorkerJobAssertions.AssertDeadLetter(result);
         var finish = harness.Repository.FinishCalls.Single().Completion as JobCompletion.Failed;
@@ -274,7 +275,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         using var cancellation = new CancellationTokenSource();
         EnqueueTransientFailure(harness, handler, label, cancellation);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand(), cancellation.Token);
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage(), cancellation.Token);
 
         WorkerJobAssertions.AssertHold(result, expectedReason);
         Assert.Multiple(() =>
@@ -335,7 +336,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
                 : new JobOutcome.Succeeded()));
         });
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         if (expectedReason is { } reason)
         {
@@ -410,7 +411,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
                 throw new ArgumentOutOfRangeException(nameof(condition));
         }
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         WorkerJobAssertions.AssertHold(result, JobHoldReason.LeaseLost);
         Assert.That(harness.Heartbeat.CurrentRun, Is.Not.Null);

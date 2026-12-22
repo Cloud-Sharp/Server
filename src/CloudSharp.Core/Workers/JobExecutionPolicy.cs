@@ -1,6 +1,6 @@
 using CloudSharp.Core.Domain.Workers;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers;
 
 public enum JobExecutionDisposition
 {

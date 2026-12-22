@@ -1,6 +1,6 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
-using CloudSharp.Core.UseCases.Workers.Dtos;
+using CloudSharp.Core.Workers;
 using FluentResults;
 using NUnit.Framework;
 
@@ -8,22 +8,22 @@ namespace CloudSharp.Core.Tests.UseCases.Workers;
 
 internal static class WorkerJobAssertions
 {
-    public static ExecuteWorkerJobResultDto.Ack AssertAck(
-        Result<ExecuteWorkerJobResultDto> result, JobAckReason reason, JobNotice? notice = null)
+    public static WorkerJobResult.Ack AssertAck(
+        Result<WorkerJobResult> result, JobAckReason reason, JobNotice? notice = null)
     {
         Assert.That(result.IsSuccess, Is.True, FailureMessage(result.Errors));
-        var ack = result.Value as ExecuteWorkerJobResultDto.Ack;
+        var ack = result.Value as WorkerJobResult.Ack;
         Assert.That(ack, Is.Not.Null, "Expected Ack result.");
         Assert.That(ack!.Reason, Is.EqualTo(reason));
         Assert.That(ack.Notice, Is.EqualTo(notice));
         return ack;
     }
 
-    public static ExecuteWorkerJobResultDto.Hold AssertHold(
-        Result<ExecuteWorkerJobResultDto> result, JobHoldReason? reason = null)
+    public static WorkerJobResult.Hold AssertHold(
+        Result<WorkerJobResult> result, JobHoldReason? reason = null)
     {
         Assert.That(result.IsSuccess, Is.True, FailureMessage(result.Errors));
-        var hold = result.Value as ExecuteWorkerJobResultDto.Hold;
+        var hold = result.Value as WorkerJobResult.Hold;
         Assert.That(hold, Is.Not.Null, "Expected Hold result.");
         if (reason is { } expected)
         {
@@ -33,10 +33,10 @@ internal static class WorkerJobAssertions
         return hold!;
     }
 
-    public static JobFailureDto AssertDeadLetter(Result<ExecuteWorkerJobResultDto> result)
+    public static JobFailure AssertDeadLetter(Result<WorkerJobResult> result)
     {
         Assert.That(result.IsSuccess, Is.True, FailureMessage(result.Errors));
-        var deadLetter = result.Value as ExecuteWorkerJobResultDto.WriteDeadLetter;
+        var deadLetter = result.Value as WorkerJobResult.WriteDeadLetter;
         Assert.That(deadLetter, Is.Not.Null, "Expected WriteDeadLetter result.");
         return deadLetter!.Failure;
     }

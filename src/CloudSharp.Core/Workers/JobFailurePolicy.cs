@@ -4,10 +4,9 @@ using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases.Workers.Dtos;
 using FluentResults;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers;
 
 public abstract record JobFailureClassification
 {

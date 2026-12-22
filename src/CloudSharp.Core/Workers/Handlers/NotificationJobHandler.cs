@@ -1,11 +1,12 @@
 using System.Collections.Frozen;
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Messaging;
+using CloudSharp.Core.UseCases;
 using CloudSharp.Core.UseCases.Notifications.Dtos;
 using CloudSharp.Core.UseCases.Notifications.Projections;
 using FluentResults;
 
-namespace CloudSharp.Core.UseCases.Workers;
+namespace CloudSharp.Core.Workers.Handlers;
 
 public sealed class NotificationJobHandler(
     string eventType, IUseCase<ProjectNotificationsCommand, ProjectNotificationsResultDto> projection) : IJobHandler

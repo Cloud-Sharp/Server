@@ -1,9 +1,7 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases;
-using CloudSharp.Core.UseCases.Workers.Dtos;
-using CloudSharp.Core.UseCases.Workers.Executions;
+using CloudSharp.Core.Workers;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
@@ -24,7 +22,7 @@ public sealed partial class ConsumerGroupTests
             Run = (_, _) => Task.FromResult<JobOutcome>(new JobOutcome.Failed(ErrorCodes.Trash.InvalidState)),
         };
         using var host = CreateHost(handler, services =>
-            services.AddScoped<IUseCase<ExecuteWorkerJobCommand, ExecuteWorkerJobResultDto>, TestSubscription>());
+            services.AddScoped<WorkerJobPipeline>().AddScoped<IWorkerJobPipeline, TestSubscription>());
         var message = Trash();
         var id = await SendAsync(message);
         await SendAsync(message);
@@ -42,18 +40,17 @@ public sealed partial class ConsumerGroupTests
     }
 
     // 테스트 구독은 같은 Stream ID와 EventId를 보존하고 알림 그룹에서만 알림 계약으로 변환한다.
-    private sealed class TestSubscription(ExecuteWorkerJobUseCase execute)
-        : IUseCase<ExecuteWorkerJobCommand, ExecuteWorkerJobResultDto>
+    private sealed class TestSubscription(WorkerJobPipeline pipeline) : IWorkerJobPipeline
     {
-        public Task<Result<ExecuteWorkerJobResultDto>> ExecuteAsync(
-            ExecuteWorkerJobCommand input, CancellationToken cancellationToken = default)
+        public Task<Result<WorkerJobResult>> ExecuteAsync(
+            ReceivedJobMessage received, CancellationToken cancellationToken = default)
         {
-            if (input.ConsumerGroup == Consumers.Notification && input.Message is { } original)
+            if (received.ConsumerGroup == Consumers.Notification && received.Message is { } original)
             {
                 var notice = Notification() with { EventId = original.EventId, AggregatePublicId = original.AggregatePublicId };
-                input = input with { EventType = notice.EventType, Message = notice };
+                received = received with { EventType = notice.EventType, Message = notice };
             }
-            return execute.ExecuteAsync(input, cancellationToken);
+            return pipeline.ExecuteAsync(received, cancellationToken);
         }
     }
 

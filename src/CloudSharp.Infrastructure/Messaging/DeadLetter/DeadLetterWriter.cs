@@ -1,5 +1,5 @@
 using System.Text.Json;
-using CloudSharp.Core.UseCases.Workers.Dtos;
+using CloudSharp.Core.Workers;
 using StackExchange.Redis;
 
 namespace CloudSharp.Infrastructure.Messaging.DeadLetter;
@@ -9,7 +9,7 @@ internal static class DeadLetterWriter
     internal const string Stream = "cloudsharp:events:dlq";
 
     internal static async Task<string> WriteAsync(
-        IDatabase db, JobFailureDto failure, JsonElement original, CancellationToken ct)
+        IDatabase db, JobFailure failure, JsonElement original, CancellationToken ct)
     {
         var body = JsonSerializer.Serialize(new
         {

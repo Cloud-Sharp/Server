@@ -2,14 +2,15 @@ using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Abstractions.Persistence.Workers;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
-using CloudSharp.Core.UseCases.Workers.Dtos;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using FluentResults;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     [Test]
     [Property("CaseId", "WK-01-27")]
@@ -26,7 +27,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             return Task.FromResult(Result.Ok<JobOutcome>(new JobOutcome.Succeeded()));
         });
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultNotificationCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultNotificationMessage());
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.Succeeded);
         var execution = harness.Repository.StageCalls.Single().Execution;
@@ -54,7 +55,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             return Task.FromResult(Result.Ok<JobOutcome>(new JobOutcome.Succeeded()));
         });
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         WorkerJobAssertions.AssertHold(result, JobHoldReason.DependencyUnavailable);
         Assert.Multiple(() =>
@@ -90,9 +91,9 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         }
 
         handler.EnqueueOutcome(new JobOutcome.Succeeded("[]"));
-        var command = mode == "leased" ? DefaultTrashCommand() : DefaultNotificationCommand();
+        var received = mode == "leased" ? DefaultTrashMessage() : DefaultNotificationMessage();
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         var failure = WorkerJobAssertions.AssertDeadLetter(result);
         Assert.That(failure.ErrorCode, Is.EqualTo(ErrorCodes.Job.ProcessingFailed));
@@ -125,7 +126,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         var handler = harness.RegisterNotificationHandler();
         handler.EnqueueOutcome(new JobOutcome.Failed(ErrorCodes.Common.ResourceNotFound));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultNotificationCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultNotificationMessage());
 
         WorkerJobAssertions.AssertDeadLetter(result);
         var context = handler.Calls.Single().Context;
@@ -155,7 +156,7 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             CommonError.DependencyUnavailable(),
         }));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(DefaultTrashCommand());
+        var result = await harness.Pipeline.ExecuteAsync(DefaultTrashMessage());
 
         WorkerJobAssertions.AssertHold(result, JobHoldReason.DependencyUnavailable);
         Assert.Multiple(() =>

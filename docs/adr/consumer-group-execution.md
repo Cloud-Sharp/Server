@@ -17,7 +17,7 @@
 | 3 | [TR-06 점유자](#도메인-점유와의-관계) | `WorkerId`는 `{JobId:N}:{attempt}`로 정하고 인스턴스 이름은 `consumer_name`에 기록한다. |
 | 4 | [점유 만료](#점유-후-실행-leased) | `worker_job_executions.lease_expires_at`에 만료 시각을 저장하고 PostgreSQL 시각과 비교한다. |
 | 5 | [전달 유실 의심](#7-업무-복구의-전달-상태-조회) | v1의 `Suspected`는 원본을 보존하고 경보만 보낸다. 자동 대조와 재발행은 하지 않는다. |
-| 6 | [실행 이력의 책임](#1-구성-요소) | Core에 `WorkerJobExecution`과 `IJobExecutionRepository`를 둔다. Core 유즈케이스가 중복 확인·점유·업무 실행·결과 확정·격리 완료를 조율한다. Infrastructure의 `JobExecutionRepository`가 PostgreSQL 잠금과 조건부 쓰기를 구현한다. Redis 수신·ACK·DLQ 전송은 메시징 어댑터가 맡는다. |
+| 6 | [실행 이력의 책임](#1-구성-요소) | Core에 `WorkerJobExecution`과 `IJobExecutionRepository`를 둔다. Core의 Worker 실행 파이프라인(WK-01)이 중복 확인·점유·업무 실행·결과 확정을 조율하고, 유즈케이스가 알림 등록·점유 갱신·격리 완료(WK-02~04)를 맡는다. Infrastructure의 `JobExecutionRepository`가 PostgreSQL 잠금과 조건부 쓰기를 구현한다. Redis 수신·ACK·DLQ 전송은 메시징 어댑터가 맡는다. |
 
 ## 운영 구성
 
@@ -155,16 +155,16 @@ flowchart TD
 
 ## 1. 구성 요소
 
-중복 수신 때 업무를 생략할지, 만료된 점유를 인계받을지, 이전 실패의 격리만 이어갈지는 실행 이력에 따라 달라진다. 이 판단과 트랜잭션 순서를 Core에서 함께 검증할 수 있도록 **메시지를 받은 시점부터 WK-01이 작업을 맡는다.**
+중복 수신 때 업무를 생략할지, 만료된 점유를 인계받을지, 이전 실패의 격리만 이어갈지는 실행 이력에 따라 달라진다. 이 판단과 트랜잭션 순서를 Core에서 함께 검증할 수 있도록 **메시지를 받은 시점부터 WK-01이 작업을 맡는다.** WK-01은 업무 유즈케이스를 감싸므로 유즈케이스가 아닌 실행 파이프라인으로 분류한다. 유즈케이스끼리 의존하지 않는다는 규칙을 예외 없이 지키기 위해서다.
 
 | 위치 | 구성 요소 | 책임 |
 |---|---|---|
 | Core / Domain/Workers | `WorkerJobExecution` | 실행 식별자와 회차, 허용된 상태 전이, 성공·실패·격리 기록의 불변 조건을 지킨다. |
 | Core / Abstractions/Persistence/Workers | [`IJobExecutionRepository`](../repositories/worker-job-repositories.md#실행-이력-저장소), `IJobDeliveryStatusReader` | 실행 이력 읽기·쓰기(RP-58~63)와 [업무 복구용 조회](#7-업무-복구의-전달-상태-조회)(RP-64)를 분리한다. |
-| Core / UseCases/Workers | [WK-01 담당 작업 실행](../use-cases/worker-job-use-cases.md#담당-작업-실행-wk-01)과 그룹별 처리기 | 담당과 중복을 판정하고 점유·업무 호출·결과 확정을 조율한다. 처리기는 이벤트를 업무 명령으로, 업무 결과를 `JobOutcome`으로 바꾼다. |
+| Core / Workers | [WK-01 담당 작업 실행](../use-cases/worker-job-use-cases.md#담당-작업-실행-wk-01) 파이프라인과 그룹별 처리기 | 담당과 중복을 판정하고 점유·업무 호출·결과 확정을 조율한다. 처리기는 이벤트를 업무 명령으로, 업무 결과를 `JobOutcome`으로 바꾼다. |
 | Core / UseCases/Notifications | [WK-02 영속 알림 등록](../use-cases/worker-job-use-cases.md#영속-알림-등록-wk-02) | WK-01이 연 트랜잭션 안에서 수신자별 알림을 등록한다. |
 | Core / UseCases/Workers | [WK-03 점유 갱신](../use-cases/worker-job-use-cases.md#점유-갱신-wk-03), [WK-04 격리 완료](../use-cases/worker-job-use-cases.md#격리-완료-wk-04) | heartbeat 때 현재 회차를 갱신하고, DLQ 전송 확인 뒤 해당 실패만 `DEAD`로 확정한다. |
-| Core / Messaging·Policies/Workers | `EventCatalog`와 [처리 정책](../policies/worker-job-policies.md) | 담당 그룹, 실행 이력별 다음 행동, 업무 결과, 복구 가능 여부와 등록 유효성을 판정한다. |
+| Core / Messaging·Workers·UseCases/Workers | `EventCatalog`와 [처리 정책](../policies/worker-job-policies.md) | 담당 그룹, 실행 이력별 다음 행동, 업무 결과, 복구 가능 여부와 등록 유효성을 판정한다. |
 | Core / Abstractions/Messaging | `IJobHandler`, `JobContext`, `JobOutcome`, `JobMode`, `IJobHeartbeat`, `IConsumerGroupRunner` | 업무 호출, 점유 갱신의 시작·중지와 그룹별 배치 소비 계약을 정의한다. |
 | Infrastructure / Persistence/Repositories/Workers | `JobExecutionRepository`, `JobDeliveryStatusReader` | EF 매핑과 SQL, 원자적 등록·잠금·조건부 갱신, DB 시각과 조회 결과를 제공한다. |
 | Infrastructure / Messaging | `ConsumerGroupRunner`, `JobHeartbeat`, `DeadLetterWriter` | Redis 수신·인계와 ACK, 주기별 scope 생성, 유휴 시간 갱신, 원문을 포함한 DLQ 전송을 수행한다. |

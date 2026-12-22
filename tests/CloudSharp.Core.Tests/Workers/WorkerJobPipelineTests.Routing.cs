@@ -1,45 +1,45 @@
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Abstractions.Persistence.Workers;
+using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases.Workers.Dtos;
-using CloudSharp.Core.UseCases.Workers.Executions;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using NUnit.Framework;
 using static CloudSharp.Core.Tests.UseCases.Workers.WorkerJobTestData;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     private static IEnumerable<TestCaseData> InvalidDeliveryReferenceCases()
     {
         string[] fields = ["ConsumerGroup", "ConsumerName", "SourceMessageId"];
         string?[] values = [null, " ", new string('x', 101)];
-        var valid = DefaultTrashCommand();
-        var unidentified = new ExecuteWorkerJobCommand(
+        var valid = DefaultTrashMessage();
+        var unidentified = new ReceivedJobMessage(
             TrashGroup, TrashConsumer, DefaultMessageId, null, null, null);
         foreach (var field in fields)
         {
             foreach (var value in values)
             {
-                foreach (var (name, command) in new[]
+                foreach (var (name, received) in new[]
                          {
                              ("validBody", WithField(valid, field, value)),
                              ("nullEnvelope", WithField(unidentified, field, value)),
                          })
                 {
-                    yield return new TestCaseData(command, field)
+                    yield return new TestCaseData(received, field)
                         .SetName($"Invalid {field} {value ?? "null"}-{value?.Length} ({name})");
                 }
             }
         }
 
-        static ExecuteWorkerJobCommand WithField(ExecuteWorkerJobCommand command, string field, string? value) =>
+        static ReceivedJobMessage WithField(ReceivedJobMessage received, string field, string? value) =>
             field switch
             {
-                "ConsumerGroup" => command with { ConsumerGroup = value! },
-                "ConsumerName" => command with { ConsumerName = value! },
-                "SourceMessageId" => command with { SourceMessageId = value! },
+                "ConsumerGroup" => received with { ConsumerGroup = value! },
+                "ConsumerName" => received with { ConsumerName = value! },
+                "SourceMessageId" => received with { SourceMessageId = value! },
                 _ => throw new ArgumentOutOfRangeException(nameof(field)),
             };
     }
@@ -47,11 +47,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
     [TestCaseSource(nameof(InvalidDeliveryReferenceCases))]
     [Property("CaseId", "WK-01-01")]
     public async Task ExecuteAsync_ShouldRejectInvalidDeliveryReferencesBeforeDependencies(
-        ExecuteWorkerJobCommand command, string field)
+        ReceivedJobMessage received, string field)
     {
         var harness = new WorkerJobTestHarness();
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertValidationFailure(result, field);
         harness.AssertNoDependencyCalls();
@@ -75,9 +75,9 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
             {
                 foreach (var body in bodies)
                 {
-                    var command = new ExecuteWorkerJobCommand(
+                    var received = new ReceivedJobMessage(
                         group, $"{group}-w1", DefaultMessageId, eventId, eventType, body);
-                    yield return new TestCaseData(group, command)
+                    yield return new TestCaseData(group, received)
                         .SetName($"{group} event={eventId?.ToString() ?? "null"} type={eventType ?? "null"} " +
                                  $"body={(body is null ? "null" : "valid")}");
                 }
@@ -88,11 +88,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
     [TestCaseSource(nameof(UnidentifiableCases))]
     [Property("CaseId", "WK-01-02")]
     public async Task ExecuteAsync_ShouldHoldUnidentifiableWithoutReadingBody(
-        string group, ExecuteWorkerJobCommand command)
+        string group, ReceivedJobMessage received)
     {
         var harness = new WorkerJobTestHarness();
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         Assert.That(group, Is.AnyOf(NotificationGroup, TrashGroup));
         WorkerJobAssertions.AssertHold(result, JobHoldReason.Unidentifiable);
@@ -116,10 +116,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
     public async Task ExecuteAsync_ShouldHoldUncatalogedEvent(string group, string eventType)
     {
         var harness = new WorkerJobTestHarness();
-        var command = new ExecuteWorkerJobCommand(
+        var received = new ReceivedJobMessage(
             group, $"{group}-w1", DefaultMessageId, EventId, eventType, null);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertHold(result, JobHoldReason.Uncataloged);
         harness.AssertNoDependencyCalls();
@@ -164,10 +164,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         string group, string eventType, StreamEvent? message)
     {
         var harness = new WorkerJobTestHarness();
-        var command = new ExecuteWorkerJobCommand(
+        var received = new ReceivedJobMessage(
             group, $"{group}-w1", DefaultMessageId, EventId, eventType, message);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.OutOfScope);
         harness.AssertNoDependencyCalls();
@@ -208,11 +208,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         string analysisType, string group)
     {
         var harness = new WorkerJobTestHarness();
-        var command = new ExecuteWorkerJobCommand(
+        var received = new ReceivedJobMessage(
             group, $"{group}-w1", DefaultMessageId, EventId, AnalysisEventType,
             FileAnalysisPlanned(EventId, analysisType));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.OutOfScope);
         harness.AssertNoDependencyCalls();
@@ -226,11 +226,11 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         var harness = new WorkerJobTestHarness();
         var delivery = Delivery(group, DefaultMessageId, $"{group}-w1", AnalysisEventType, 2);
         harness.Repository.EnqueueRead(Succeeded(delivery));
-        var command = new ExecuteWorkerJobCommand(
+        var received = new ReceivedJobMessage(
             group, $"{group}-w1", DefaultMessageId, EventId, AnalysisEventType,
             FileAnalysisPlanned(EventId, analysisType));
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.AlreadyCompleted);
         Assert.That(harness.Repository.ReadCalls, Has.Count.EqualTo(1));
@@ -274,10 +274,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         StreamEvent? message, string group)
     {
         var harness = new WorkerJobTestHarness();
-        var command = new ExecuteWorkerJobCommand(
+        var received = new ReceivedJobMessage(
             group, $"{group}-w1", DefaultMessageId, EventId, AnalysisEventType, message);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         WorkerJobAssertions.AssertAck(result, JobAckReason.OutOfScope);
         harness.AssertNoDependencyCalls();
@@ -293,10 +293,10 @@ public sealed partial class ExecuteWorkerJobUseCaseTests
         harness.Repository.EnqueueRead(() => slot.Require());
         harness.Repository.EnqueueFinish(completion =>
             FailedFrom(completion, slot.Require().Delivery, Now, slot.Require().JobId));
-        var command = new ExecuteWorkerJobCommand(
+        var received = new ReceivedJobMessage(
             FileAnalysisGroup, $"{FileAnalysisGroup}-w1", DefaultMessageId, EventId, AnalysisEventType, message);
 
-        var result = await harness.ExecuteWorkerJob.ExecuteAsync(command);
+        var result = await harness.Pipeline.ExecuteAsync(received);
 
         var start = harness.Repository.AcquireCalls.Single().Claim as JobClaim.Start;
         Assert.That(start, Is.Not.Null);

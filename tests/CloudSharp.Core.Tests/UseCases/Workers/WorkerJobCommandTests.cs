@@ -3,8 +3,8 @@ using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.Messaging;
 using CloudSharp.Core.UseCases.Notifications.Projections;
 using CloudSharp.Core.UseCases.Workers.DeadLetterConfirmations;
-using CloudSharp.Core.UseCases.Workers.Executions;
 using CloudSharp.Core.UseCases.Workers.LeaseRenewals;
+using CloudSharp.Core.Workers;
 using FluentResults;
 using NUnit.Framework;
 
@@ -21,8 +21,8 @@ public sealed class WorkerJobCommandTests
     [Test]
     public void Validate_ShouldAcceptMissingEnvelopeAndUnreadableBodyForRouting()
     {
-        var validator = new ExecuteWorkerJobCommandValidator();
-        var command = new ExecuteWorkerJobCommand("notification", "consumer", "1-0", null, null, null);
+        var validator = new ReceivedJobMessageValidator();
+        var command = new ReceivedJobMessage("notification", "consumer", "1-0", null, null, null);
 
         Assert.That(validator.Validate(command).IsValid, Is.True);
         Assert.That(validator.Validate(command with { EventId = Id, EventType = Source.EventType }).IsValid, Is.True);
@@ -34,7 +34,7 @@ public sealed class WorkerJobCommandTests
     {
         var key = new JobExecutionKey(Id, "notification");
 
-        Assert.That(new ExecuteWorkerJobCommandValidator().Validate(new ExecuteWorkerJobCommand(
+        Assert.That(new ReceivedJobMessageValidator().Validate(new ReceivedJobMessage(
             key.ConsumerGroup, "worker-1", "1-0", Id, Source.EventType, Source)).IsValid, Is.True);
         Assert.That(new ProjectNotificationsCommandValidator().Validate(new ProjectNotificationsCommand(Source)).IsValid,
             Is.True);
@@ -48,9 +48,9 @@ public sealed class WorkerJobCommandTests
     public async Task ExecuteAsync_ShouldRejectInvalidDeliveryReferences()
     {
         var harness = new WorkerJobTestHarness();
-        var command = new ExecuteWorkerJobCommand(" ", new string('x', 101), "", null, null, null);
+        var command = new ReceivedJobMessage(" ", new string('x', 101), "", null, null, null);
 
-        AssertFields(await harness.ExecuteWorkerJob.ExecuteAsync(command),
+        AssertFields(await harness.Pipeline.ExecuteAsync(command),
             "ConsumerGroup", "ConsumerName", "SourceMessageId");
         harness.AssertNoDependencyCalls();
     }
@@ -91,15 +91,15 @@ public sealed class WorkerJobCommandTests
     public void ExecuteAsync_ShouldGuardNullAndCancellationBeforeValidation()
     {
         var harness = new WorkerJobTestHarness();
-        Assert.That(async () => await harness.ExecuteWorkerJob.ExecuteAsync(null!), Throws.ArgumentNullException);
+        Assert.That(async () => await harness.Pipeline.ExecuteAsync(null!), Throws.ArgumentNullException);
         Assert.That(async () => await harness.ProjectNotifications.ExecuteAsync(null!), Throws.ArgumentNullException);
         Assert.That(async () => await harness.RenewJobLease.ExecuteAsync(null!), Throws.ArgumentNullException);
         Assert.That(async () => await harness.ConfirmJobDeadLetter.ExecuteAsync(null!), Throws.ArgumentNullException);
 
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        Assert.That(async () => await harness.ExecuteWorkerJob.ExecuteAsync(
-            new ExecuteWorkerJobCommand("", "", "", null, null, null), cancelled.Token),
+        Assert.That(async () => await harness.Pipeline.ExecuteAsync(
+            new ReceivedJobMessage("", "", "", null, null, null), cancelled.Token),
             Throws.InstanceOf<OperationCanceledException>());
         Assert.That(async () => await harness.ProjectNotifications.ExecuteAsync(
             new ProjectNotificationsCommand(null!), cancelled.Token),

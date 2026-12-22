@@ -6,11 +6,13 @@
 
 **현재 구현 범위** — WK-01~04와 [업무별 처리기](#업무별-호출), PostgreSQL 실행 이력, Redis ACK·DLQ·유휴 시간 갱신을 연결했다. 점유 그룹(`trash`, `file-analysis`, `malware-scan`, `metadata`)은 저장소와 분석 어댑터가 [등록되면](../adr/consumer-group-execution.md#활성화-조건) 열린다. 지금은 외부 어댑터만 대역으로 바꾼 통합 테스트로 검증한다.
 
-행위자는 시스템이다. HTTP 엔드포인트는 없다. 네 작업 모두 Core의 [IUseCase](../../src/CloudSharp.Core/UseCases/IUseCase.cs)를 구현한다. 아래 결과 DTO는 `Task<Result<T>>`의 성공 값이다. 입력과 검증기는 기능별 폴더에, 결과는 해당 `Dtos`에 둔다.
+행위자는 시스템이다. HTTP 엔드포인트는 없다. WK-02~04는 Core의 [IUseCase](../../src/CloudSharp.Core/UseCases/IUseCase.cs)를 구현한다. 입력과 검증기는 기능별 폴더에, 결과는 해당 `Dtos`에 둔다. 아래 결과 타입은 `Task<Result<T>>`의 성공 값이다.
+
+**WK-01은 유즈케이스가 아니다.** 메시지마다 다른 업무 유즈케이스를 감싸 실행 이력을 관리하는 [Worker 실행 파이프라인](../../src/CloudSharp.Core/Workers/)이며, 업무 처리기와 함께 `Core/Workers`에 둔다. 파이프라인은 유즈케이스를 부르지만 유즈케이스는 파이프라인이나 다른 유즈케이스를 참조하지 않는다. 이 방향은 [아키텍처 테스트](../../tests/CloudSharp.Architecture.Tests/DependencyRules/UseCaseDependencyRulesTests.cs)가 검사한다.
 
 | ID    | 작업과 진입점                                                     | 명령                                                                       | 결과                                                             |
 | ----- | ----------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| WK-01 | [담당 작업 실행](#담당-작업-실행-wk-01) · `ExecuteWorkerJobUseCase`     | `ExecuteWorkerJobCommand` — 수신한 항목 한 건                                   | `ExecuteWorkerJobResultDto` — `Ack`, `Hold`, `WriteDeadLetter` |
+| WK-01 | [담당 작업 실행](#담당-작업-실행-wk-01) · `IWorkerJobPipeline`          | `ReceivedJobMessage` — 수신한 항목 한 건                                        | `WorkerJobResult` — `Ack`, `Hold`, `WriteDeadLetter`           |
 | WK-02 | [영속 알림 등록](#영속-알림-등록-wk-02) · `ProjectNotificationsUseCase` | `ProjectNotificationsCommand(StreamEvent Source)`                        | `ProjectNotificationsResultDto` — 등록할 알림이 없어도 성공               |
 | WK-03 | [점유 갱신](#점유-갱신-wk-03) · `RenewJobLeaseUseCase`              | `RenewJobLeaseCommand(JobLease Lease)`                                   | `RenewJobLeaseResultDto` — `Renewed` 또는 `LeaseLost`            |
 | WK-04 | [격리 완료](#격리-완료-wk-04) · `ConfirmJobDeadLetterUseCase`       | `ConfirmJobDeadLetterCommand` — 실행 키, JobId·회차·FailureId, 전송이 확인된 DLQ ID | `ConfirmJobDeadLetterResultDto` — `Ack` 또는 `Hold`              |
@@ -22,7 +24,7 @@ WK-01·03·04는 Core의 `IJobExecutionRepository`와 `ITransactionExecutor`를 
 `ConsumerGroupRunner`는 원문을 보관한 채 항목마다 WK-01을 호출한다. 업무 실행 직전의 `JobContext`는 WK-01이 만든다. 수신 시점에는 JobId와 회차를 알 수 없다.
 
 ```csharp
-public sealed record ExecuteWorkerJobCommand(
+public sealed record ReceivedJobMessage(
     string ConsumerGroup, string ConsumerName, string SourceMessageId,
     Guid? EventId, string? EventType, StreamEvent? Message);
 ```
@@ -63,7 +65,7 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 
 ## 영속 알림 등록 (WK-02)
 
-`notification` 그룹의 [알림 10종](../events/consumer-groups.md#알림-수신자)을 담당한다. [NotificationJobHandler](../../src/CloudSharp.Core/UseCases/Workers/NotificationJobHandler.cs)가 WK-02를 호출한다.
+`notification` 그룹의 [알림 10종](../events/consumer-groups.md#알림-수신자)을 담당한다. [NotificationJobHandler](../../src/CloudSharp.Core/Workers/Handlers/NotificationJobHandler.cs)가 WK-02를 호출한다.
 
 1. `NotificationJobHandler`는 WK-01이 검증한 이벤트를 WK-02에 넘긴다. [NotificationProjection.Plan](../../src/CloudSharp.Core/UseCases/Notifications/NotificationProjection.cs)으로 알림 유형과 수신자 조건을 정한다. 요청자 없는 자동 영구 삭제처럼 계획이 없으면 저장소를 부르지 않고 성공한다.
 2. 계획이 있으면 `INotificationStore.StageAsync(source, plan, clock.UtcNow, ct)`를 호출한다. [NotificationStore](../../src/CloudSharp.Infrastructure/Notifications/NotificationStore.cs)가 활성 사용자만 고르고 `(recipient_user_id, source_event_id, type)` 중복을 제외한다.
@@ -93,7 +95,7 @@ WK-01·04는 실행 이력 조회·쓰기·커밋이 실패하면 같은 오류�
 | `file-analysis` · `MalwareScanDisabled` | `CancelPendingMalwareScansJobHandler` → [FA-04](file-analysis-use-cases.md#스캔-중지-처리-fa-04) `CancelPendingMalwareScansCommand(occurredAt)` | 중단 후에도 최초 이벤트 시각을 유지해 이후에 시작한 검사를 취소하지 않는다. 끈 시각이 Worker 시각보다 5분 이내로 늦으면(제안) 시계 오차로 보고 연기한다. |
 | `malware-scan`·`metadata` · `FileAnalysisPlanned` | `ExecuteFileAnalysisJobHandler` → [FA-02](file-analysis-use-cases.md#분석-실행-fa-02) `ExecuteFileAnalysisCommand(analysisPublicId, JobId, analysisType)` | 인계 후에도 같은 JobId를 쓴다. 점유 전에 저장된 분석 유형과 대조한다. 불일치 시 외부 실행 없이 `JOB_SCHEMA_UNSUPPORTED`를 반환한다. |
 
-점유 처리기 네 개는 [LeasedJobHandler](../../src/CloudSharp.Core/UseCases/Workers/LeasedJobHandler.cs)에서 버전·실행 방식·계약 버전 선언을 함께 쓴다. FA-02 처리기는 하나이며 두 실행 그룹에 각각 등록한다. 실행 이력과 업무의 성공 여부가 다를 수 있다. 예를 들어 TR-06이 업무 실패를 저장해 정상 반환하면 Job은 성공이다. [업무 결과별 판정](../policies/worker-job-policies.md#업무-결과)
+점유 처리기 네 개는 [LeasedJobHandler](../../src/CloudSharp.Core/Workers/Handlers/LeasedJobHandler.cs)에서 버전·실행 방식·계약 버전 선언을 함께 쓴다. FA-02 처리기는 하나이며 두 실행 그룹에 각각 등록한다. 실행 이력과 업무의 성공 여부가 다를 수 있다. 예를 들어 TR-06이 업무 실패를 저장해 정상 반환하면 Job은 성공이다. [업무 결과별 판정](../policies/worker-job-policies.md#업무-결과)
 
 ## 업무 복구 (TR-08·FA-03)
 

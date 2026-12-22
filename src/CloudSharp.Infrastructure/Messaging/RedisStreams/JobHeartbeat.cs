@@ -1,9 +1,9 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Domain.Workers;
 using CloudSharp.Core.UseCases;
-using CloudSharp.Core.UseCases.Workers;
 using CloudSharp.Core.UseCases.Workers.Dtos;
 using CloudSharp.Core.UseCases.Workers.LeaseRenewals;
+using CloudSharp.Core.Workers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;

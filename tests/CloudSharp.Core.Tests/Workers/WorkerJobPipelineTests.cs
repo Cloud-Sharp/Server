@@ -1,10 +1,12 @@
 using CloudSharp.Core.Domain.Workers;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
 using NUnit.Framework;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
 [TestFixture]
-public sealed partial class ExecuteWorkerJobUseCaseTests
+public sealed partial class WorkerJobPipelineTests
 {
     private sealed class AcquiredSlot
     {

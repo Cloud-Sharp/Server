@@ -1,9 +1,11 @@
 using CloudSharp.Core.Abstractions.Messaging;
 using CloudSharp.Core.Messaging;
-using CloudSharp.Core.UseCases.Workers;
+using CloudSharp.Core.Tests.UseCases.Workers;
+using CloudSharp.Core.Workers;
+using CloudSharp.Core.Workers.Handlers;
 using NUnit.Framework;
 
-namespace CloudSharp.Core.Tests.UseCases.Workers;
+namespace CloudSharp.Core.Tests.Workers;
 
 public sealed class JobRegistrationPolicyTests
 {
