@@ -12,7 +12,11 @@ internal sealed class TrashOperationReader(AppDbContext db) : ITrashOperationRea
 {
     public Task<Result<TrashOperationSnapshot?>> ReadAsync(
         long spaceId, Guid operationPublicId, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        db.ExecuteReadAsync(async (context, ct) =>
+            (await context.ReadSnapshotsAsync(
+                context.TrashOperations.Where(x => x.SpaceId == spaceId && x.PublicId == operationPublicId), ct))
+            .SingleOrDefault(),
+            cancellationToken);
 
     public Task<Result<TrashOperationSnapshot?>> ReadAsync(
         Guid operationPublicId, CancellationToken cancellationToken = default) =>
@@ -24,7 +28,15 @@ internal sealed class TrashOperationReader(AppDbContext db) : ITrashOperationRea
     public Task<Result<TrashOperationSnapshot?>> FindUnfinishedAsync(
         long mountId, long targetEntryId, TrashOperationType operationType,
         CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        db.ExecuteReadAsync(async (context, ct) =>
+            (await context.ReadSnapshotsAsync(
+                context.TrashOperations.Where(x =>
+                    x.MountId == mountId
+                    && (x.FileId == targetEntryId || x.FolderId == targetEntryId)
+                    && x.OperationType == operationType
+                    && x.Status != TrashOperationStatus.Completed)
+                .Take(2), ct)).SingleOrDefault(),
+            cancellationToken);
 
     public Task<Result<bool>> HasEarlierUnfinishedDescendantAsync(
         TrashOperationSnapshot operation, CancellationToken cancellationToken = default)
@@ -83,6 +95,49 @@ internal sealed class TrashOperationReader(AppDbContext db) : ITrashOperationRea
     }
 
     public Task<Result<FailedTrashOperationReadPage>> ReadFailedPageAsync(
-        string? cursor, int limit, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        string? cursor, int limit, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
+
+        KeysetCursor.Position? position = null;
+        if (cursor is not null)
+        {
+            if (!KeysetCursor.TryRead(cursor, out var parsed) || parsed.SortValue is null)
+            {
+                return Task.FromResult(Result.Fail<FailedTrashOperationReadPage>(KeysetCursor.Invalid()));
+            }
+
+            position = parsed;
+        }
+
+        return db.ExecuteReadAsync(async (context, ct) =>
+        {
+            var query = context.TrashOperations.Where(x => x.Status == TrashOperationStatus.Failed);
+            if (position is { SortValue: { } updatedAt, PublicId: var publicId })
+            {
+                query = query.Where(x =>
+                    x.UpdatedAt < updatedAt
+                    || (x.UpdatedAt == updatedAt && x.PublicId.CompareTo(publicId) < 0));
+            }
+
+            var snapshots = await context.ReadSnapshotsAsync(
+                query.OrderByDescending(x => x.UpdatedAt)
+                    .ThenByDescending(x => x.PublicId)
+                    .Take(checked(limit + 1)), ct);
+            var ordered = snapshots
+                .OrderByDescending(x => x.UpdatedAt)
+                .ThenByDescending(x => x.PublicId)
+                .ToArray();
+            var items = ordered.Take(limit).Select(operation => new FailedTrashOperationReadItem(
+                operation, operation.Location.SpacePublicId, operation.Location.MountPublicId)).ToArray();
+            if (ordered.Length <= limit)
+            {
+                return new FailedTrashOperationReadPage(items, null);
+            }
+
+            var last = items[^1].Operation;
+            return new FailedTrashOperationReadPage(items, KeysetCursor.Issue(last.PublicId, last.UpdatedAt));
+        }, cancellationToken);
+    }
 }

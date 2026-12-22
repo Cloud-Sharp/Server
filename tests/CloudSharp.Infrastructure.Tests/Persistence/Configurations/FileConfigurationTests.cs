@@ -30,6 +30,8 @@ public sealed class FileConfigurationTests
                 "CREATE INDEX idx_entries_mount_parent_updated ON directory_entries (mount_id, parent_folder_id, entry_type, updated_at, public_id) " +
                 "WHERE lifecycle_status IN ('ACTIVE', 'TRASHING', 'RESTORING')"));
             Assert.That(script, Does.Contain(
+                "CREATE INDEX idx_entries_trashed_at ON directory_entries (trashed_at, id) WHERE lifecycle_status = 'TRASHED'"));
+            Assert.That(script, Does.Contain(
                 "CREATE TYPE file_scan_status_t AS ENUM ('FAILED', 'MALICIOUS', 'PASSED', 'PENDING', 'SKIPPED')"));
             Assert.That(script, Does.Contain("storage_provider character varying(30) NOT NULL DEFAULT 'local'"));
             Assert.That(script, Does.Contain("scan_status file_scan_status_t NOT NULL DEFAULT 'PENDING'"));

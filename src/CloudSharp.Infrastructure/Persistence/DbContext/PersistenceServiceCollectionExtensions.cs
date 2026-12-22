@@ -92,6 +92,8 @@ public static class PersistenceServiceCollectionExtensions
                     .MapEnum<FileScanStatus>(FileScanStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<TagStatus>(TagStatusEnumName, nameTranslator: EnumNameTranslator)
                     .MapEnum<OutboxStatus>("outbox_status_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<AuditActorType>("audit_actor_type_t", nameTranslator: EnumNameTranslator)
+                    .MapEnum<AuditOutcome>("audit_outcome_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<WorkerExecutionStatus>("worker_execution_status_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<ContentTargetType>("target_type_t", nameTranslator: EnumNameTranslator)
                     .MapEnum<ShareLinkStatus>("share_link_status_t", nameTranslator: EnumNameTranslator)
@@ -156,6 +158,12 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IShareLinkRevoker, ShareLinkRevoker>();
         services.AddScoped<ITrashOperationWriter, TrashOperationWriter>();
         services.AddScoped<ITrashOperationReader, TrashOperationReader>();
+        services.AddScoped<ITrashListReader, TrashListReader>();
+        var trashRetentionBatchSize = configuration.GetValue("Workers:TrashRetention:BatchSize", 100);
+        if (trashRetentionBatchSize < 1)
+            throw new InvalidOperationException("Invalid worker trash retention batch size.");
+        services.AddScoped<ITrashRetentionReader>(provider =>
+            new TrashRetentionReader(provider.GetRequiredService<AppDbContext>(), trashRetentionBatchSize));
         var trashBatchSize = configuration.GetValue("Workers:Trash:BatchSize", 100);
         if (trashBatchSize < 1) throw new InvalidOperationException("Invalid worker trash batch size.");
         services.AddScoped<ITrashTreeReader>(provider =>
@@ -168,6 +176,8 @@ public static class PersistenceServiceCollectionExtensions
             throw new InvalidOperationException("Invalid worker trash recovery settings.");
         services.AddSingleton(recovery);
         services.AddScoped<ITrashMaintenanceReader, TrashMaintenanceReader>();
+        services.AddScoped<ITrashOperationAuditWriter, TrashOperationAuditWriter>();
+        services.AddScoped<IPurgedContentCleaner, PurgedContentCleaner>();
         services.AddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
         services.AddScoped<IJobExecutionRepository, JobExecutionRepository>();
         services.AddScoped<IJobDeliveryStatusReader, JobDeliveryStatusReader>();
