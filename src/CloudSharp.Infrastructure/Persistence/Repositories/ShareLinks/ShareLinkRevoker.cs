@@ -1,7 +1,9 @@
+using System.Text.Json;
 using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Domain.ShareLinks;
 using CloudSharp.Core.Domain.ShareLinks.Event;
 using CloudSharp.Infrastructure.Persistence.DbContext;
+using CloudSharp.Infrastructure.Persistence.Entities;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,6 +11,8 @@ namespace CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
 
 internal sealed class ShareLinkRevoker(AppDbContext db, IShareLinkWriter writer) : IShareLinkRevoker
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public async Task<Result> RevokeForPurgedTargetsAsync(
         IReadOnlyCollection<ShareLinkTarget> targets, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
@@ -24,13 +28,22 @@ internal sealed class ShareLinkRevoker(AppDbContext db, IShareLinkWriter writer)
                 (from link in context.ShareLinks.AsTracking()
                  join space in context.Spaces on link.SpaceId equals space.Id
                  join mount in context.Mounts on link.MountId equals mount.Id
+                 join target in context.DirectoryEntries
+                     on new { Id = link.FileId ?? link.FolderId, link.MountId }
+                     equals new { Id = (long?)target.Id, target.MountId }
                  where link.SpaceId == spaceId && link.MountId == mountId
                      && (link.Status == ShareLinkStatus.Active || link.Status == ShareLinkStatus.Disabled)
                      && (link.ExpiresAt == null || link.ExpiresAt > now)
                      && ((link.FileId.HasValue && files.Contains(link.FileId.Value))
                          || (link.FolderId.HasValue && folders.Contains(link.FolderId.Value)))
                  orderby link.Id
-                 select new { Link = link, Space = space.PublicId, Mount = mount.PublicId })
+                 select new
+                 {
+                     Link = link,
+                     Space = space.PublicId,
+                     Mount = mount.PublicId,
+                     Target = target.PublicId,
+                 })
                 .ToListAsync(ct), cancellationToken);
             if (links.IsFailed) return Result.Fail(links.Errors);
 
@@ -43,8 +56,31 @@ internal sealed class ShareLinkRevoker(AppDbContext db, IShareLinkWriter writer)
                 if (version == link.Version) continue;
                 var update = await writer.UpdateAsync(link, version, cancellationToken);
                 if (update.IsFailed) return update;
+
+                db.AuditEvents.Add(new AuditEventEntity
+                {
+                    EventId = Guid.CreateVersion7(),
+                    EventType = "SHARE_LINK_REVOKED",
+                    ActorType = AuditActorType.System,
+                    ActorUserId = null,
+                    ActorPublicId = null,
+                    SubjectType = "SHARE_LINK",
+                    SubjectPublicId = link.PublicId,
+                    SpaceId = link.SpaceId,
+                    SpacePublicId = item.Space,
+                    Outcome = AuditOutcome.Success,
+                    MetadataJson = JsonSerializer.Serialize(new Metadata(
+                        item.Mount,
+                        link.Target.Type == ShareLinkTargetType.File ? "FILE" : "FOLDER",
+                        item.Target,
+                        "TARGET_PURGED"), JsonOptions),
+                    OccurredAt = now,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                });
             }
         }
         return Result.Ok();
     }
+
+    private sealed record Metadata(Guid MountPublicId, string TargetType, Guid TargetPublicId, string Reason);
 }

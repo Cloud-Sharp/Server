@@ -1,6 +1,7 @@
 using System.Data;
 using System.Diagnostics;
 using Dapper;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NUnit.Framework;
 
@@ -40,6 +41,7 @@ internal static class ShareLinkRepositoryLocking
         Func<CancellationToken, Task<T>> call,
         CancellationToken cancellationToken = default)
     {
+        await scope.Context.Database.OpenConnectionAsync(cancellationToken);
         var backendPid = await scope.GetBackendPidAsync(cancellationToken);
         Task<T> task;
         try

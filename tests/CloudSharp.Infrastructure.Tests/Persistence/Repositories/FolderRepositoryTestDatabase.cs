@@ -414,9 +414,7 @@ internal sealed class FolderRepositoryTestDatabase(
         services.TryAddScoped<IShareLinkReader, ShareLinkReader>();
         services.TryAddScoped<IShareLinkListReader, ShareLinkListReader>();
         services.TryAddScoped<IShareLinkAccessReader, ShareLinkAccessReader>();
-        services.TryAddScoped<IShareLinkDownloadCounter, ShareLinkDownloadCounter>();
         services.TryAddScoped<IShareLinkMaintenanceReader, ShareLinkMaintenanceReader>();
-        services.TryAddScoped<IShareLinkCleaner, ShareLinkCleaner>();
         return services.BuildServiceProvider();
     }
 

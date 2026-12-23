@@ -155,7 +155,9 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFileAnalysisReader, FileAnalysisReader>();
         services.AddScoped<IFileAnalysisMaintenanceReader, FileAnalysisReader>();
         services.AddScoped<IShareLinkWriter, ShareLinkWriter>();
+        services.AddScoped<IShareLinkDownloadCounter, ShareLinkDownloadCounter>();
         services.AddScoped<IShareLinkRevoker, ShareLinkRevoker>();
+        services.AddScoped<IShareLinkCleaner, ShareLinkCleaner>();
         services.AddScoped<ITrashOperationWriter, TrashOperationWriter>();
         services.AddScoped<ITrashOperationReader, TrashOperationReader>();
         services.AddScoped<ITrashListReader, TrashListReader>();

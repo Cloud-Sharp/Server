@@ -293,7 +293,7 @@ public sealed class ShareLinkDownloadCounterIntegrationTests
         var callB = await ShareLinkRepositoryLocking.StartPortCallAsync(
             scopeB, ct => scopeB.ShareLinkDownloadCounter.TryIncrementCompletedAsync(seeded.Id, ct));
         await ShareLinkRepositoryLocking.WaitUntilBlockedByAsync(observer, callA, held.BackendPid);
-        await ShareLinkRepositoryLocking.WaitUntilBlockedByAsync(observer, callB, held.BackendPid);
+        await ShareLinkRepositoryLocking.WaitUntilBlockedByAsync(observer, callB, callA.BackendPid);
 
         await held.RollbackAsync();
         var resultA = await callA.Call.WaitAsync(FolderRepositoryTestDatabase.Timeout);
@@ -561,6 +561,39 @@ public sealed class ShareLinkDownloadCounterIntegrationTests
         await using var sql = await database.OpenConnectionAsync();
         var after = await data.ReadShareLinkAsync(sql, seeded.Id);
         Assert.That(after.LastAccessedAt, Is.EqualTo(commit ? t : t.AddSeconds(1)));
+    }
+
+    [Test]
+    [Property("CaseId", "RP-90-DB-02")]
+    [Property("Coverage", "WriteOnly")]
+    public async Task TouchAccessAsync_WriteOnly_ShouldRejectEarlyTimestampAndAllowDomainRestore()
+    {
+        var target = await database.InsertFileAsync(database.MountId, null, "write-only-early-access.txt");
+        var t = ShareLinkRepositoryTestData.T;
+        var seeded = await data.InsertShareLinkAsync(
+            target,
+            ShareLinkStatus.Active,
+            createdAt: t,
+            updatedAt: t);
+        await using var scope = database.CreateScope();
+
+        var early = await scope.ShareLinkDownloadCounter.TouchAccessAsync(
+            seeded.Id, ShareLinkRepositoryTestData.AddMicroseconds(t, -1));
+        ShareLinkRepositoryAssertions.AssertSuccess(early);
+        var earlyRow = await scope.Context.ShareLinks.AsNoTracking()
+            .SingleAsync(link => link.Id == seeded.Id);
+        var restored = earlyRow.ToDomain(default);
+        Assert.Multiple(() =>
+        {
+            Assert.That(earlyRow.LastAccessedAt, Is.Null);
+            Assert.That(restored.LastAccessedAt, Is.Null);
+            Assert.That(restored.CreatedAt, Is.EqualTo(t));
+        });
+
+        var current = await scope.ShareLinkDownloadCounter.TouchAccessAsync(seeded.Id, t);
+        ShareLinkRepositoryAssertions.AssertSuccess(current);
+        await using var verify = await database.OpenConnectionAsync();
+        Assert.That((await data.ReadShareLinkAsync(verify, seeded.Id)).LastAccessedAt, Is.EqualTo(t));
     }
 
     private static async Task<T> RunBlockedAndTerminateAsync<T>(

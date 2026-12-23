@@ -14,7 +14,7 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | `FileAnalyses/` | Implemented and registered: `FileAnalysisReader` (including RP-66–67), `FileAnalysisWriter`, `FileAnalysisAutoTagReader` (RP-57), and `FileAnalysisResultPointerWriter` (RP-68) |
 | `Tags/` | RP-48–57 readers and writers are implemented and registered |
 | `Files/` | RP-36–44 are implemented and registered; RP-38 projects Tags, with FileAnalysis projection deferred |
-| `ShareLinks/` | `ShareLinkWriter` and `ShareLinkRevoker` are implemented and registered. `ShareLinkCleaner` implements only `DeleteForPurgedContentAsync` and stays unregistered until `DeleteEndedAsync` exists. The rest are skeletons |
+| `ShareLinks/` | `ShareLinkWriter`, `ShareLinkDownloadCounter`, `ShareLinkRevoker` (including purge audits), and `ShareLinkCleaner` (RP-93–94) are implemented and registered. Readers remain skeletons |
 | `Trash/` | RP-65 and RP-69–81 are implemented and registered |
 | `Workers/` | `JobExecutionRepository` (RP-58–63) is implemented and registered; its PostgreSQL contract tests run in the normal suite |
 

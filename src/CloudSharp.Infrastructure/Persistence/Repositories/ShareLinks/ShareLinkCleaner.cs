@@ -9,11 +9,33 @@ namespace CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
 
 internal sealed class ShareLinkCleaner(AppDbContext db) : IShareLinkCleaner
 {
-    public Task<Result<int>> DeleteEndedAsync(
+    public async Task<Result<int>> DeleteEndedAsync(
         DateTimeOffset cutoff,
         int batchSize,
-        CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        CancellationToken cancellationToken = default)
+    {
+        db.RequireTransaction(cancellationToken);
+        try
+        {
+            return await db.Database.ExecuteSqlInterpolatedAsync($"""
+                WITH candidates AS (
+                    SELECT id
+                    FROM share_links
+                    WHERE (status = 'REVOKED' AND revoked_at <= {cutoff})
+                       OR (status = 'EXPIRED' AND expires_at <= {cutoff})
+                    ORDER BY CASE WHEN status = 'REVOKED' THEN revoked_at ELSE expires_at END, id
+                    LIMIT {batchSize}
+                )
+                DELETE FROM share_links AS link
+                USING candidates
+                WHERE link.id = candidates.id
+                """, cancellationToken);
+        }
+        catch (Exception exception) when (PostgresAvailabilityErrors.IsDependencyUnavailable(exception))
+        {
+            return Result.Fail<int>(CommonError.DependencyUnavailable());
+        }
+    }
 
     public async Task<Result> DeleteForPurgedContentAsync(
         DateTimeOffset purgedAtCutoff,

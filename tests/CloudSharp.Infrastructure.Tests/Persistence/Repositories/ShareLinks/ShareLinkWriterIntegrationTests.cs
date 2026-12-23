@@ -4,6 +4,7 @@ using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Domain.ShareLinks;
 using Dapper;
 using FluentResults;
+using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
 
 namespace CloudSharp.Infrastructure.Tests.Persistence.Repositories.ShareLinks;
@@ -322,6 +323,112 @@ public sealed class ShareLinkWriterIntegrationTests
         var outbox = await data.ReadOutboxAsync(sql);
         Assert.Multiple(() =>
         {
+            Assert.That(after, Is.EqualTo(before));
+            Assert.That(outbox, Is.Empty);
+        });
+    }
+
+    [Test]
+    [Property("CaseId", "RP-85-DB-01")]
+    [Property("Coverage", "WriteOnly")]
+    public async Task UpdateAsync_WriteOnlyPolicyChange_ShouldPersistWithoutReader()
+    {
+        var target = await database.InsertFileAsync(database.MountId, null, "write-only-policy.txt");
+        var t = ShareLinkRepositoryTestData.T;
+        var seeded = await data.InsertShareLinkAsync(
+            target,
+            ShareLinkStatus.Disabled,
+            title: "Stored title",
+            passwordHash: "password-hash-write-only",
+            expiresAt: t.AddDays(2),
+            allowPreview: true,
+            allowDownload: false,
+            maxDownloadCount: 9,
+            version: 3,
+            createdAt: t.AddHours(-2),
+            updatedAt: t.AddHours(-1),
+            disabledAt: t.AddHours(-1));
+        await using var sql = await database.OpenConnectionAsync();
+        var before = await data.ReadShareLinkAsync(sql, seeded.Id);
+        var (spacePublicId, mountPublicId) = await data.ReadLocationAsync(sql, database.MountId);
+        await using var scope = database.CreateScope();
+
+        var saved = await scope.Executor.ExecuteAsync(async ct =>
+        {
+            var row = await scope.Context.ShareLinks.AsNoTracking()
+                .SingleAsync(link => link.Id == seeded.Id, ct);
+            var link = row.ToDomain(new ContentLocation(spacePublicId, mountPublicId));
+            var changed = link.UpdatePolicy(new ShareLinkPolicy(
+                Title: null,
+                ExpiresAt: null,
+                AllowPreview: false,
+                AllowDownload: true,
+                MaxDownloadCount: null), t, removePassword: true);
+            if (changed.IsFailed) return Result.Fail<int>(changed.Errors);
+            var registered = await scope.ShareLinks.UpdateAsync(link, 3, ct);
+            if (registered.IsFailed) return Result.Fail<int>(registered.Errors);
+            return await scope.UnitOfWork.SaveChangesAsync(ct);
+        });
+        ShareLinkRepositoryAssertions.AssertSuccess(saved);
+
+        var after = await data.ReadShareLinkAsync(sql, seeded.Id);
+        var outbox = await data.ReadOutboxAsync(sql);
+        Assert.Multiple(() =>
+        {
+            Assert.That(after, Is.EqualTo(before with
+            {
+                Title = null,
+                PasswordHash = null,
+                AllowPreview = false,
+                AllowDownload = true,
+                ExpiresAt = null,
+                MaxDownloadCount = null,
+                Version = 4,
+                UpdatedAt = t,
+            }));
+            Assert.That(outbox, Has.Count.EqualTo(1));
+            Assert.That(outbox[0].EventType, Is.EqualTo("ShareLinkUpdated"));
+            Assert.That(ShareLinkRepositoryAssertions.PayloadVersion(outbox[0]), Is.EqualTo(4));
+            Assert.That(ShareLinkRepositoryAssertions.PayloadGuid(outbox[0], "spacePublicId"),
+                Is.EqualTo(spacePublicId));
+            Assert.That(ShareLinkRepositoryAssertions.PayloadGuid(outbox[0], "mountPublicId"),
+                Is.EqualTo(mountPublicId));
+        });
+    }
+
+    [Test]
+    [Property("CaseId", "RP-85-DB-02")]
+    [Property("Coverage", "WriteOnly")]
+    public async Task UpdateAsync_WriteOnlyWithoutTransaction_ShouldThrowBeforeStagingChanges()
+    {
+        var target = await database.InsertFileAsync(database.MountId, null, "write-only-no-transaction.txt");
+        var t = ShareLinkRepositoryTestData.T;
+        var seeded = await data.InsertShareLinkAsync(
+            target,
+            ShareLinkStatus.Active,
+            title: "Stored title",
+            version: 3,
+            createdAt: t.AddHours(-2),
+            updatedAt: t.AddHours(-1));
+        await using var sql = await database.OpenConnectionAsync();
+        var before = await data.ReadShareLinkAsync(sql, seeded.Id);
+        var (spacePublicId, mountPublicId) = await data.ReadLocationAsync(sql, database.MountId);
+        await using var scope = database.CreateScope();
+        var row = await scope.Context.ShareLinks.AsNoTracking()
+            .SingleAsync(link => link.Id == seeded.Id);
+        var link = row.ToDomain(new ContentLocation(spacePublicId, mountPublicId));
+        ShareLinkRepositoryAssertions.AssertSuccess(link.Disable(t));
+
+        Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await scope.ShareLinks.UpdateAsync(link, 3));
+        Assert.That(scope.Context.ChangeTracker.HasChanges(), Is.False);
+        var saved = await scope.UnitOfWork.SaveChangesAsync();
+        ShareLinkRepositoryAssertions.AssertSuccess(saved);
+        var after = await data.ReadShareLinkAsync(sql, seeded.Id);
+        var outbox = await data.ReadOutboxAsync(sql);
+        Assert.Multiple(() =>
+        {
+            Assert.That(saved.Value, Is.Zero);
             Assert.That(after, Is.EqualTo(before));
             Assert.That(outbox, Is.Empty);
         });
