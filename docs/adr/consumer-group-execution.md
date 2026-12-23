@@ -1,6 +1,6 @@
 # 단일 Worker 프로세스와 소비자 그룹 설계
 
-> **1~6단계 구현 완료.** 다섯 그룹의 처리기, PostgreSQL 포트와 복구 주기를 모두 연결했다. 휴지통·분석 그룹은 저장소와 분석 어댑터가 등록되면 열린다([활성화 조건](#활성화-조건)). 어댑터를 아직 만들지 않아 지금 `--worker`는 Relay와 `notification` 그룹만 실행한다.
+> **1~6단계 구현 완료.** 다섯 그룹의 처리기, 기존 PostgreSQL 포트와 복구 주기를 연결했다. 분석 그룹은 운영 어댑터와 악성 탐지 감사까지 연결해야 열린다([활성화 조건](#활성화-조건)). 어댑터를 아직 만들지 않아 지금 `--worker`는 Relay와 `notification` 그룹만 실행한다.
 
 **API 1개와 Worker 1개를 유지하고, 같은 파일의 바이러스 검사와 메타데이터 추출을 동시에 실행한다.** Worker 안에서 `file-analysis`가 분석을 계획하고 `malware-scan`과 `metadata`가 각각 자기 작업을 실행한다. 그룹마다 소비자를 하나씩 두고 실행 이력, 미확인 메시지, ACK와 실패 격리를 독립적으로 관리한다.
 
@@ -385,15 +385,16 @@ public interface IJobDeliveryStatusReader
 
 ### 활성화 조건
 
-[WorkerHost](../../src/CloudSharp.Api/Hosting/WorkerHost.cs)는 그룹에 필요한 외부 어댑터가 DI에 모두 등록돼 있을 때만 그 그룹을 연다(제안). 별도 설정은 두지 않는다. 그룹을 열면 그 업무의 복구 주기도 같은 호스트에서 시작한다. 어댑터는 `AddWorkerGroups`보다 먼저 등록해야 한다.
+[WorkerHost](../../src/CloudSharp.Api/Hosting/WorkerHost.cs)는 그룹별 필수 포트가 DI에 모두 등록됐을 때 그 그룹과 복구 주기를 함께 연다. 포트는 `AddWorkerGroups`보다 먼저 등록한다. 별도 설정은 두지 않는다.
 
 | 그룹 | 등록돼 있어야 하는 포트 | 함께 시작하는 복구 |
 |---|---|---|
 | `notification` | 없음. 항상 연다 | 없음 |
 | `trash` | `ITrashFileStorageDeleter` | TR-08 |
-| `file-analysis`, `malware-scan`, `metadata` | `IMalwareScanner`, `IMetadataExtractor`, `IThumbnailGenerator`, `IFileAnalysisPreviewKindSelector`, `IFileAnalysisAutoTagColorSelector` | FA-03 |
+| `file-analysis`, `malware-scan`, `metadata` | `IMalwareScanner`, `IMetadataExtractor`, `IThumbnailGenerator`, `IFileAnalysisPreviewKindSelector`, `IFileAnalysisAutoTagColorSelector`, [RP-107](../repositories/file-analysis-repositories.md#악성-탐지-감사-rp-107)을 구현한 `IFileAnalysisAuditWriter` | FA-03 |
 
 - 분석 세 그룹은 함께 열거나 함께 닫는다. 검사기만 등록하고 `malware-scan`만 여는 구성은 없다.
+- 현재 `WorkerHost.AnalysisPorts`는 처리 포트 다섯 개만 검사한다. 운영 활성화 전 탐지 감사 등록 확인을 추가한다. 처리 포트가 모두 있어도 감사 포트가 빠지면 세 그룹과 FA-03을 시작하지 않는다.
 - 열지 않은 그룹이 있으면 시작할 때 빠진 포트 이름을 Warning으로 남긴다. 그 그룹의 이벤트는 Stream에 남고, 그룹을 처음 열 때 `0-0`부터 읽는다.
 - 스캔 사용 여부는 FA-01이 계획할 때 적용한다. 스캔을 꺼도 기존 메시지 처리를 위해 그룹을 유지한다.
 - TR-08과 FA-03은 1분(제안)마다 실행한다. 첫 실행도 한 주기 뒤다. 시작하자마자 확인하면 중단된 동안 쌓인 메시지를 소비자가 읽기 전에 `Suspected`로 볼 수 있다.
@@ -500,6 +501,7 @@ PostgreSQL과 Redis를 사용하고 Worker 호스트는 하나만 띄운다. 검
 3. 검사 작업을 DLQ에 격리해도 메타데이터와 필요한 썸네일은 완료된다. 반대 방향도 검증한다. Worker 재시작과 중복 발행 후에도 성공한 작업은 반복되지 않으며 FA-03은 격리를 우회하지 않는다.
 4. 스캔이 꺼져 있으면 메타데이터만 계획된다. 검사 도중 스캔을 끄면 FA-04가 해당 검사를 취소하고 늦은 검사 결과는 버린다. 메타데이터 작업은 계속된다.
 5. 분석 유형 누락·미지원, 저장된 유형과의 불일치는 실행기 호출 없이 한 그룹만 격리한다. 잘못된 유형 매핑이나 처리기 중복 등록은 시작 검증에서 거부한다.
+6. 탐지 감사 포트를 뺀 구성에서 분석 세 그룹과 FA-03이 모두 비활성인지 확인한다. 전체 구성을 갖추면 악성 판정이 파일에 반영될 때만 시스템 감사 한 건이 함께 커밋된다.
 
 ## 구현 단계에서 맞출 문서
 

@@ -122,17 +122,18 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 
 ### 보안 검사 결과 반영 (FL-04)
 
-`MALWARE_SCAN` 분석을 완료하는 Worker 유즈케이스(FA-02)가 같은 트랜잭션에서 판정을 파일에 기록한다. 분석 완료, File 갱신, Outbox 기록은 함께 커밋되거나 함께 취소된다. [FileAnalysis 도메인](../../.llm/domains/file-analysis.md) · [FileAnalysis의 `MALWARE_SCAN`](file-analysis-use-cases.md#malware_scan)
+`MALWARE_SCAN` 분석을 완료하는 Worker 유즈케이스(FA-02)가 같은 트랜잭션에서 판정을 파일에 기록한다. 분석 완료, File 갱신, 악성 탐지 감사와 Outbox 기록은 함께 커밋되거나 함께 취소된다. [FileAnalysis 도메인](../../.llm/domains/file-analysis.md) · [FileAnalysis의 `MALWARE_SCAN`](file-analysis-use-cases.md#malware_scan)
 
 - **판정 매핑.** 정상이면 `MarkScanPassed`, 재시도를 모두 소진했거나 다시 시도하지 않는 기술적 실패이면 `MarkScanFailed`, 악성이면 `MarkScanMalicious`를 호출한다. 크기 한도·암호화로 끝까지 검사하지 못한 부분 성공은 악성이면 `MarkScanMalicious`, 아니면 `MarkScanFailed`다. 판정만 기록하고, 접근 제한은 FL-03이 현재 단계로 계산한다.
-- **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`RESTORING`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐으면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
-- **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. 내부 ID로 파일을 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백한 뒤 같은 검사 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 [Worker가 해당 그룹의 실패를 DLQ에 격리한다](../adr/outbox-worker.md#장애별-동작). 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
+- **대상 상태.** 검사는 `PENDING` 상태에서만 끝낼 수 있다. 파일이 `TRASHING`·`TRASHED`·`RESTORING`·`PURGING`이어도 판정을 기록하므로, 휴지통에서 복원한 파일도 판정을 유지한다. 파일이 `PURGED`이거나 이미 삭제됐거나 Space가 `DELETING`·`DELETED`이면 파일은 바꾸지 않고 분석만 종료한다. 사용자 쓰기가 아니므로 Space·Mount가 보관 상태여도 기록한다.
+- **잠금과 동시성.** 트리 구조가 바뀌지 않으므로 Mount 잠금은 쓰지 않는다. RP-39 `FindByIdAsync`로 파일과 Space 상태를 읽고 관찰한 버전으로 저장한다. 사용자 변경이나 휴지통 batch와 버전이 충돌하면 롤백한 뒤 같은 검사 결과로 반영 트랜잭션만 다시 시도하고, 그래도 충돌하면 [Worker가 해당 그룹의 실패를 DLQ에 격리한다](../adr/outbox-worker.md#장애별-동작). 재전달된 job은 분석이 이미 완료된 것을 확인하고 아무것도 바꾸지 않는다.
 - **버전.** 판정을 기록하면 파일 버전과 `updatedAt`이 오른다(현재 도메인 동작). 상세의 `scan`·`accessStatus`가 바뀌기 때문이다. 그래서 업로드 직후 받은 ETag로 변경을 보내면 412가 될 수 있다. 이때 클라이언트는 FL-01로 ETag를 다시 받는다.
+- **악성 탐지 감사.** `PENDING → MALICIOUS` 전이에만 [RP-107](../repositories/file-analysis-repositories.md#악성-탐지-감사-rp-107)로 시스템 감사 한 건을 등록한다. 부분 성공도 포함한다. 감사 실패 시 반영을 롤백하고 경보를 보낸다. 충돌 뒤 재시도와 중복 전달로 감사가 늘지 않아야 한다.
 - **후속 처리.** `FileScanPassed`·`FileScanFailed`·`FileMalwareDetected` 이벤트를 Outbox에 기록한다. 탐지는 감사 이벤트와 알림(업로더, Space 소유자·관리자, 시스템 어드민)의 대상이다. `FileScanFailed`는 시스템 관리자에게 알린다. 세 이벤트 모두 `file.scan.changed`로 화면을 갱신한다. 기존 grant와 공유 링크는 지우지 않아도 FL-03이 단계에 따라 거부한다.
 
 ### 재검사 시작 (FL-05)
 
-- 새 `MALWARE_SCAN` 분석을 계획하는 트랜잭션에서 `File.RequestRescan`으로 검사 상태를 `PENDING`으로 되돌린다. 버전과 `updatedAt`이 오른다.
+- [FA-06·08](../repositories/file-analysis-repositories.md#계획과-재시도의-트랜잭션)이 RP-39로 파일 항목과 Space를 잠근 뒤 읽어 넘긴 파일을 쓴다. FA-06은 먼저 Mount도 공유 잠금한다. 같은 트랜잭션에서 `File.RequestRescan`으로 검사 상태를 `PENDING`으로 되돌리고 버전과 `updatedAt`을 올린다. 새 실행과 [재시도 감사](../repositories/file-analysis-repositories.md#재시도-감사-rp-106)를 함께 저장한다.
 - 재검사는 Mount 범위 권한 `FILES_REANALYZE`를 가진 사용자(FA-06)나 시스템 어드민(FA-08)이 실패한 최신 검사 실행을 다시 시도할 때 시작한다. 주기적인 자동 재검사는 없다. 일시적 실패의 자동 재시도는 파일을 `PENDING`에 둔 채 이어지므로 FL-05를 거치지 않는다. [FileAnalysis 실패 조회와 재시도](file-analysis-use-cases.md#실패-조회와-재시도-fa-0508)
 - 기술적 실패(`FAILED`) 파일만 재검사한다. `MALICIOUS` 파일을 `PENDING`으로 되돌리면 검사가 끝날 때까지 제한이 풀리므로, 재검사하지 않고 격리 해제(FL-07)로 처리한다. `PASSED`·`SKIPPED` 파일과 `PURGING`·`PURGED` 파일도 재검사하지 않는다. 스캔이 꺼져 있으면 재검사를 시작하지 않는다.
 - 재검사 중(`PENDING`)에는 다른 검사 대기 파일처럼 접근을 허용하며, 검사가 끝나면 FL-04가 새 판정을 기록한다.
@@ -213,13 +214,14 @@ FL-02는 [FD-05](folder-use-cases.md#변경-흐름과-트랜잭션)와 같은 �
 
 | 포트 | 책임 |
 |---|---|
-| `IFileReader` | Mount 내부 ID와 파일 PublicId로 `File`과 부모 PublicId를 담은 독립 snapshot을 반환한다. 범위 밖이거나 폴더이면 null이다. FL-04·FL-05를 위해 내부 ID로, FL-06·FL-07을 위해 Mount 없이 PublicId로도 조회한다. |
+| `IFileReader` | Mount 내부 ID와 파일 PublicId로 `File`과 부모 PublicId를 담은 독립 snapshot을 반환한다. 범위 밖이거나 폴더이면 null이다. |
 | `IFileWriter` | 관찰한 버전을 원본 값으로 `directory_entries`·`files`의 변경을 등록한다. 새 파일 등록은 Upload finalize가 쓴다. [도메인 이벤트 수집](../adr/outbox-worker.md#이벤트-수집과-적재) 후 저장과 커밋은 호출자가 맡는다. |
 | `IFileAnnotationReader` | 파일 ID 집합에 대해 반영된 `METADATA`·`THUMBNAIL` 결과, 최신 분석 상태, 활성 태그를 반환한다. FL-01·FL-02와 목록·검색이 함께 쓴다. FileAnalysis와 Tag를 구현하기 전에는 빈 값을 반환한다. |
-| `IFileAccessReader` | 파일 PublicId(Mount 범위)나 내부 ID로 파일, 조상 사슬의 상태, Mount·Space 상태를 한 번의 조회로 읽는다. |
+| `IFileAccessReader` | 파일 PublicId(Mount 범위)나 내부 ID로 파일, 조상 사슬의 상태, Mount·Space 상태를 함께 읽는다. FL-04는 내부 ID로 읽고 FL-05는 호출자가 파일 항목과 Space를 잠근 뒤 읽은 값을 사용한다. |
 | `IMalwareScanPolicyReader` | 시스템 설정의 스캔 사용 여부와 대응 단계를 반환한다. 접근 판정, 조회 projection, 파일 생성이 요청마다 한 번 읽으며, Infrastructure가 짧게 캐시한다. TTL 값은 Infrastructure 설계에서 정한다. |
 | `IScanPendingFileReader` | FL-08을 위해 기준 시각보다 먼저 계획된 대기·진행 중 `MALWARE_SCAN` 분석의 파일을 batch로 읽는다. |
-| `IAdminFileReader` | FL-06 목록을 위해 Space 구분 없이 검사 상태·해제 여부로 거른 파일 페이지를 반환한다. 삭제 중이거나 삭제된 Space의 파일은 뺀다. |
+| `IAdminFileReader` | FL-06 목록에서 Space 구분 없이 검사 상태·해제 여부로 거른 파일 페이지를 반환한다. 목록에서 삭제 중이거나 삭제된 Space의 파일은 뺀다. FL-06 상세와 FL-07은 Mount 범위 없이 파일 PublicId로 조회한다. |
+| `IFileAnalysisAuditWriter` | FL-04의 악성 전이와 FA-06·08의 수동 재시도를 각각 업무 트랜잭션에 등록한다. [확정 계약과 남은 작업](../repositories/file-analysis-repositories.md#남은-연동-작업) |
 | `IFileMalwareReleaseAuditWriter` | FL-07의 해제를 시스템 어드민, 사유, 대상 파일과 함께 현재 트랜잭션의 AuditEvent로 등록한다. |
 
 Folder의 `IContentTreeLock`, `ISpaceAuthorizationReader`, `IFolderReader`, `IFolderAncestryReader`, `IContentNameConflictReader`와 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 각 포트의 PostgreSQL 저장소 계약은 [File Repository](../repositories/file-repositories.md)에 있다. [Folder 변경 구현](../../src/CloudSharp.Core/UseCases/Folders/MetadataUpdates/UpdateFolderUseCase.cs) · [Repository 공통 계약](../repositories/persistence-repositories.md)

@@ -2,9 +2,9 @@
 
 CloudSharp Production v1에서 파일마다 바이러스 검사(`MALWARE_SCAN`), Magika 파일 유형 판별(`METADATA`), 썸네일(`THUMBNAIL`)을 계획하고 Worker가 실행해 결과를 파일에 반영하는 유즈케이스를 다룬다. 파일 생성 뒤의 분석 계획, 실행의 점유·결과 기록·반영, 실패의 재시도와 멈춘 실행의 복구, 스캔을 끈 뒤의 검사 취소, 그리고 재분석 권한을 가진 사용자와 시스템 어드민의 실패 조회와 재시도가 대상이다. 검사 판정에 따른 접근 제한과 상세·목록의 표시는 [File 유즈케이스](file-use-cases.md#악성-코드-대응)가, 자동 태그의 Tag 찾기·생성 규칙은 [Tag 유즈케이스](tag-use-cases.md#자동-태그-적용-tg-08)가 맡으며, 이 문서는 그 단계들을 부르는 실행 흐름과 분석 쪽 규칙을 정한다. [FileAnalysis 도메인 설계](../../.llm/domains/file-analysis.md) · [콘텐츠 테이블](../../.llm/database/content.md#file_analyses) · [업로드 후처리](../../.llm/pipeline/upload.md#5단계--후처리) · [WorkerJob 도메인](../../.llm/domains/worker-job.md) · [바이러스 스캔 정책](../decisions/virus-scan-policy.md) · [권한 계약](../../contracts/permissions/README.md#콘텐츠전송-endpoint) · [FileAnalysis 도메인 코드](../../src/CloudSharp.Core/Domain/FileAnalyses/FileAnalysis.cs)
 
-[FileAnalysis](../../src/CloudSharp.Core/Domain/FileAnalyses/FileAnalysis.cs)가 생성·재예약·종료 이벤트를 기록한다. [FileAnalysisWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisWriter.cs)가 변경을 등록하고 공통 수집기에 전달한다. FA-03에서 상태 변경 없이 다시 전달할 때만 수집기를 직접 호출한다. 파일 검사 판정과 자동 태그 변경은 파일·태그 저장소에서 수집한다. FA-01·02·04는 [분석 세 그룹의 처리기](worker-job-use-cases.md#업무별-호출)가, FA-03은 주기 Worker가 부른다. 검사기·Magika·썸네일 어댑터와 미리보기 종류·자동 태그 색상 정책은 후속 구현이며, 모두 등록되면 [세 그룹이 열린다](../adr/consumer-group-execution.md#활성화-조건).
+[FileAnalysis](../../src/CloudSharp.Core/Domain/FileAnalyses/FileAnalysis.cs)가 생성·재예약·종료 이벤트를 기록한다. [FileAnalysisWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisWriter.cs)가 변경을 등록하고 공통 수집기에 전달한다. FA-03에서 상태 변경 없이 다시 전달할 때만 수집기를 직접 호출한다. 파일 검사 판정과 자동 태그 변경은 파일·태그 저장소에서 수집한다. FA-01·02·04는 [분석 세 그룹의 처리기](worker-job-use-cases.md#업무별-호출)가, FA-03은 주기 Worker가 부른다. 검사기·Magika·썸네일 어댑터, 미리보기 종류·자동 태그 색상 정책과 악성 탐지 감사 포트를 모두 연결해야 [세 그룹이 열린다](../adr/consumer-group-execution.md#활성화-조건).
 
-`.llm` 설계와 기존 유즈케이스 문서가 정하지 않았거나 다르게 정한 동작은 [분석 기본값](#분석-기본값)에 고르지 않은 대안과 함께 모았고, 본문에서는 해당 규칙 뒤에 "(기본값 N)"을 붙였다. 표시가 없는 규칙은 `.llm` 설계, 기존 유즈케이스 문서, 커밋된 도메인 코드의 결정을 옮긴 것이다. 기본값은 모두 확정했고 `.llm` 설계, 권한 계약과 File·Tag·Repository 문서에 반영했다. 코드와 스키마는 아직 바꾸지 않았으며, 남은 작업은 [선행 변경](#선행-변경)에 있다. 아직 정하지 않은 것은 [추가로 정할 항목](#추가로-정할-항목)에 있다.
+이 문서의 [분석 기본값](#분석-기본값)과 [저장소 기본값](../repositories/file-analysis-repositories.md#저장소-기본값)은 확정한 설계다. 코드와 스키마에 남은 작업은 [선행 변경](#선행-변경)에, 설계가 더 필요한 사항은 [추가로 정할 항목](#추가로-정할-항목)에 정리했다.
 
 ## 공통 규칙
 
@@ -16,7 +16,7 @@ CloudSharp Production v1에서 파일마다 바이러스 검사(`MALWARE_SCAN`),
 - **실행.** `file_analyses` 행 하나가 실행 하나이고, Worker Job 하나가 실행 하나를 처리한다. 같은 파일·유형의 실행은 실행 순서(`executionSequence`)로 이어진다. 실패하거나 부분 성공한 실행을 다시 처리할 때는 그 행을 되돌리지 않고 다음 순서의 새 실행을 만든다. 새 실행의 순서는 그 파일·유형의 가장 큰 순서에 1을 더한 값이며, schema version이 바뀌어도 이어서 센다(기본값 2).
   - **최신 실행**은 파일·유형마다 순서가 가장 큰 실행이다. 미리보기 계산에 쓰는 "최신 `METADATA` 분석 상태"는 최신 `METADATA` 실행의 상태다.
   - **반영된 결과**는 `files.latest_metadata_analysis_id`·`latest_thumbnail_analysis_id`가 가리키는 결과다. 포인터는 지금 가리키는 결과보다 순서가 큰 결과로만 옮기므로, 재분석 중이거나 재분석이 실패해도 반영된 결과는 유지된다. `MALWARE_SCAN`은 포인터 없이 File의 검사 상태로 반영한다.
-  - **끝나지 않은 실행**(`PENDING`·`PROCESSING`)은 파일·유형마다 많아야 하나다. 자동 재시도는 앞 실행을 끝내는 트랜잭션에서 다음 실행을 만들고, 재시도 요청(FA-06·08)은 최신 실행이 끝났을 때만 만든다. 같은 순서를 동시에 만들면 `(file_id, analysis_type, schema_version, execution_sequence)` 유일성이 하나만 통과시킨다.
+  - **끝나지 않은 실행**(`PENDING`·`PROCESSING`)은 파일·유형마다 많아야 하나다. 자동 재시도는 앞 실행을 끝내는 트랜잭션에서 다음 실행을 만들고, 재시도 요청(FA-06·08)은 최신 실행이 끝났을 때만 만든다. 같은 순서를 동시에 만들면 `(file_id, analysis_type, execution_sequence)` 유일성이 하나만 통과시킨다.
 - **상태.** 실행은 아래처럼 바뀐다. `Start`는 시도 수(`Attempt`)를 1 올리고, `ScheduleRetry`로 만든 다음 실행은 앞 실행의 시도 수를 이어받는다. 그래서 시도 수는 자동 재시도로 이어진 실행들의 시작 횟수 합이다. `CancelMalwareScan`으로 끝난 실행은 `FAILED`와 `ANALYSIS_SCAN_DISABLED`를 남기며, 도메인이 다시 시도를 막는다.
 - **분석 이벤트(기본값 18).** 실행을 끝내는 트랜잭션에 결과에 맞는 이벤트를 함께 기록한다. `COMPLETED`는 `FileAnalysisCompleted`, `PARTIAL`은 `FileAnalysisPartiallyCompleted`다. `FAILED`는 원인과 관계없이 `FileAnalysisFailed`다. 실행 실패, 시간 초과(FA-03), 대상 없음, 스캔 중지 취소(FA-04)가 모두 포함된다.
 
@@ -86,29 +86,29 @@ flowchart LR
 ```
 
 1. **전달.** Upload finalize에서 `File.Create`가 남기는 `FileCreated` 이벤트를 `file-analysis` 그룹이 읽고 파일 PublicId로 FA-01을 실행한다. [이벤트 목록](../../contracts/events/README.md#이벤트-목록)
-2. **대상.** 트랜잭션에서 Mount 범위 없이 파일과 Space 상태를 읽는다. 파일이 없거나 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`이면 아무것도 계획하지 않는다(기본값 11).
+2. **대상.** 쓰기 트랜잭션 밖에서 Mount 범위 없이 파일과 Space 상태를 읽는다. 파일이 없거나 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`이면 아무것도 계획하지 않는다(기본값 11).
 3. **유형.** 그 파일에 실행이 하나도 없는 유형만 계획하므로, 같은 이벤트가 다시 전달돼도 실행이 늘지 않는다.
    - `MALWARE_SCAN`: 검사 상태가 `PENDING`인 파일에 계획한다. 이때 스캔이 꺼져 있으면 계획하지 않고 `File.SkipScan`으로 `SKIPPED`로 바꾼다(기본값 12). 파일을 만든 뒤 계획하기 전에 스캔을 끄면 FL-08이 찾을 실행이 아직 없어 파일이 `PENDING`에 남기 때문이다. 이미 검사 실행이 있으면 스캔이 꺼져 있어도 건드리지 않는다. 끈 시각 전에 계획된 검사의 취소와 `SKIPPED` 전이는 FA-04가 맡는다.
    - `METADATA`: 모든 파일에 계획한다. 빈 파일도 실행하며, Magika가 `inode` 그룹을 돌려주므로 자동 태그는 붙지 않는다.
    - `THUMBNAIL`: 여기서 계획하지 않는다. `METADATA` 결과를 반영할 때 미리보기 종류를 보고 계획한다(기본값 1).
 4. **생성.** 유형마다 `FileAnalysis.Create`에 파일·Space·Mount 내부 ID, 현재 schema version(v1), `IClock.UtcNow`, 순서 1, 실행기 이름·버전을 넘긴다. 생성한 실행마다 도메인이 `FileAnalysisPlanned`를 한 번 남기며, payload에는 실행 PublicId와 유형만 담는다.
-5. **경합.** 같은 파일의 FA-01이 겹치면 순서 1의 유일성이 하나만 통과시킨다. 롤백한 쪽은 이미 계획된 유형을 확인해 중복 생성을 피한다. 이 확인은 처리기가 같은 호출에서 FA-01을 한 번 더 불러서 한다. `SkipScan`은 관찰한 파일 버전으로 저장한다. 처리 실패가 확정되면 [그룹별 격리 규칙](../adr/outbox-worker.md#장애별-동작)을 따른다.
+5. **저장과 경합.** 새 실행이나 `SKIPPED` 전이가 있을 때만 쓰기 트랜잭션을 열어 함께 저장한다. 조회 뒤 삭제가 시작되어 실행이 생기는 경우는 허용한다. 이때 FA-02가 대상 상태를 다시 확인해 실행기를 호출하지 않는다. 같은 파일의 FA-01이 겹치면 순서 1의 유일성이 하나만 통과시킨다. 롤백한 쪽은 이미 계획된 유형을 확인해 중복 생성을 피한다. 이 확인은 처리기가 같은 호출에서 FA-01을 한 번 더 불러서 한다. `SkipScan`은 관찰한 파일 버전으로 저장한다. 처리 실패가 확정되면 [그룹별 격리 규칙](../adr/outbox-worker.md#장애별-동작)을 따른다.
 
 ## 분석 실행 (FA-02)
 
 ### 공통 흐름
 
 1. **전달.** `FileAnalysisPlanned`의 [분석 유형별 담당 그룹](../adr/consumer-group-execution.md#분석-유형별-라우팅)이 기존 Job을 확인하거나 새로 등록한다. `MALWARE_SCAN`은 `malware-scan`, `METADATA`와 `THUMBNAIL`은 `metadata`가 실행 PublicId와 JobId, 분석 유형을 FA-02에 넘긴다. 같은 Job이 다시 오거나 다른 Job이 같은 실행을 가리켜도 2단계가 한 Job만 처리하게 한다. [WorkerJob 도메인](../../.llm/domains/worker-job.md)
-2. **점유.** 트랜잭션에서 실행을 읽는다. 실행이 있고 저장된 분석 유형이 메시지와 다르면 점유 전에 `JOB_SCHEMA_UNSUPPORTED`로 해당 그룹에서 격리한다.
+2. **점유.** 점유 트랜잭션을 열기 전에 실행을 읽는다. 실행이 있고 저장된 분석 유형이 메시지와 다르면 점유 전에 `JOB_SCHEMA_UNSUPPORTED`로 해당 그룹에서 격리한다.
    - 실행이 없거나 이미 끝났으면(`COMPLETED`·`PARTIAL`·`FAILED`) 아무것도 바꾸지 않고 성공으로 끝낸다. 재전달된 Job이 결과를 두 번 반영하지 않는다.
    - `PROCESSING`이고 JobId가 같으면 앞선 전달이 처리 중에 멈춘 것이므로 3단계부터 이어서 처리한다. 시도 수는 오르지 않는다. JobId가 다르면 다른 Job이 처리 중이므로 끝낸다.
-   - `PENDING`이면 3단계를 통과한 뒤 `Start(jobId, now)`로 `PROCESSING`으로 바꾸고 커밋한다. 실행 행은 관찰한 상태와 JobId를 원본 값으로 저장하므로(기본값 13), 그 사이 다른 Job이 먼저 점유했거나 FL-08이 취소했으면 충돌로 롤백한 뒤, 실행을 다시 읽어 그 상태로 끝낸다.
-3. **대상 확인.** 파일과 Space 상태를 읽는다. 파일이 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`이면 실행기를 부르지 않고, 같은 트랜잭션에서 실행을 `ANALYSIS_TARGET_UNAVAILABLE`로 끝낸다(`PENDING`이면 `Start` 뒤 `Fail`). 이 실패는 다시 시도하지 않고 파일을 바꾸지 않는다(기본값 11).
+   - `PENDING`이면 쓰기 트랜잭션에서 3단계를 통과한 뒤 `Start(jobId, now)`로 `PROCESSING`으로 바꾸고 커밋한다. 실행 행은 관찰한 상태와 JobId를 원본 값으로 저장하므로(기본값 13), 그 사이 다른 Job이 먼저 점유했거나 FL-08이 취소했으면 충돌로 롤백한 뒤, 실행을 다시 읽어 그 상태로 끝낸다.
+3. **대상 확인.** 새 점유는 트랜잭션 안에서, 같은 Job의 이어받기는 트랜잭션 밖에서 파일과 Space 상태를 읽는다. 파일이 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`이면 실행기를 부르지 않고, 쓰기 트랜잭션에서 실행을 `ANALYSIS_TARGET_UNAVAILABLE`로 끝낸다(`PENDING`이면 `Start` 뒤 `Fail`). 이 실패는 다시 시도하지 않고 파일을 바꾸지 않는다(기본값 11).
 4. **실행.** 트랜잭션 밖에서 유형의 처리 포트를 부른다. 포트는 storage 참조로 원문을 열고, 유형마다 정한 시간 상한(Worker 설정) 안에서 끝낸다. 결과는 성공, 부분 성공(경고 코드), 원인을 분류한 실패 중 하나다. 파일 때문에 생긴 디코더 오류·크래시·시간 초과도 예외가 아니라 실패 결과로 돌려준다. 실행기 결과로 schema JSON을 만드는 일은 Core가 한다(기본값 5).
 5. **기록과 반영.** 한 트랜잭션에서 실행을 다시 읽어 아직 `PROCESSING`이고 JobId가 같은지 확인한다. 아니면 다른 전달, FA-03의 시간 초과, FL-08의 취소 중 하나가 먼저 끝낸 것이므로 결과를 버린다. 썸네일은 그 실행이 `FAILED`로 끝나 있을 때만 만든 자산을 지운다. 같은 실행이 다른 전달로 이미 완료됐으면 같은 key를 쓰기 때문이다(기본값 9).
    - `METADATA`·`THUMBNAIL`의 성공·부분 성공 결과를 저장할 때는 [RP-39](../repositories/file-repositories.md#잠금과-트랜잭션)로 파일 항목과 Space를 잠근다. 잠금을 얻은 뒤 최신 상태를 읽고 아래의 유형별 규칙에 따라 완료 여부와 포인터 전진 여부를 정한다.
    - 완료할 수 있으면 성공은 `Complete(resultJson, now)`, 부분 성공은 `CompletePartial(resultJson, warningCode, now)`를 호출한다. 결과가 schema를 통과하지 못하면 `Fail(ANALYSIS_SCHEMA_INVALID)`로 끝내고 다시 시도하지 않는다.
-   - 같은 트랜잭션에서 분석 이벤트(`FileAnalysisCompleted`·`FileAnalysisPartiallyCompleted`)와 반영이 만든 파일·태그·계획 이벤트를 Outbox에 기록한다. 실행 완료, 파일 갱신, 자동 태그, Outbox는 함께 커밋되거나 함께 취소된다.
+   - 같은 트랜잭션에서 분석 이벤트(`FileAnalysisCompleted`·`FileAnalysisPartiallyCompleted`)와 반영이 만든 파일·태그·계획 이벤트를 Outbox에 기록한다. 실행 완료, 파일 갱신, 자동 태그, 악성 탐지 감사, Outbox는 함께 커밋되거나 함께 취소된다.
    - 저장이 충돌하면 롤백하고 같은 실행기 결과로 이 트랜잭션만 처음부터 다시 시도한다(Worker 설정 횟수, 기본값 14). 실행 행의 충돌과 파일·Tag 버전 충돌은 모두 `PRECONDITION_FAILED`로 올라와 구분하지 않는다. 자동 태그가 만드는 Tag나 연결이 동시 처리와 겹친 유일성 충돌(`TAG_NAME_CONFLICT`·`TAG_AUTO_TAG_KEY_CONFLICT`·`FILE_TAG_CONFLICT`)도 같은 충돌로 보고 다시 시도한다. 다시 읽은 실행이 더 이상 `PROCESSING`·같은 JobId가 아니면 결과를 버리고 같은 호출에서 성공으로 끝낸다. 호출 안에서 허용한 시도를 다 쓰면 마지막 충돌 오류를 반환한다. Worker는 처리 실패를 DLQ에 격리한다.
 6. **실패.** 실행기가 실패하면 한 트랜잭션에서 실행을 다시 확인하고 `Fail(원인 코드, now)`와 `FileAnalysisFailed`를 기록한 뒤, [실패와 재시도](#실패와-재시도)대로 다음 실행을 만들거나 마지막 실패를 처리한다. 실패를 기록하면 유즈케이스는 성공으로 끝나며, 결과에 실행 상태와 이번 처리의 원래 원인을 담는다. Worker 호스트는 이를 구조화 로그와 지표로 남긴다.
 7. **Job 확인.** 분석 결과와 필요한 후속 예약을 커밋하면 해당 그룹에서 ACK한다. 일시적인 인프라 장애에는 저장 상태를 확인하고 자동 복구한다. 처리 실패가 확정되면 즉시 DLQ에 저장하고 격리 완료를 기록한 뒤 ACK한다. [Outbox와 Worker 설계](../adr/outbox-worker.md#장애별-동작)
@@ -133,7 +133,7 @@ flowchart LR
 ### `MALWARE_SCAN`
 
 - **실행.** 검사 포트(`IMalwareScanner`)가 원문 전체를 검사해 판정(`PASSED`·`MALICIOUS`)과 탐지 이름을 돌려준다. 검사기의 크기 한도나 암호화된 압축 파일 때문에 끝까지 검사하지 못했으면 부분 성공과 경고 코드 `ANALYSIS_SCAN_INCOMPLETE`로 돌려준다(기본값 4). 업로드 최대 크기(기본 10 GiB)가 검사기 한도보다 클 수 있다.
-- **반영(FL-04).** 파일이 `PENDING`일 때만 아래 표대로 기록하고, 아니면 실행만 끝낸다. 판정을 기록하면 파일 버전과 `updatedAt`이 오른다. 탐지는 감사 이벤트와 알림의 대상이며, 접근 제한은 FL-03이 현재 대응 단계로 계산한다.
+- **반영(FL-04).** 파일이 `PENDING`이고 `PURGED` 상태가 아니며 Space가 `DELETING`·`DELETED`가 아닐 때 아래 표대로 기록한다. 그 밖에는 실행만 끝낸다. 판정을 기록하면 파일 버전과 `updatedAt`이 오른다. 접근 제한은 FL-03이 현재 대응 단계로 계산한다.
 
 | 실행 결과 | 파일 반영 | Outbox |
 |---|---|---|
@@ -142,6 +142,7 @@ flowchart LR
 | `PARTIAL`, `PASSED` (기본값 4) | `MarkScanFailed` | `FileScanFailed` |
 | 마지막 실패 | `MarkScanFailed` | `FileScanFailed` |
 
+- **악성 탐지 감사.** `COMPLETED`·`PARTIAL` 모두 파일이 실제로 `PENDING → MALICIOUS`로 바뀔 때만 [RP-107](../repositories/file-analysis-repositories.md#악성-탐지-감사-rp-107)로 시스템 감사 한 건을 등록한다. 결과를 버리거나 실행만 끝내면 감사도 없다. 감사 실패는 업무 트랜잭션을 롤백하고 운영 경보를 보낸다.
 - 판정은 `METADATA`·`THUMBNAIL`의 실행과 반영을 막거나 기다리게 하지 않는다(기본값 1·8).
 
 ### `METADATA`
@@ -156,6 +157,7 @@ flowchart LR
 
 ### `THUMBNAIL`
 
+- **미리보기 종류.** [RP-108](../repositories/file-analysis-repositories.md#반영된-메타데이터-rp-108)로 `files.latest_metadata_analysis_id`가 가리키는 반영된 `METADATA` 결과를 읽는다. 최신 실행이 대기·처리 중이거나 실패했어도 반영된 종류를 사용한다. 대상 확인 뒤에 읽은 결과가 없거나 종류가 `IMAGE`·`VIDEO`가 아니면 생성기를 부르지 않고 `ANALYSIS_UNSUPPORTED`로 끝낸다. 조회 자체가 실패하면 그 오류를 전파한다.
 - **실행(기본값 9).** 썸네일 포트(`IThumbnailGenerator`)가 미리보기 종류(`IMAGE`·`VIDEO`)에 맞는 방식으로 작은 이미지를 만들어, 파일과 실행 PublicId로 정해지는 파일별 파생 자산 위치에 쓰고 key·형식·크기를 돌려준다. 같은 실행을 다시 처리하면 같은 key를 덮어쓴다. 디코더는 신뢰할 수 없는 원문을 읽으므로 시간·메모리·픽셀 수 한도 안에서 실행하고, 손상됐거나 한도를 넘는 원문은 `ANALYSIS_UNSUPPORTED`로 끝낸다.
 - **반영.** `COMPLETED`·`PARTIAL`이면 `latest_thumbnail_analysis_id`를 순서가 더 클 때만 옮긴다. 파일 버전은 그대로다. 썸네일 endpoint는 반영된 결과의 자산을 읽고, 내보낼지는 FL-03(`THUMBNAIL`)과 `thumbnailAvailable`이 정한다. [미리보기·썸네일](file-use-cases.md#생성휴지통전송과의-경계)
 - **반영하지 않는 자산.** 반영할 때 파일이 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`이면 실행을 `ANALYSIS_TARGET_UNAVAILABLE`로 끝내고, 커밋 뒤 만든 자산을 지운다. 지우지 못한 자산은 영구 삭제의 파생 자산 삭제나 reconciliation이 정리한다.
@@ -179,7 +181,7 @@ FA-03은 파일 또는 실행 행을 잠그고 [담당 그룹의 전달 상태](
 
 - **전달 누락.** `PENDING` 실행의 계획 시각에 최대 대기 시간과 유예를 더한 시각이 지나면 전달 이력을 확인한다. 위 조건을 충족하고 기존 전달로 진행할 수 없을 때만 공통 수집기에 새 EventId로 `FileAnalysisPlanned`를 등록한다. 기존 실행의 PublicId와 유형은 유지한다. 최대 대기 시간은 자동 재시도 backoff의 상한(jitter 포함)이고, 첫 실행과 재시도 요청은 0이다. 그래서 시도 수가 0인 실행(첫 실행·재시도 요청)과 1 이상인 실행(자동 재시도)에 서로 다른 기준을 적용하며, backoff를 기다리는 재시도는 건드리지 않는다. 다시 보낸 Job은 FA-02의 점유가 걸러 낸다.
 - **멈춘 실행.** `PROCESSING` 실행 중, 시작 시각에 유형의 시간 상한과 유예를 더한 시각이 지난 실행을 `Fail(ANALYSIS_TIMEOUT)`으로 끝내고, 같은 트랜잭션에서 [재시도](#실패와-재시도) 규칙을 적용한다. 원래 처리가 늦게 끝나면 FA-02 5단계에서 결과를 버린다.
-- **계획 누락(기본값 12).** 생성된 지 유예보다 오래됐는데 `METADATA` 실행이 하나도 없는 파일을 FA-01과 같은 계획 흐름(`FileAnalysisPlanningWorkflow`)으로 다시 계획한다. 실행이 없는 경우에도 `FileCreated`의 발행·처리 이력을 확인해 전달 중이거나 격리된 건은 제외한다. 최근 생성된 파일만 보며 `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일은 뺀다.
+- **계획 누락(기본값 12).** 생성된 지 유예보다 오래됐는데 `METADATA` 실행이 하나도 없는 파일을 FA-01과 같은 계획 흐름(`FileAnalysisPlanningWorkflow`)으로 다시 계획한다. 실행이 없는 경우에도 `FileCreated`의 발행·처리 이력을 확인해 전달 중이거나 격리된 건은 제외한다. 최근 생성된 파일만 보며 `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일은 뺀다. FA-03은 RP-67로 파일을 잠근 트랜잭션에서 준비와 저장을 모두 수행한다.
 - 실행이나 파일마다 따로 커밋한다. 가용성 장애로 하나를 기록하지 못하면 남은 후보를 처리하지 않고 실패를 반환하며, 다음 주기가 이어서 처리한다(기본값 19). 실행 주기, batch 크기, 유예, 계획 누락을 볼 기간은 Worker 설정이다.
 
 ## 스캔 중지 처리 (FA-04)
@@ -206,15 +208,15 @@ FA-03은 파일 또는 실행 행을 잠그고 [담당 그룹의 전달 상태](
 | 감사 | 행위자를 담은 AuditEvent | 행위자와 사유를 담은 AuditEvent |
 
 - **목록(FA-05·07).** 파일·유형의 최신 실행 중 `FAILED`·`PARTIAL`인 실행을 끝난 시각 내림차순으로, 끝난 시각이 같으면 PublicId 내림차순으로 정렬한 cursor 페이지다. `ANALYSIS_SCAN_DISABLED`·`ANALYSIS_TARGET_UNAVAILABLE` 실행, `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 실행은 뺀다. 휴지통의 파일은 포함한다. `analysisType`으로 거를 수 있고, `limit`은 기본 50, 1~100이다.
-  - 다른 조회 유즈케이스처럼 트랜잭션 없이 읽고 Space·Mount 상태를 다시 확인하지 않는다. 인가 뒤 Space가 삭제 중이 되면 읽기 포트가 그 실행을 빼므로 빈 페이지가 된다. 적격 조건, 정렬, 위치 토큰 해석은 읽기 포트의 계약이다.
+  - 다른 조회 유즈케이스처럼 트랜잭션 없이 읽고 Space·Mount 상태를 다시 확인하지 않는다. 인가 뒤 Space가 삭제 중이 되면 읽기 포트가 그 실행을 빼므로 빈 페이지가 된다. 적격 조건, 정렬, 위치 토큰 해석은 읽기 포트의 계약이다. [RP-104·105](../repositories/file-analysis-repositories.md#실패-목록-rp-104105)는 실패·부분 성공 후보보다 순서가 큰 실행이 없는지 모든 상태와 schema version에 걸쳐 확인한다. 공용 위치 토큰에 완료 시각과 실행 PublicId가 모두 있어야 한다. API가 요청자·경로·조회 조건에 묶어 서명한다.
   - 공통 필드는 `analysisPublicId`, `analysisType`, `status`, `errorCode`(`PARTIAL`이면 경고 코드), `attempt`, `executionSequence`, `filePublicId`, `fileName`, `createdAt`, `completedAt`이다. 실행기 이름·버전은 운영 정보이므로 관리자 목록에만 담는다(기본값 15).
-- **재시도(FA-06·08).** 트랜잭션에서 실행과 파일을 읽어 다음 순서로 확인하고 처리한다.
-  1. 실행이 없거나, FA-06에서 경로 Mount의 실행이 아니거나, 파일이 `PURGING`·`PURGED`이면 404다. FA-06은 같은 트랜잭션에서 최신 Space·Mount 상태를 다시 읽어, 보관됐으면 409 `SPACE_ARCHIVED`·`MOUNT_ARCHIVED`, Space가 삭제 중이면 404를 반환한다.
-  2. 실행이 파일·유형의 최신 실행이 아니거나, `FAILED`·`PARTIAL`이 아니거나, 원인이 `ANALYSIS_SCAN_DISABLED`·`ANALYSIS_TARGET_UNAVAILABLE`이면 409 `ANALYSIS_INVALID_STATE`다. FA-08은 Space가 `DELETING`·`DELETED`여도 같은 409다. 재시도가 만든 다음 실행이 있으면 대상은 더 이상 최신이 아니므로, 같은 재시도를 다시 보내도 409다.
+- **재시도(FA-06·08).** [잠금과 조회부터 저장까지](../repositories/file-analysis-repositories.md#계획과-재시도의-트랜잭션) 한 쓰기 트랜잭션에서 처리한다. 잠금은 트랜잭션이 끝날 때까지 유지한다.
+  1. FA-06은 인가된 Mount를 RP-29 공유 모드로 잠그고 소속을 확인한 뒤 그 Mount 범위에서 RP-95로 실행을 읽는다. FA-08은 Mount 잠금 없이 전체 범위에서 RP-95로 읽는다. 두 경로 모두 RP-39 `FindByIdForUpdateAsync`로 파일 항목과 Space를 잠근 뒤 최신 상태를 읽는다. 대상이 없거나 소속이 다르거나 파일이 `PURGING`·`PURGED`이면 404다. FA-06은 Space가 삭제 중이거나 삭제됐으면 404, Space·Mount가 보관됐으면 각각 409 `SPACE_ARCHIVED`·`MOUNT_ARCHIVED`다. FA-08은 Space가 `DELETING`·`DELETED`이면 409 `ANALYSIS_INVALID_STATE`를 반환한다.
+  2. RP-97로 확인한 파일·유형의 최신 실행과 다르거나, `FAILED`·`PARTIAL`이 아니거나, 원인이 `ANALYSIS_SCAN_DISABLED`·`ANALYSIS_TARGET_UNAVAILABLE`이면 409 `ANALYSIS_INVALID_STATE`다. 재시도가 만든 다음 실행이 있으면 대상은 더 이상 최신이 아니므로, 같은 재시도를 다시 보내도 409다.
   3. `MALWARE_SCAN`은 FL-05를 따른다. 스캔이 꺼져 있으면 409 `ANALYSIS_SCAN_DISABLED`, 파일 검사 상태가 `FAILED`가 아니면 409 `FILE_INVALID_STATUS`다. 통과하면 `File.RequestRescan`으로 검사 상태를 `PENDING`으로 되돌리고 관찰한 파일 버전으로 저장한다. `MALICIOUS` 파일은 재검사하지 않고 격리 해제(FL-07)로 처리한다.
   4. `FileAnalysis.Create`로 다음 순서의 새 실행을 만든다. 자동 재시도와 달리 시도 수를 0부터 세며, 실행기 이름·버전은 현재 Worker 설정이다.
-  5. 같은 트랜잭션에 바로 전달할 `FileAnalysisPlanned`와 AuditEvent를 기록한다. 응답은 202와 새 실행의 목록 항목 형식이다.
-  - `If-Match`와 `Idempotency-Key`는 받지 않고 상태로 경합을 막는다. 같은 실행의 재시도가 동시에 오면 다음 순서의 유일성이 하나만 통과시키고, 나머지는 409 `ANALYSIS_INVALID_STATE`다. 재검사의 파일 저장이 다른 쓰기와 충돌하면 처음부터 한 번 다시 처리하고, 또 충돌하면 409 `REQUEST_CONFLICT`다.
+  5. 즉시 전달할 `FileAnalysisPlanned`와 [RP-106 감사](../repositories/file-analysis-repositories.md#재시도-감사-rp-106)를 함께 기록한다. 파일·Mount PublicId, 유형, 이전·새 실행 PublicId, Space 식별자와 행위자를 넘기고 발생 시각은 새 실행의 `CreatedAt`을 쓴다. FA-08만 사유를 남긴다. 감사 등록·저장 실패 시 모두 롤백하고 운영 경보를 보낸다. 성공 응답은 202와 새 실행의 목록 항목 형식이다.
+  - `If-Match`와 `Idempotency-Key`는 받지 않고 상태로 경합을 막는다. 같은 실행을 동시에 재시도하면 한 요청만 성공한다. 잠금 뒤 최신 실행이 달라졌거나 다음 순서가 중복되면 409 `ANALYSIS_INVALID_STATE`다. 재검사의 파일 저장이 다른 쓰기와 충돌하면 새 트랜잭션에서 잠금과 조회부터 한 번 다시 처리하고, 또 충돌하면 409 `REQUEST_CONFLICT`다.
   - 휴지통의 파일도 다시 시도할 수 있다. FA-06은 Space·Mount가 `ACTIVE`여야 하고, FA-08은 보관된 Space·Mount의 파일도 다시 시도할 수 있다.
 - **두지 않는 것.** 여러 실행의 일괄 재시도, 완료된 실행의 재분석, 끝나지 않은 실행의 취소는 두지 않는다(기본값 7·10).
 
@@ -224,7 +226,7 @@ FA-03은 파일 또는 실행 행을 잠그고 [담당 그룹의 전달 상태](
 - **끝내기 경합.** FA-02의 완료·실패, FA-03의 시간 초과, FA-04의 취소는 모두 관찰한 상태를 조건으로 저장하므로 먼저 커밋한 쪽만 반영된다. 늦은 완료는 결과를 버리고, 늦은 시간 초과·취소는 그 실행을 건너뛴다. Redis가 아직 살아 있는 consumer의 Job을 다른 consumer에 넘겨 같은 실행을 두 곳에서 처리해도, 같은 원문에서 같은 결과와 같은 썸네일 key가 나오므로 먼저 커밋한 쪽만 남는다.
 - **같은 파일의 반영.** 한 파일의 `MALWARE_SCAN`·`METADATA`·`THUMBNAIL`은 따로 끝난다. 판정 기록과 자동 태그는 파일 버전으로 낙관적 동시성을 확인하고, 포인터는 `files` 행에서 순서가 더 클 때만 옮기므로 끝나는 순서와 관계없이 같은 결과가 된다. 같은 유형은 끝나지 않은 실행이 하나뿐이라 반영끼리 겹치지 않는다. 두 그룹이 같은 순간에 반영해도 교착되지 않도록 모든 경로가 `directory_entries`, `files` 순서로 행을 잠근다. [잠금 순서](../repositories/file-repositories.md#잠금과-트랜잭션)
 - **파일의 다른 쓰기.** 이름 변경(FL-02), 태그 교체(TG-07), 격리 해제(FL-07), 휴지통 batch는 파일 버전을 올린다. 반영과 겹치면 반영 트랜잭션만 다시 시도하므로 양쪽이 모두 남는다(기본값 14). 반영이 먼저 커밋되면 그 전에 받은 ETag로 보낸 사용자 요청은 412다. [FL-04의 버전](file-use-cases.md#보안-검사-결과-반영-fl-04)
-- **재시도 요청끼리.** FA-06과 FA-08이 같은 실행을 동시에 다시 시도해도 다음 순서의 유일성이 하나만 통과시킨다.
+- **재시도 요청끼리.** 같은 파일에서 FA-06과 FA-08이 겹치면 파일 항목 잠금을 얻은 뒤의 최신 실행을 기준으로 판단한다. 뒤 요청은 새 순서를 확인해 409로 끝난다. 다른 등록 경로와 경합해도 파일·유형·실행 순서 유일성이 중복을 막는다.
 - **자동 태그.** Tag 행 잠금과 자동 Tag 생성 경합은 [Tag 동시성](tag-use-cases.md#동시성)을 따른다.
 - **영구 삭제.** PURGE 요청이 파일을 `PURGING`으로 바꾼 뒤 시작하는 실행은 실행기를 부르지 않는다. 이미 실행 중이던 `METADATA`·`THUMBNAIL`은 끝나도 반영하지 않고, 썸네일 자산을 지운다. PURGE의 파생 자산 삭제와 엇갈려 남은 자산은 reconciliation이 찾는다.
 - **스캔 설정 변경.** 스캔 설정은 짧은 캐시를 거쳐 읽으므로, 끈 직후 캐시 TTL 동안 FA-01이 검사를 계획하거나 Upload finalize가 파일을 `PENDING`으로 만들 수 있다. 끈 시각 뒤에 계획된 검사는 도메인이 취소를 막으므로 그대로 실행되어 판정이 남는다. 스캔이 꺼진 동안 판정은 접근을 제한하지 않는다. [추가로 정할 항목](#추가로-정할-항목)
@@ -288,16 +290,17 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 
 | 포트 | 책임 |
 |---|---|
-| `IFileAnalysisReader` | 실행 PublicId로 실행 snapshot을 읽는다(FA-06은 Mount 범위로). 파일·유형의 최신 실행과, 파일에 유형별 실행이 있는지 읽는다. 테이블에 없는 Space ID는 Mount에서 함께 읽는다(기본값 13). |
+| `IFileAnalysisReader` | 실행 PublicId로 실행 snapshot을 읽는다(FA-06은 Mount 범위로). 파일·유형의 최신 실행과, 파일에 유형별 실행이 있는지 읽는다. 썸네일 생성에는 반영된 메타데이터만 읽는 `ReadAppliedMetadataAsync`를 쓴다. 테이블에 없는 Space ID는 Mount에서 함께 읽는다(기본값 13). |
 | `IFileAnalysisWriter` | 새 실행을 등록하고 생성·종료 시 도메인이 남긴 이벤트를 수집한다. 상태 변경은 관찰한 상태와 JobId를 원본 값으로 등록해, 그 사이 바뀌었으면 저장할 때 충돌로 본다(기본값 13). |
 | `IFileAnalysisResultPointerWriter` | `files.latest_metadata_analysis_id`·`latest_thumbnail_analysis_id`를 지정한 실행이 지금 가리키는 결과보다 순서가 클 때만 옮기고, 옮겼는지와 이전 포인터가 비어 있었는지를 돌려준다. 파일 버전과 다른 열은 바꾸지 않는다. [RP-68](../repositories/file-repositories.md#저장소-계약) |
 | `IFileAnalysisMaintenanceReader` | FA-03을 위해 전달이 끊긴 `PENDING` 실행, 멈춘 `PROCESSING` 실행, `METADATA` 실행이 없는 최근 파일을 batch로 읽는다. |
 | `IFailedFileAnalysisReader` | FA-05의 Mount 범위 페이지와 FA-07의 Space 구분 없는 페이지를 읽는다. |
+| `IFileAnalysisAuditWriter` | 수동 재시도는 `RecordRetryAsync`, 악성 전이는 `RecordMalwareDetectionAsync`로 같은 트랜잭션에 등록한다. [감사 계약](../repositories/file-analysis-repositories.md#감사-등록-공통-규칙) |
 | `IEventCollector` | FA-03에서 상태 변화 없이 기존 실행의 전달을 다시 요청할 때만 사용한다. 생성과 종료 이벤트는 저장 경로에서 수집한다. |
 | `IFileAnalysisAutoTagReader` | TG-08이 붙일 Tag를 반영 트랜잭션에서 읽는다. 자동 태그 키로 상태와 관계없이 공유 잠금과 함께 읽고, 없으면 비교 이름이 같은 `ACTIVE` Tag를 행 잠금과 함께 읽는다. [Tag 포트](tag-use-cases.md#core-구현-계약) |
 | `IMalwareScanner`·`IMetadataExtractor`·`IThumbnailGenerator` | `.llm`의 처리 포트다. storage 참조로 원문을 열어 실행하고, 성공·부분 성공·원인을 분류한 실패를 돌려준다. |
 
-파일은 RP-41(`IFileReader` 내부 ID)과 RP-39(`IFileAccessReader` 내부 ID, Space·Mount 상태 포함)로 읽고, FA-01의 Mount 범위 없는 PublicId 조회는 RP-42와 같은 조회다. 파일 변경은 RP-37(`IFileWriter`), 스캔 설정은 RP-40, FA-04의 대상은 RP-44를 쓴다. 자동 태그는 TG-08의 Tag 포트(`ITagWriter`·`IFileTagReader`·`IFileTagWriter`)와 색상 정책 `IFileAnalysisAutoTagColorSelector`를, 감사는 AuditEvent 기록 포트를 쓰며, 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 자동 태그 생성과 파일 연결 이벤트는 [공통 수집 경로](../adr/outbox-worker.md#스냅샷과-예약-작업)로 저장한다. [File Repository](../repositories/file-repositories.md#저장소-계약)
+FA-06의 Mount 공유 잠금은 RP-29(`IContentTreeLock`)를 쓴다. 파일은 RP-39(`IFileAccessReader` 내부 ID, Space·Mount 상태 포함)로 읽고, FA-01의 Mount 범위 없는 PublicId 조회는 RP-42와 같은 조회다. 파일 변경은 RP-37(`IFileWriter`), 스캔 설정은 RP-40, FA-04의 대상은 RP-44를 쓴다. 자동 태그는 TG-08의 Tag 포트(`ITagWriter`·`IFileTagReader`·`IFileTagWriter`)와 색상 정책 `IFileAnalysisAutoTagColorSelector`를 쓰며, 공통 `IUnitOfWork`, `ITransactionExecutor`, `IClock`을 재사용한다. 자동 태그 생성과 파일 연결 이벤트는 [공통 수집 경로](../adr/outbox-worker.md#스냅샷과-예약-작업)로 저장한다. [File Repository](../repositories/file-repositories.md#저장소-계약)
 
 ## 선행 변경
 
@@ -310,8 +313,8 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
   - Space Role 마스크 CHECK를 `131071`로, Mount 덮어쓰기 마스크 CHECK를 `122908`로 넓힌다.
   - 구현할 때 [Space와 Mount 권한](../security/permissions.md), [Mount API](../api/mount-api.md), [Memberships README](../../src/CloudSharp.Core/Domain/Memberships/README.md)의 권한 표와 예시를 갱신한다.
 - **오류 코드.** `ANALYSIS_PROVIDER_FAILED`·`ANALYSIS_TIMEOUT`·`ANALYSIS_UNSUPPORTED`·`ANALYSIS_TARGET_UNAVAILABLE`과 경고 코드 `ANALYSIS_SCAN_INCOMPLETE`를 `ErrorCodes.FileAnalysis`에 더한다. 이들은 실행의 원인 코드로만 쓰므로 HTTP 카탈로그에 등록하지 않는다. `ANALYSIS_INVALID_STATE`·`ANALYSIS_SCAN_DISABLED`는 HTTP 카탈로그에 409로 등록하고, UnitOfWork는 `ux_file_analyses_execution` 위반을 `ANALYSIS_INVALID_STATE`로 바꾼다. `FILE_STORAGE_MISSING`은 File 유즈케이스의 선행 변경으로 더한다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
-- **처리 포트.** `.llm` Core 계약의 `IMalwareScanner`·`IMetadataExtractor`·`IThumbnailGenerator`를 `Abstractions/Processing`에 만든다. 지금은 README만 있다.
-- **영속성.** `file_analyses`의 엔티티 매핑(`ToDomain`·`FromDomain`·`UpdateFrom`)과 위의 저장소 포트를 만든다. 열은 더하지 않는다(기본값 13). EF Configuration과 인덱스는 있다. RP-38의 분석 projection(반영된 결과의 미리보기 종류, 썸네일 유무, 최신 `METADATA` 상태)도 이 문서의 정의로 구현한다. [File Repository](../repositories/file-repositories.md#조회)
+- **처리 포트와 감사.** [처리 포트 다섯 개](../repositories/file-analysis-repositories.md#처리-포트)의 운영 구현을 등록하고 Worker 활성화 조건에 악성 탐지 감사를 추가한다.
+- **영속성.** RP-95~103은 구현돼 있다. RP-104~108과 RP-38의 분석 projection을 구현하고 FA-06·08의 잠금·트랜잭션 경계를 변경한다. `ux_file_analyses_execution`은 현재 `schema_version`을 포함하므로 [세 열 유일 키](../../.llm/database/content.md#file_analyses)로 전환한다. [저장소 연동 작업](../repositories/file-analysis-repositories.md#남은-연동-작업)
 - **Outbox.** 이벤트를 기록할 때 전달 가능 시각을 받을 수 있게 한다(기본값 3).
 - **기반.** Outbox 기록·relay와 공용 Stream의 그룹별 소비(P1-07), Worker 실행 모드(P3-01), Upload finalize의 `FileCreated` 기록이 먼저 있어야 한다. 처리 어댑터는 P3-02·03·04·09에서 만든다.
 - **설계 문서(반영함).** 이 문서의 결정을 다음 문서에 반영했다.
@@ -327,7 +330,7 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 | # | 항목 | 결정 | 고르지 않은 대안 |
 |---|---|---|---|
 | 1 | 작업 순서와 `THUMBNAIL` 계획 | `MALWARE_SCAN`과 `METADATA`를 파일 생성 뒤 함께 계획하고 서로 기다리지 않는다. `THUMBNAIL`은 `METADATA` 결과를 반영할 때 미리보기 종류가 `IMAGE`·`VIDEO`이고 그 파일에 `THUMBNAIL` 실행이 없으면 계획한다. 검사 판정은 기다리지 않는다. Magika가 내용으로 판별한 파일만 썸네일을 만들고, 미리보기가 검사 시간만큼 늦지 않는다. | (a) 세 분석을 파일 생성 때 모두 계획한다(이전 업로드 그림). 썸네일을 만들 수 없는 대부분의 파일에도 실행이 생겨 실패로 남는다. 서버 MIME으로 걸러 계획하면 확장자로 정한 MIME이 틀릴 때 놓친다. (b) 검사를 먼저 끝내고 `METADATA`·`THUMBNAIL`을 계획한다. 탐지된 파일을 디코더에 넣지 않지만 모든 파일의 미리보기가 검사 시간만큼 늦고, 검사는 알려진 악성 코드만 잡으므로 디코더 보호는 어차피 한도와 격리가 맡아야 한다. |
-| 2 | 실행 순서 | 파일·유형마다 schema version과 관계없이 1부터 이어 센다. 최신 실행은 순서가 가장 큰 실행이고, 포인터는 순서가 더 큰 결과로만 옮긴다. | schema version마다 1부터 센다(지금 유일 키가 허용한다). 최신을 (schema version, 순서)로 판단해야 하고, 최신 상태를 찾는 `idx_file_analyses_latest`와 맞지 않는다. |
+| 2 | 실행 순서 | 파일·유형마다 schema version과 관계없이 1부터 이어 센다. 유일 키는 파일·유형·실행 순서다. 포인터는 순서가 더 큰 결과로만 옮긴다. | schema version마다 1부터 세면 최신 실행과 반영 대상을 고를 때 버전까지 비교해야 한다. |
 | 3 | 자동 재시도 | `ANALYSIS_PROVIDER_FAILED`·`ANALYSIS_TIMEOUT`만 재시도한다. 실패를 기록하는 트랜잭션에서 `ScheduleRetry`로 다음 실행을 만들고, `FileAnalysisPlanned`의 전달 가능 시각을 지수 backoff와 jitter만큼 늦춘다. 시도 수는 사슬 전체에서 누적되고 유형별 최대 시도 수에서 멈춘다. `PARTIAL`과 내용 때문에 되풀이될 실패는 재시도하지 않는다. 기다리는 동안 최신 실행이 `PENDING`이라 미리보기와 검사 상태가 흔들리지 않는다. | (a) TR-08처럼 주기 Worker가 대기 시간이 지난 실패를 골라 다음 실행을 만든다. 기다리는 동안 최신 실행이 `FAILED`라 미리보기가 `FAILED`로 보였다가 `PENDING`으로 돌아간다. (b) 모든 실패와 `PARTIAL`을 재시도한다. 같은 원문에서 되풀이될 실패에 시도를 쓴다. |
 | 4 | 검사의 부분 성공 | 크기 한도나 암호화로 끝까지 검사하지 못하면 `PARTIAL`과 `ANALYSIS_SCAN_INCOMPLETE`로 남긴다. 판정이 `MALICIOUS`면 악성으로, `PASSED`면 파일 검사 상태를 `FAILED`로 기록한다. `FAILED`는 접근을 막지 않으며, 한도를 고친 뒤 재검사할 수 있다. | (a) `PASSED`로 기록한다. 끝까지 검사하지 않은 파일이 통과로 보인다. (b) 검사에는 부분 성공을 쓰지 않고 실패로 보고한다. 자동 재시도가 같은 한도에 계속 걸리고, 원인이 경고 코드로 남지 않는다. |
 | 5 | Magika 연동과 결과 | Worker 이미지에 버전을 고정한 공식 CLI를 넣고 파일마다 실행해 JSON 출력을 읽는다. v1 저장소가 Local FS이므로 파일 경로를 넘긴다. 어댑터는 판별 값만 돌려주고, Core가 미리보기 종류를 정해 schema JSON을 만든다. 결과에는 그룹·미리보기 종류에 더해 세부 유형·MIME·점수를 선택 속성으로 담는다. | (a) ONNX Runtime으로 Magika 모델을 .NET 안에서 실행한다. 프로세스 비용이 없지만 입력 전처리와 출력 해석을 모델 버전마다 공식 구현에 맞춰야 한다. (b) 별도 판별 서비스를 둔다. 컨테이너와 장애 지점이 늘어난다. |
@@ -356,7 +359,7 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - **Local FS 밖의 저장소.** 원문을 로컬 경로로 열 수 없는 저장소(S3 등)를 쓰게 되면 Magika·검사기·생성기에 원문을 넘기는 방식(임시 파일, stream, 앞뒤 Range 읽기)을 정한다.
 - **스캔을 끈 시각과 캐시.** 끈 시각을 저장할 위치와 FA-04를 시작하는 이벤트를 시스템 설정 설계에서 정한다. 캐시 TTL 동안 계획된 검사까지 취소하려면 기준 시각에 TTL을 더하거나 FA-01·finalize가 캐시 없이 읽어야 하며, 다시 켠 직후 계획된 검사와 겹치지 않게 함께 정한다.
 - **분석 이전 파일.** FileAnalysis를 배포하기 전에 만든 파일에는 실행이 없다. 운영 데이터가 있으면 FA-03의 계획 누락 기간을 넓혀 한 번에 계획할지 정한다.
-- **실패 목록 인덱스.** FA-05·07은 최신 실행만 고르고 끝난 시각으로 정렬하므로 지금 인덱스로는 페이지마다 정렬 비용이 든다. FA-05는 `(mount_id, analysis_type, status)` 인덱스로 Mount를 좁힐 수 있다. 실패 수에 맞춰 [SQL 벤치마크](../../benchmarks/sql/README.md)로 인덱스를 정한다.
+- **실패 목록 인덱스 도입 여부.** [저장소 기본값 3](../repositories/file-analysis-repositories.md#실패-목록-rp-104105)에 따라 기존 구성과 두 부분 인덱스 후보를 비교한다. 실패율, 누적 재시도 이력, 유형 필터 유무에 따른 읽기·쓰기 비용을 측정한 뒤 추가할 인덱스를 정한다.
 - **Space 삭제와의 순서.** 진행 중인 실행과 Space 삭제 정리의 순서를 Space 삭제 완료 설계에서 정한다.
 
 ## 검증 기준
@@ -366,11 +369,12 @@ FA-05·06의 필터 확인 순서는 [Folder 오류 계약](folder-use-cases.md#
 - **결과.** 유형별 v1 schema를 통과한 결과만 `COMPLETED`·`PARTIAL`이 되고, 통과하지 못하면 `ANALYSIS_SCHEMA_INVALID`로 끝나 재시도하지 않는다. 결과 기록, 파일 반영, 자동 태그, Outbox가 함께 커밋되며 하나가 실패하면 모두 롤백된다.
 - **재시도.** 일시적 실패는 같은 트랜잭션에서 순서가 1 큰 실행을 만들고, 시도 수를 이어받으며, 전달이 backoff만큼 늦는다. 기다리는 동안 미리보기와 검사 상태는 `PENDING`이다. 최대 시도 수에 이르면 멈추고, `MALWARE_SCAN`이면 파일이 `FAILED`가 되어 `FileScanFailed`가 남는다. 시도 여유가 있어도 재시도하지 않는 원인으로 끝난 `MALWARE_SCAN`도 파일이 `FAILED`가 된다. `ANALYSIS_UNSUPPORTED`와 `PARTIAL`은 재시도하지 않는다. `ScheduleRetry`가 소진을 알려도 실행의 원인 코드는 처음 기록한 원인이다.
 - **이벤트.** 실행을 `FAILED`로 끝내는 모든 경우(실행 실패, 시간 초과, 대상 없음, 스캔 중지 취소)에 `FileAnalysisFailed`가 같은 트랜잭션에 남는다. 대상이 사라진 `METADATA`는 `COMPLETED`·`PARTIAL`로 남고 반영되지 않는다.
-- **반영.** 포인터는 순서가 더 큰 결과로만 옮겨지며, 파일 버전·`updatedAt`·ETag는 그대로다. 첫 `METADATA` 결과에서만 자동 태그가 붙고 파일 버전이 오른다. `IMAGE`·`VIDEO` 결과에서만 `THUMBNAIL`이 한 번 계획된다. 휴지통 파일에도 반영되어 복원 뒤에도 남는다. `PURGING` 파일에는 검사 판정만 기록되고 포인터·태그는 바뀌지 않는다. 재분석이 실패해도 반영된 결과와 미리보기는 그대로다.
-- **검사.** `PASSED`·`MALICIOUS`·부분 검사가 표대로 기록되고 이벤트가 같은 트랜잭션에 남는다. 파일이 `PENDING`이 아니면 실행만 끝나고 파일은 그대로다. 이름 변경과 겹친 판정은 반영만 다시 시도해 둘 다 남는다.
+- **반영.** 포인터는 순서가 더 큰 결과로만 옮겨지며, 파일 버전·`updatedAt`·ETag는 그대로다. 첫 `METADATA` 결과에서만 자동 태그가 붙고 파일 버전이 오른다. `IMAGE`·`VIDEO` 결과에서만 `THUMBNAIL`이 한 번 계획된다. 휴지통 파일에도 반영되어 복원 뒤에도 남는다. `PURGING` 파일에는 검사 판정만 기록되고 포인터·태그는 바뀌지 않는다. 재분석이 실패해도 반영된 결과와 미리보기는 그대로다. 반영된 종류가 `IMAGE`·`VIDEO`이면 최신 `METADATA`가 `PENDING`·`PROCESSING`·`FAILED`여도 썸네일을 생성한다.
+- **검사.** `PASSED`·`MALICIOUS`·부분 검사가 표대로 기록되고 이벤트가 같은 트랜잭션에 남는다. 파일이 `PENDING`이 아니면 실행만 끝나고 파일은 그대로다. 이름 변경과 겹친 판정은 반영만 다시 시도해 둘 다 남는다. 악성 전이당 시스템 감사는 재시도 후에도 한 건이며 전이가 없으면 남지 않는다.
 - **썸네일.** 같은 실행을 다시 처리하면 같은 key를 덮어쓰고, 다른 전달이 완료한 자산은 지우지 않는다. 시간 초과·취소로 버린 결과와 `PURGING` 파일의 결과는 자산을 지운다. 영구 삭제는 이전 실행의 자산까지 지운다. 손상된 이미지와 한도를 넘는 이미지는 `ANALYSIS_UNSUPPORTED`로 끝나고 원문 접근에 영향이 없다.
 - **복구.** 복구 가능한 `PENDING` 실행은 다시 전달되고, backoff를 기다리는 재시도는 그동안 건드리지 않는다. 시간 상한을 넘긴 `PROCESSING` 실행은 `ANALYSIS_TIMEOUT`으로 끝나 다음 실행이 생기며, 늦게 끝난 원래 처리는 결과를 버린다. `METADATA` 실행이 없는 최근 파일은 다시 계획된다. 가용성 장애가 나면 남은 후보를 처리하지 않고 실패를 반환한다. 담당 그룹이 격리한 Job과 `Suspected` 건은 FA-03이 재전달·시간 초과 처리·재계획하지 않는다. `Suspected`는 경보만 발생하고 원본이 유지된다.
 - **스캔 중지.** 끈 시각보다 먼저 계획된 대기·진행 중 검사만 `FAILED`·`ANALYSIS_SCAN_DISABLED`가 되고 파일은 `SKIPPED`가 된다. 처리 중에 다시 켠 뒤 계획된 검사는 그대로다. 취소된 검사가 늦게 끝나도 파일은 바뀌지 않는다. 취소된 실행은 자동 재시도와 재시도 요청의 대상이 아니다. `PURGED` 파일은 분석만 취소되고 그대로 남는다. 끈 시각이 현재 시각보다 늦으면 아무것도 읽지 않고 실패한다.
 - **재분석 권한.** 기본 ADMIN과 Space 소유자는 모든 Mount에서 `FILES_REANALYZE`를 갖고, 기본 MEMBER·VIEWER는 갖지 않아 FA-05·06이 404다. Mount 덮어쓰기로 허용하면 그 Mount에서만 쓸 수 있고, `FILES_READ`를 거부하면 함께 무효다. 이 권한이 없는 사람은 덮어쓰기로 다른 사람에게 줄 수 없다. 보관된 Space·Mount에서 FA-05는 성공하고 FA-06은 409다. 다른 Mount의 실행 PublicId는 404이며 응답은 없는 실행과 같다. `PRIVATE` Mount의 실패는 그 Mount를 볼 수 없는 사람에게 보이지 않는다.
 - **실패 조회·재시도.** FA-07·08은 `SYSTEM_ADMIN` Session이 아니면 403이다. 목록은 최신 실행 중 실패·부분 성공만 반환하고, 취소·대상 없음 실행과 영구 삭제 중인 파일은 뺀다. 끝난 시각이 같으면 PublicId 내림차순이며, 정렬과 cursor 경계에서 누락·중복이 없고, FA-05 항목에는 실행기 정보가 없다. 재시도는 최신이 아닌 실행, 끝나지 않은 실행, 취소된 실행에 409이고, 새 실행의 시도 수는 0이다. `MALWARE_SCAN` 재시도는 스캔이 꺼져 있거나 파일이 `FAILED`가 아니면 409이고, 성공하면 파일이 `PENDING`으로 돌아가 버전이 오른다. 두 경로 모두 AuditEvent가 남고 FA-08에는 사유가 담긴다. FA-06과 FA-08이 같은 실행을 동시에 다시 시도해도 하나만 성공한다.
+- **재시도 경합과 감사.** 보관·삭제와 재시도의 커밋 순서를 바꿔 상태 재확인과 잠금 유지 여부를 확인한다. 감사 발생 시각은 새 실행 생성 시각과 같다. 재시도·탐지 감사 실패 시 부분 커밋이 없고 경보가 발생한다.
 - **노출.** 일반 파일 응답에 실행기·원인 코드·탐지 이름이 없고, 로그·이벤트 payload에 파일 내용과 storage key가 없다. [기존 FileAnalysis 도메인 테스트](../../tests/CloudSharp.Core.Tests/Domain/FileAnalyses/FileAnalysisTests.cs)

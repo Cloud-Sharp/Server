@@ -5,6 +5,7 @@
 # 실패 목록의 적격 조건, 정렬, 위치 토큰 해석은 읽기 포트의 Infrastructure 계약이다. Core 케이스는 전달값과 반환값만 확인한다.
 # 실행을 FAILED로 끝내는 모든 경우에 FileAnalysisFailed를 같은 트랜잭션에 기록한다(설계 문서 기본값 18).
 # 각 ExecuteAsync에 null 입력을 전달하면 ArgumentNullException이 발생하고 업무 포트 호출은 0회다.
+# RP-106 입력 확장, RP-107·108 및 FA-06·08 잠금 관련 검증은 저장소 기본값에 따른 구현 목표다. 실제 행 경합은 PostgreSQL 통합 테스트로 확인한다.
 use_cases:
   - id: FA-01
     entrypoint: PlanFileAnalysesUseCase.ExecuteAsync
@@ -20,7 +21,7 @@ use_cases:
         given: 검사 상태가 PENDING인 파일에 분석 이력이 없고, 스캔은 켜져 있다. 유형별 실행기 이름과 버전을 설정했다.
         when: 파일 PublicId로 계획한다.
         then:
-          - Mount 범위 없이 파일을 조회한다. 파일·Space·Mount 내부 ID로 v1 PENDING 실행을 MALWARE_SCAN과 METADATA에 각각 등록한다.
+          - 쓰기 트랜잭션 밖에서 Mount 범위 없이 파일과 이력을 조회한다. 파일·Space·Mount 내부 ID로 v1 PENDING 실행을 MALWARE_SCAN과 METADATA에 각각 등록한다.
           - 두 실행의 순서는 1, Attempt는 0, CreatedAt은 고정 UTC 시각이다. 각 유형의 Provider와 ModelVersion을 기록한다.
           - PlannedTypes는 두 유형이고 MalwareScanSkipped는 false다. THUMBNAIL 및 파일 변경 등록은 0건이다.
           - FileAnalysisPlanned payload에는 각 실행의 PublicId와 유형만 담는다. 두 실행과 이벤트를 한 트랜잭션에서 저장·커밋한다.
@@ -131,6 +132,7 @@ use_cases:
           - 실행을 COMPLETED 또는 PARTIAL로 기록한다. PARTIAL의 ErrorCode에는 경고 코드를 저장한다.
           - 파일에 MALICIOUS를 기록하고 관찰한 파일 버전으로 변경을 등록한다. 파일 버전과 UpdatedAt이 갱신된다.
           - 해당 분석 완료·부분 완료 이벤트와 FileMalwareDetected를 같은 트랜잭션에 기록한다. 자동 재시도 등록은 0건이다.
+          - 실제 PENDING에서 MALICIOUS로 바뀐 파일과 실행의 PublicId, Space·Mount 식별자, 판정 시각으로 SYSTEM 감사 한 건을 같은 트랜잭션에 등록한다.
       - id: FA-02-09
         given: 검사 상태가 PENDING인 파일에서 검사 포트가 PASSED 판정과 ANALYSIS_SCAN_INCOMPLETE 경고를 반환한다.
         when: 부분 검사 결과를 기록한다.
@@ -355,6 +357,30 @@ use_cases:
         when: AnalysisType=METADATA로 실행한다.
         then:
           - ErrorCode=JOB_SCHEMA_UNSUPPORTED인 실패를 반환한다. 저장된 실행을 한 번 읽는 것 외에 트랜잭션, 점유, 처리 포트와 저장 호출은 0회다.
+      - id: FA-02-39
+        given: 반영된 METADATA는 PARTIAL이고 종류는 IMAGE 또는 VIDEO다. 더 큰 순서의 최신 실행은 PENDING, PROCESSING 또는 FAILED다.
+        when: THUMBNAIL을 실행한다.
+        then:
+          - RP-108로 읽은 반영된 종류를 생성기에 전달한다. 최신 METADATA 조회와 태그 조회는 0회다.
+          - 새 실행의 결과가 없어도 ANALYSIS_UNSUPPORTED로 끝나지 않는다.
+      - id: FA-02-40
+        given: 대상 확인 뒤 RP-108이 null, 종류가 없거나 미지원인 결과, 또는 DEPENDENCY_UNAVAILABLE을 반환한다.
+        when: THUMBNAIL을 실행한다.
+        then:
+          - 생성기 호출은 0회다. 조회가 성공했지만 지원하는 종류가 없으면 ANALYSIS_UNSUPPORTED로 끝낸다.
+          - 조회 실패는 원래 오류를 반환하며 실행을 ANALYSIS_UNSUPPORTED로 기록하지 않는다.
+      - id: FA-02-41
+        given: 악성 판정을 반영하는 첫 저장이 파일 버전 충돌로 롤백된다. 다시 읽은 파일은 PENDING이거나 이미 판정이 끝났다.
+        when: 같은 검사 결과를 다시 반영하고 종료된 실행을 재전달한다.
+        then:
+          - 검사기는 한 번만 호출한다. PENDING이면 실제 악성 전이와 시스템 감사 한 건을 함께 커밋한다.
+          - 파일 전이가 없으면 감사도 없다. 종료 후 재전달로 추가되는 감사는 0건이다.
+      - id: FA-02-42
+        given: 악성 판정 반영 중 탐지 감사 등록 또는 감사 저장이 실패한다.
+        when: 검사 결과를 반영한다.
+        then:
+          - 분석 종료, 파일 판정, Outbox와 감사가 함께 롤백된다. 이전에 커밋한 점유는 보존한다.
+          - 감사 실패에 대한 운영 경보가 발생한다.
 
   - id: FA-03
     entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync
@@ -532,10 +558,11 @@ use_cases:
           실행 순서는 4, 시도 수는 3이며 현재 Worker 실행기 설정이 기존 값과 다르다.
         when: Mount 컨텍스트와 이전 실행 PublicId로 재시도한다.
         then:
-          - 인가된 Mount 범위에서 대상과 최신 실행을 읽는다. 최신 비교는 schema version과 관계없이 파일·유형의 순서로 한다.
+          - 쓰기 트랜잭션에서 RP-29 공유 잠금, Mount 범위 실행 조회, RP-39 파일 항목·Space 잠금과 재조회, 최신 실행 확인 순서를 지킨다. 최신 비교는 schema version과 관계없이 파일·유형의 순서로 한다.
           - 새 PublicId의 순서 5, Attempt=0인 PENDING 실행을 현재 스키마와 실행기 설정으로 등록한다.
           - 기존 실행 이력, 파일 검사 상태, 파일 버전과 결과 포인터를 보존한다. 스캔 정책 조회는 0회다.
           - 즉시 전달 가능한 FileAnalysisPlanned와 Mount 컨텍스트의 요청 행위자를 담은 AuditEvent를 새 실행과 함께 저장·커밋한다.
+          - 감사 입력의 파일·Mount PublicId, 분석 유형과 이전·새 실행 PublicId가 해당 시도의 값과 같다. OccurredAt은 새 실행의 CreatedAt이며 Reason은 null이다.
           - FileAnalysisDto에 새 실행과 최신 파일 이름·PublicId를 담는다. CreatedAt은 고정 시각이고 ErrorCode와 CompletedAt은 null이다.
       - id: FA-06-03
         given: 활성 Space·Mount의 TRASHED 파일에 최신 실패 MALWARE_SCAN이 있다. 파일의 검사 상태는 FAILED, 버전은 8이고 스캔은 켜져 있다.
@@ -551,7 +578,7 @@ use_cases:
           - 인가된 Mount 범위로 조회한다. 각 경우 같은 RESOURCE_NOT_FOUND를 반환한다.
           - 재검사 정책 조회, 실행·파일·이벤트·감사 변경 등록과 저장은 0회다.
       - id: FA-06-05
-        given: 인가할 때 Space·Mount는 ACTIVE였으나 대상 조회 시 Space 또는 Mount가 ARCHIVED이거나 Space가 DELETING·DELETED다.
+        given: 인가 시 ACTIVE였던 Space·Mount가 잠금을 얻기 전에 ARCHIVED가 되거나 Space가 DELETING·DELETED가 된다.
         when: 최신 상태에서 실패한 실행을 재시도한다.
         then:
           - 최신 상태를 적용해 Space 보관은 SPACE_ARCHIVED, Mount 보관은 MOUNT_ARCHIVED, Space 삭제 상태는 RESOURCE_NOT_FOUND를 반환한다.
@@ -573,7 +600,7 @@ use_cases:
         given: 첫 재검사 저장에서 파일 버전 8에 PRECONDITION_FAILED가 발생한다. 재조회한 파일은 버전 9이고 검사 FAILED와 재시도 조건을 유지한다.
         when: 검사 재시도를 요청한다.
         then:
-          - 원본 버전 8로 시도한 트랜잭션을 롤백한다. 대상·최신 실행·파일 상태·스캔 정책을 새 트랜잭션에서 다시 읽는다.
+          - 원본 버전 8로 시도한 트랜잭션을 롤백한다. 새 트랜잭션에서 Mount 공유 잠금부터 다시 얻고 대상·파일 상태·최신 실행·스캔 정책을 다시 읽는다.
           - 원본 버전 9로 파일 변경을 등록하고 새 실행·이벤트·감사를 한 번 커밋한다. 반환 DTO는 커밋된 새 실행을 가리킨다.
       - id: FA-06-09
         given: 재검사의 첫 저장과 최신 스냅샷을 사용한 두 번째 저장 모두 파일 버전 충돌을 돌려준다.
@@ -581,7 +608,7 @@ use_cases:
         then:
           - 두 트랜잭션을 롤백하고 REQUEST_CONFLICT를 반환한다. 세 번째 시도와 부분 커밋은 0회다.
       - id: FA-06-10
-        given: 최신 MALWARE_SCAN이 재검사 가능했으나 FA-08이 같은 다음 순서를 먼저 저장해 저장 포트가 ANALYSIS_INVALID_STATE를 반환한다.
+        given: 최신 MALWARE_SCAN이 재검사 가능했으나 저장 시 같은 파일·유형·순서의 유일 키 충돌로 ANALYSIS_INVALID_STATE가 반환된다.
         when: Mount 범위에서 재시도한다.
         then:
           - ANALYSIS_INVALID_STATE를 반환한다. 파일 재검사 전이·새 실행·이벤트·감사를 함께 롤백한다.
@@ -644,9 +671,10 @@ use_cases:
         given: ARCHIVED Space·Mount의 TRASHED 파일에 최신 FAILED 또는 PARTIAL THUMBNAIL이 있다. 현재 Worker 설정은 이전 실행의 값과 다르다.
         when: 시스템 관리자 컨텍스트와 사유로 재시도한다.
         then:
-          - Mount 범위 제한 없이 실행 PublicId를 읽고, 파일·유형의 최대 순서에 1을 더해 새 PENDING 실행을 등록한다.
+          - 쓰기 트랜잭션에서 Mount 잠금 없이 전체 범위로 실행을 조회한다. 파일 항목과 Space를 잠근 뒤 최신 상태를 읽고 파일·유형의 최대 순서에 1을 더해 새 PENDING 실행을 등록한다.
           - 새 실행의 PublicId를 발급하고 현재 스키마·Provider·ModelVersion, Attempt=0, 고정 CreatedAt을 기록한다.
           - 이전 실행 이력과 파일 버전·포인터를 보존한다. 관리자 행위자와 사유의 AuditEvent, 즉시 전달할 FileAnalysisPlanned를 같은 트랜잭션에서 저장·커밋한다.
+          - 감사 입력에 파일·Mount PublicId, 분석 유형, 이전·새 실행 PublicId를 담는다. OccurredAt은 새 실행의 CreatedAt과 같다.
           - AdminFileAnalysisDto는 새 실행 값, 파일 이름·PublicId, Space·Mount PublicId 및 현재 실행기 이름·버전을 반환한다. ErrorCode와 CompletedAt은 null이다.
       - id: FA-08-03
         given: 보관된 Space·Mount의 최신 실패 MALWARE_SCAN 대상은 검사 FAILED, 파일 버전 12다. 현재 스캔은 켜져 있다.
@@ -687,7 +715,7 @@ use_cases:
           - 첫 시도를 롤백하고 전체 검증부터 한 번 다시 진행한다. 두 번째 변경은 다시 읽은 파일 버전으로 등록한다.
           - 새 실행·FileAnalysisPlanned·행위자와 사유를 담은 감사 기록을 한 번 커밋한다.
       - id: FA-08-09
-        given: 조회 때는 유효한 대상이지만 FA-06이 먼저 같은 다음 순서를 커밋해 저장 포트가 ANALYSIS_INVALID_STATE를 반환한다.
+        given: 대상 확인 뒤 저장 시 같은 파일·유형·순서의 유일 키 충돌로 ANALYSIS_INVALID_STATE가 반환된다.
         when: 관리자 재시도를 요청한다.
         then:
           - ANALYSIS_INVALID_STATE를 반환한다. 새 실행과 관련 변경을 같은 트랜잭션에서 롤백한다.
@@ -697,7 +725,7 @@ use_cases:
         when: 관리자 재시도를 요청한다.
         then:
           - 가용성 실패를 결과로 반환하고 이 요청의 실행·파일·이벤트 등록분을 롤백한다.
-          - 해당 트랜잭션에서 후속 저장과 커밋은 0회다.
+          - 해당 트랜잭션에서 후속 저장과 커밋은 0회다. 감사 실패에 대한 운영 경보가 발생한다.
       - id: FA-08-11
         given: 관리자 재검사의 첫 저장과 최신 스냅샷을 사용한 두 번째 저장이 모두 파일 버전 충돌을 반환한다.
         when: 관리자가 재검사를 요청한다.

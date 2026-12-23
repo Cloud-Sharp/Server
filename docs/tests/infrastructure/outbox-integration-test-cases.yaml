@@ -111,6 +111,11 @@ contracts:
         when: 실행을 저장하고 같은 파일·분석 유형·실행 순번을 다시 등록한다.
         then:
           - 중복은 ANALYSIS_INVALID_STATE이며 FileAnalysisPlanned 한 건만 예약된 available_at으로 남는다.
+      - id: OB-FA-03
+        given: schema_version을 제외한 세 열 유일 키로 전환한 DB에 다른 schema version의 같은 파일·유형·실행 순번을 가진 행을 미리 저장한다.
+        when: 현재 지원하는 schema version으로 같은 순번의 실행과 계획 이벤트를 등록하고 저장한다.
+        then:
+          - ux_file_analyses_execution 위반은 ANALYSIS_INVALID_STATE로 변환된다. 기존 행만 남고 새 Outbox 이벤트는 없다.
   - entrypoint: IFileAnalysisWriter.UpdateAsync
     provider: PostgreSQL
     use_case: FA-02
