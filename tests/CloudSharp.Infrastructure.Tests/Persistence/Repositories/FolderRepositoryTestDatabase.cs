@@ -14,7 +14,6 @@ using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using CloudSharp.Infrastructure.Persistence.Repositories.Files;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
-using CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
 using CloudSharp.Infrastructure.Persistence.Repositories.Trash;
 using CloudSharp.Infrastructure.Persistence.Transactions;
 using CloudSharp.Infrastructure.Tests.Persistence.Repositories.ShareLinks;
@@ -411,10 +410,6 @@ internal sealed class FolderRepositoryTestDatabase(
         services.TryAddScoped<IFileAnnotationReader, FileAnnotationReader>();
         services.TryAddScoped<IFileAccessReader, FileAccessReader>();
         services.TryAddScoped<IMalwareScanPolicyReader, MalwareScanPolicyReader>();
-        services.TryAddScoped<IShareLinkReader, ShareLinkReader>();
-        services.TryAddScoped<IShareLinkListReader, ShareLinkListReader>();
-        services.TryAddScoped<IShareLinkAccessReader, ShareLinkAccessReader>();
-        services.TryAddScoped<IShareLinkMaintenanceReader, ShareLinkMaintenanceReader>();
         return services.BuildServiceProvider();
     }
 
