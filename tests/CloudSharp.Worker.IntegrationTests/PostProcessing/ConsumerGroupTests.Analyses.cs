@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Processing;
 using CloudSharp.Core.Common.Errors;
@@ -220,8 +221,123 @@ public sealed partial class ConsumerGroupTests
         Assert.That(file.ScanStatus, Is.EqualTo(FileScanStatus.Skipped));
         Assert.That(file.LatestThumbnailAnalysisId, Is.Not.Null);
         Assert.That(await QueryAsync(host, db => db.OutboxEvents.CountAsync(row => row.EventType == "FileMalwareDetected")), Is.Zero);
+        Assert.That(await QueryAsync(host, db => db.AuditEvents.CountAsync()), Is.Zero);
         Assert.That((await SingleJobAsync(host, await PlannedAsync(host, FileAnalysisType.MalwareScan))).Status,
             Is.EqualTo(WorkerExecutionStatus.Succeeded));
+    }
+
+    [TestCase(null)]
+    [TestCase("ANALYSIS_SCAN_INCOMPLETE")]
+    public async Task Worker_ShouldAuditAMaliciousVerdictOnceAcrossDuplicateDeliveries(string? warningCode)
+    {
+        var adapters = new AnalysisAdapters
+        {
+            Scan = (_, _) => Task.FromResult(new MalwareScanResult(MalwareScanVerdict.Malicious, "Secret.Signature", warningCode)),
+        };
+        using var host = CreateWorkerHost(adapters);
+        var created = (await SeedPendingFilesAsync(host, 1)).Single();
+        await PublishAsync(host, created);
+        await RunUntilSettledAsync(host);
+        // 끝난 실행의 메시지를 같은 EventId와 새 EventId로 한 번씩 더 전달한다.
+        foreach (var entry in await Redis.StreamRangeAsync(Stream))
+            await Redis.StreamAddAsync(Stream, EventStreamCodec.Field, entry[EventStreamCodec.Field]);
+        var scan = await QueryAsync(host, db => db.FileAnalyses.AsNoTracking().SingleAsync(
+            row => row.AnalysisType == FileAnalysisType.MalwareScan));
+        var now = DateTimeOffset.UtcNow;
+        await SendAsync(EventCatalog.Map(new FileAnalysisPlanned(scan.PublicId, FileAnalysisType.MalwareScan, now, now))!.Message);
+        using (var restarted = CreateWorkerHost(adapters)) await RunUntilSettledAsync(restarted);
+
+        Assert.That(adapters.Scans, Has.Count.EqualTo(1));
+        Assert.That(scan.Status, Is.EqualTo(warningCode is null ? FileAnalysisStatus.Completed : FileAnalysisStatus.Partial));
+        Assert.That((await QueryAsync(host, db => db.Files.AsNoTracking().SingleAsync())).ScanStatus,
+            Is.EqualTo(FileScanStatus.Malicious));
+        Assert.That(await QueryAsync(host, db => db.OutboxEvents.CountAsync(row => row.EventType == "FileMalwareDetected")),
+            Is.EqualTo(1));
+        var audit = await QueryAsync(host, db => db.AuditEvents.AsNoTracking().SingleAsync());
+        Assert.That((audit.EventType, audit.ActorType, audit.ActorUserId, audit.ActorPublicId),
+            Is.EqualTo(("FILE_MALWARE_DETECTED", AuditActorType.System, null as long?, null as Guid?)));
+        Assert.That((audit.SubjectType, audit.SubjectPublicId, audit.SpaceId, audit.SpacePublicId),
+            Is.EqualTo(("FILE", (Guid?)created.FilePublicId, (long?)1L, (Guid?)created.SpacePublicId)));
+        Assert.That(audit.OccurredAt, Is.EqualTo(scan.CompletedAt));
+        using var metadata = JsonDocument.Parse(audit.MetadataJson);
+        Assert.That(metadata.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetGuid()),
+            Is.EquivalentTo(new Dictionary<string, Guid>
+            {
+                ["mountPublicId"] = created.MountPublicId, ["analysisPublicId"] = scan.PublicId,
+            }));
+    }
+
+    [Test]
+    public async Task Worker_ShouldRollBackTheVerdictAndAlertWhenTheDetectionAuditCannotBeSaved()
+    {
+        var alerts = new RecordingAuditAlerts();
+        using var host = CreateWorkerHost(new AnalysisAdapters
+        {
+            Scan = (_, _) => Task.FromResult(new MalwareScanResult(MalwareScanVerdict.Malicious)),
+        }, auditAlerts: alerts);
+        var created = (await SeedPendingFilesAsync(host, 1)).Single();
+        await QueryAsync(host, db => db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE audit_events ADD CONSTRAINT tmp_reject_detection CHECK (event_type <> 'FILE_MALWARE_DETECTED')"));
+        try
+        {
+            await PublishAsync(host, created);
+            await RunUntilSettledAsync(host);
+        }
+        finally
+        {
+            await QueryAsync(host, db => db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE audit_events DROP CONSTRAINT tmp_reject_detection"));
+        }
+
+        var scan = await QueryAsync(host, db => db.FileAnalyses.AsNoTracking().SingleAsync(
+            row => row.AnalysisType == FileAnalysisType.MalwareScan));
+        Assert.That((scan.Status, scan.CompletedAt), Is.EqualTo((FileAnalysisStatus.Processing, null as DateTimeOffset?)));
+        Assert.That((await QueryAsync(host, db => db.Files.AsNoTracking().SingleAsync())).ScanStatus,
+            Is.EqualTo(FileScanStatus.Pending));
+        Assert.That(await QueryAsync(host, db => db.AuditEvents.CountAsync()), Is.Zero);
+        Assert.That(await QueryAsync(host, db => db.OutboxEvents.CountAsync(row =>
+            row.EventType == "FileMalwareDetected"
+            || row.EventType == "FileAnalysisCompleted" && row.AggregatePublicId == scan.PublicId)), Is.Zero);
+        Assert.That(alerts.Alerts, Is.EqualTo(new[]
+            { (FileAnalysisAuditKind.MalwareDetection, created.FilePublicId, scan.PublicId) }));
+        Assert.That(alerts.UnconfirmedCommits, Is.Empty);
+        Assert.That((await SingleJobAsync(host, await PlannedAsync(host, FileAnalysisType.MalwareScan))).Status,
+            Is.EqualTo(WorkerExecutionStatus.Dead));
+        // 같은 파일의 메타데이터 그룹은 영향을 받지 않는다.
+        Assert.That((await QueryAsync(host, db => db.Files.AsNoTracking().SingleAsync())).LatestMetadataAnalysisId, Is.Not.Null);
+    }
+
+    [TestCase("PENDING")]
+    [TestCase("PROCESSING")]
+    [TestCase("FAILED")]
+    public async Task Worker_ShouldGenerateAThumbnailFromTheAppliedMetadataDuringAnotherAnalysis(string latestStatus)
+    {
+        var adapters = new AnalysisAdapters();
+        using var host = CreateWorkerHost(adapters);
+        await SeedPendingFilesAsync(host, 1);
+        var thumbnail = Guid.CreateVersion7();
+        await QueryAsync(host, db => db.Database.ExecuteSqlAsync($$"""
+            INSERT INTO file_analyses(public_id, file_id, mount_id, analysis_type, status, schema_version,
+                execution_sequence, attempt, created_at, started_at, completed_at, result_json, error_code)
+            VALUES ({{Guid.CreateVersion7()}}, 1, 1, 'METADATA', 'PARTIAL', 1, 1, 1, now(), now(), now(),
+                    '{"magikaGroup":"image","previewKind":"IMAGE"}', 'PARTIAL_WARNING'),
+                   ({{Guid.CreateVersion7()}}, 1, 1, 'METADATA', {{latestStatus}}::analysis_status_t, 1, 2, 1, now(),
+                    CASE WHEN {{latestStatus}} <> 'PENDING' THEN now() END,
+                    CASE WHEN {{latestStatus}} = 'FAILED' THEN now() END, NULL,
+                    CASE WHEN {{latestStatus}} = 'FAILED' THEN 'ANALYSIS_TIMEOUT' END),
+                   ({{thumbnail}}, 1, 1, 'THUMBNAIL', 'PENDING', 1, 1, 0, now(), NULL, NULL, NULL, NULL);
+            UPDATE files SET latest_metadata_analysis_id = 1 WHERE id = 1;
+            """));
+        var now = DateTimeOffset.UtcNow;
+        await SendAsync(EventCatalog.Map(new FileAnalysisPlanned(thumbnail, FileAnalysisType.Thumbnail, now, now))!.Message);
+
+        await RunUntilSettledAsync(host);
+
+        Assert.That(adapters.Thumbnails, Has.Count.EqualTo(1));
+        var stored = await QueryAsync(host, db => db.FileAnalyses.AsNoTracking().SingleAsync(a => a.PublicId == thumbnail));
+        Assert.That((stored.Status, stored.ErrorCode), Is.EqualTo((FileAnalysisStatus.Completed, null as string)));
+        Assert.That(await QueryAsync(host, db => db.Files.Select(f => f.LatestThumbnailAnalysisId).SingleAsync()),
+            Is.EqualTo(stored.Id));
     }
 
     [Test]

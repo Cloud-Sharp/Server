@@ -1,0 +1,247 @@
+# 유즈케이스 근거는 docs/use-cases/file-analysis-use-cases.md, 저장소 계약은 docs/repositories/file-analysis-repositories.md다.
+# 케이스마다 PostgreSQL 데이터를 격리한다. A와 B는 독립 scope와 연결을 사용하고, 대기는 pg_blocking_pids로 확인한다.
+# 도메인은 schema version 1만 만들 수 있으므로 다른 버전의 실행은 행으로 직접 시드한다.
+# RP-99·100은 outbox-integration-test-cases.yaml의 OB-FA-01~03, RP-39의 잠금 범위는 file-repository-integration-test-cases.yaml에 있다.
+contracts:
+  - repository_id: RP-95
+    entrypoint: [IFileAnalysisReader.ReadAsync, IFileAnalysisReader.FindByIdAsync, IFileAnalysisReader.ReadExistingTypesAsync]
+    provider: PostgreSQL
+    use_case: [FA-01, FA-02, FA-04, FA-06, FA-08]
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisReader.cs
+    cases:
+      - id: RP-95-DB-01
+        given: Mount M의 파일에 실행 A가 있고 같은 Space에 Mount N이 있다.
+        when: 범위 없이, M 범위로, N 범위로 A를 읽고 없는 PublicId도 읽는다.
+        then:
+          - 앞의 두 결과에 Space 내부 ID와 Space·Mount·파일 PublicId가 저장된 값으로 채워진다.
+          - N 범위와 없는 PublicId는 성공 값 null이다. ChangeTracker에 행이 등록되지 않는다.
+      - id: RP-95-DB-02
+        given: PURGED 파일에 FAILED 실행이 있다.
+        when: PublicId와 내부 ID로 실행을, 파일 내부 ID로 유형 집합을 읽는다.
+        then:
+          - 상태로 거르지 않고 실행과 유형을 반환한다. 없는 실행은 null, 이력 없는 파일은 빈 집합이다.
+  - repository_id: RP-97
+    entrypoint: IFileAnalysisReader.FindLatestAsync
+    provider: PostgreSQL
+    use_case: [FA-02, FA-06, FA-08]
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisReader.cs
+    cases:
+      - id: RP-97-DB-01
+        given: 순서 1 COMPLETED, 순서 2 PARTIAL과, schema version 2이고 더 일찍 만든 순서 3 PENDING 실행이 있다.
+        when: 같은 유형과 이력이 없는 유형으로 읽는다.
+        then:
+          - 순서 3을 반환한다. 이력이 없는 유형은 null이다.
+  - repository_id: RP-101
+    entrypoint: IFileAnalysisMaintenanceReader.ReadPendingForRedeliveryAsync
+    provider: PostgreSQL
+    use_case: FA-03
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisMaintenanceReader.cs
+    cases:
+      - id: RP-101-DB-01
+        given: 시도 수 0과 1 이상의 PENDING 실행을 각 기준 시각과 그 1ms 전에 만든다.
+        when: 한 번에 읽고, batch 1로 이전 PublicId를 넘기며 이어 읽는다.
+        then:
+          - 시도 수에 맞는 기준보다 먼저 만든 두 실행만 PublicId 순서로 반환한다. 기준과 같은 시각은 빠진다.
+          - 이어 읽은 결과에 누락과 중복이 없다.
+  - repository_id: RP-102
+    entrypoint: IFileAnalysisMaintenanceReader.ReadTimedOutAsync
+    provider: PostgreSQL
+    use_case: FA-03
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisMaintenanceReader.cs
+    cases:
+      - id: RP-102-DB-01
+        given: PROCESSING 실행이 기준 시각과 그 1ms 전에 시작했고, 다른 유형도 1ms 전에 시작했다.
+        when: 한 유형으로 읽는다.
+        then:
+          - 기준보다 먼저 시작한 지정 유형의 실행만 반환한다.
+  - repository_id: RP-103
+    entrypoint: IFileAnalysisMaintenanceReader.ReadUnplannedFilePublicIdsAsync
+    provider: PostgreSQL
+    use_case: FA-03
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisMaintenanceReader.cs
+    cases:
+      - id: RP-103-DB-01
+        given: 하한·상한과 같은 시각, 구간 안팎에 만든 파일, PURGING·PURGED 파일, DELETING Space의 파일, METADATA 이력이 있는 파일이 있다.
+        when: 구간으로 읽고 첫 결과의 PublicId 뒤를 이어 읽는다.
+        then:
+          - 하한과 같은 파일과 구간 안의 파일만 반환한다. 상한과 같은 파일과 나머지는 빠진다.
+  - repository_id: RP-104
+    entrypoint: [IFailedFileAnalysisReader.ReadMountPageAsync, IFailedFileAnalysisReader.ReadAdminPageAsync]
+    provider: PostgreSQL
+    use_case: [FA-05, FA-07]
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFailedFileAnalysisReader.cs
+    cases:
+      - id: RP-104-DB-01
+        given: Mount M, 같은 Space의 N, 다른 Space의 X에 실패한 실행이 있고 M에는 PARTIAL도 있다.
+        when: M 범위로 읽는다.
+        then:
+          - 한 SQL 문장으로 M의 두 실행을 끝난 시각 내림차순으로 반환한다. PARTIAL의 경고 코드를 보존한다.
+          - SQL이 실행기 이름·버전을 읽지 않는다.
+      - id: RP-104-DB-02
+        given: 실패한 실행보다 순서가 큰 PENDING·PROCESSING·COMPLETED 실행이 있다. schema version이 다른 경우도 있다.
+        when: 유형 필터 없이, 그리고 그 유형으로 읽는다.
+        then:
+          - 이전 실패는 나오지 않는다. 다른 유형의 실패는 그대로 나온다.
+      - id: RP-104-DB-03
+        given: 최신 실패는 9분에, 이전 실패는 5분에 끝났고 다른 파일의 실패가 1분에 끝났다.
+        when: 한 건씩 두 페이지를 읽는다.
+        then:
+          - 두 번째 페이지는 1분에 끝난 실패다. cursor가 최신 실행을 지났어도 이전 실패는 나오지 않는다.
+      - id: RP-104-DB-04
+        given: 취소·대상 없음으로 끝난 실행, PURGING·PURGED 파일이나 DELETING·DELETED Space의 실행이 볼 수 있는 실행의 앞뒤에 있다.
+        when: 한도 1로 두 목록을 읽는다.
+        then:
+          - 볼 수 있는 실행만 반환하고 NextCursor는 null이다.
+      - id: RP-104-DB-05
+        given: 보관된 Space·Mount의 휴지통 파일에 실패한 실행이 있다.
+        when: 두 목록을 읽는다.
+        then:
+          - 두 목록에 모두 나온다.
+      - id: RP-104-DB-06
+        given: 같은 시각에 끝난 다섯 실행과 다른 시각의 두 실행이 있고, 같은 파일에 다른 유형의 실패도 있다.
+        when: 유형 필터와 한도 1·2·3으로 끝까지 읽는다.
+        then:
+          - 끝난 시각, PublicId 내림차순으로 누락과 중복 없이 이어진다. 빈 마지막 페이지가 없다.
+      - id: RP-104-DB-07
+        given: 빈 문자열, 형식이 틀린 값, 정렬 시각이 없는 위치 토큰이 있다.
+        when: 각 토큰으로 두 목록을 읽는다.
+        then:
+          - SQL을 보내지 않고 CURSOR_INVALID를 반환한다.
+      - id: RP-104-DB-08
+        given: 한도가 0 또는 101이다.
+        when: 두 목록을 읽는다.
+        then:
+          - ArgumentOutOfRangeException이 전파된다.
+      - id: RP-105-DB-01
+        given: 두 Space에 실패한 실행이 있고 하나에만 실행기 이름·버전이 있다.
+        when: 관리자 목록을 읽는다.
+        then:
+          - 두 실행의 Space·Mount PublicId와 실행기 이름·버전을 저장된 값대로 반환한다.
+  - repository_id: RP-106
+    entrypoint: [IFileAnalysisAuditWriter.RecordRetryAsync, IFileAnalysisAuditWriter.RecordMalwareDetectionAsync]
+    provider: PostgreSQL
+    use_case: [FA-02, FA-06, FA-08, FL-04]
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisAuditWriter.cs
+    cases:
+      - id: RP-106-DB-01
+        given: 활성 트랜잭션과, 사유가 있거나 없는 재시도 감사가 있다.
+        when: 등록하고 저장·커밋한다.
+        then:
+          - 등록은 SQL을 보내지 않는다. 저장한 한 행의 공통 열, USER 행위자와 발생 시각이 입력과 같다.
+          - metadata에는 허용한 필드만 있고 사유가 없으면 reason 속성이 없다. Outbox 이벤트는 늘지 않는다.
+      - id: RP-106-DB-02
+        given: 활성 트랜잭션이 없다.
+        when: 두 메서드를 호출한다.
+        then:
+          - InvalidOperationException이고 등록된 변경이 없다.
+      - id: RP-106-DB-03
+        given: 두 감사를 등록했다.
+        when: 저장 뒤 롤백하거나, 저장하지 않고 커밋한다.
+        then:
+          - 감사 행이 남지 않는다.
+      - id: RP-106-DB-04
+        given: MCP 행위자가 담긴 재시도 감사가 있다.
+        when: 등록한다.
+        then:
+          - ArgumentException이고 등록된 변경이 없다.
+      - id: RP-107-DB-01
+        given: 활성 트랜잭션과 악성 탐지 감사가 있다.
+        when: 등록하고 저장·커밋한다.
+        then:
+          - 등록은 SQL을 보내지 않는다. SYSTEM 행위자의 두 ID는 null이고 metadata에는 Mount와 분석 PublicId만 있다.
+  - repository_id: RP-108
+    entrypoint: IFileAnalysisReader.ReadAppliedMetadataAsync
+    provider: PostgreSQL
+    use_case: FA-02
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisReader.cs
+    cases:
+      - id: RP-108-DB-01
+        given: 파일 포인터는 순서 1의 COMPLETED 또는 PARTIAL IMAGE 결과를 가리키고 순서 2가 PENDING·PROCESSING·FAILED다.
+        when: 파일 내부 ID로 읽는다.
+        then:
+          - 한 SQL 문장으로 IMAGE를 반환하며 태그 테이블을 읽지 않는다.
+      - id: RP-108-DB-02
+        given: 반영된 결과의 previewKind가 없거나, null이거나, 문자열이 아니거나, TEXT다.
+        when: 읽는다.
+        then:
+          - 앞의 셋은 PreviewKind가 null인 snapshot이고 마지막은 TEXT다.
+      - id: RP-108-DB-03
+        given: 결과는 있지만 포인터가 없는 파일, 포인터가 다른 유형이나 FAILED 실행을 가리키는 파일, 없는 파일 ID가 있다.
+        when: 각각 읽는다.
+        then:
+          - 모두 성공 값 null이다.
+  - repository_id: [RP-29, RP-39, RP-95, RP-97, RP-99, RP-106]
+    entrypoint: [RetryFileAnalysisUseCase.ExecuteAsync, RetryAdminFileAnalysisUseCase.ExecuteAsync]
+    provider: PostgreSQL
+    use_case: [FA-06, FA-08]
+    source: docs/repositories/file-analysis-repositories.md
+    interface: src/CloudSharp.Core/UseCases/FileAnalyses/FileAnalysisManualRetryWorkflow.cs
+    notes:
+      - 유즈케이스를 실제 저장소로 실행한다. 스캔 정책과 시각만 대역이다.
+    cases:
+      - id: FA-06-DB-01
+        given: 순서 4의 FAILED METADATA 실행이 있다.
+        when: 두 경로로 각각 재시도하고, 이후 분석 행을 모두 지운다.
+        then:
+          - 순서 5의 PENDING 실행, 계획 이벤트와 감사가 한 건씩 남고 감사의 발생 시각은 새 실행의 생성 시각이다.
+          - FA-08의 감사에만 사유가 있다. 분석 행을 지워도 파일 PublicId로 감사를 찾는다.
+      - id: FA-06-DB-02
+        given: 버전 8인 검사 FAILED 파일의 첫 저장에서 실제 버전 충돌이 난다.
+        when: 검사를 재시도한다.
+        then:
+          - 새 트랜잭션에서 다시 처리해 새 실행·이벤트·감사가 한 건씩만 남고 파일 버전은 9다. 경보는 없다.
+      - id: FA-06-DB-03
+        given: 두 번의 저장에서 모두 실제 버전 충돌이 난다.
+        when: 검사를 재시도한다.
+        then:
+          - REQUEST_CONFLICT이고 파일·실행·이벤트·감사가 그대로다. 경보는 없다.
+      - id: FA-06-DB-04
+        given: 감사 행 저장이 CHECK 제약으로 실패한다.
+        when: 검사를 재시도한다.
+        then:
+          - 파일·실행·이벤트·감사가 모두 롤백된다. 사유를 담지 않은 Error 경보가 한 건 남는다.
+      - id: FA-06-DB-05
+        given: A가 Mount·Space 보관, Space 삭제, 파일 영구 삭제 중 하나를 실행하고 아직 커밋하지 않았다.
+        when: B가 재시도를 시작해 A를 기다리는 것을 확인한 뒤 A가 커밋한다.
+        then:
+          - B는 커밋된 상태의 오류를 반환한다. FA-06은 MOUNT_ARCHIVED·SPACE_ARCHIVED·RESOURCE_NOT_FOUND, FA-08은 ANALYSIS_INVALID_STATE·RESOURCE_NOT_FOUND다.
+          - 새 실행·이벤트·감사가 없다.
+      - id: FA-06-DB-06
+        given: A가 파일을 휴지통으로 옮기거나 Space를 보관하고 아직 커밋하지 않았다.
+        when: B가 기다린 뒤 재시도한다. Space 보관은 FA-08만 실행한다.
+        then:
+          - B는 성공한다.
+      - id: FA-06-DB-07
+        given: A가 재시도의 잠금을 모두 얻고 저장하기 직전이다.
+        when: B가 다른 경로로 같은 실행을 재시도해 A를 기다리고, A가 커밋한다.
+        then:
+          - A만 성공하고 B는 ANALYSIS_INVALID_STATE다. 새 실행·이벤트·감사는 A의 것 한 건씩이다.
+      - id: FA-06-DB-08
+        given: 같은 실패한 검사가 있다.
+        when: 두 경로를 섞어 12개 연결에서 동시에 재시도한다.
+        then:
+          - 교착 없이 하나만 성공하고 나머지는 ANALYSIS_INVALID_STATE다.
+      - id: FA-06-DB-09
+        given: 같은 Space의 다른 Mount에 실패한 실행이 있다.
+        when: 인가된 Mount로 FA-06을, 이어서 FA-08을 실행한다.
+        then:
+          - FA-06은 RESOURCE_NOT_FOUND이고 FA-08은 성공한다.
+      - id: FA-06-DB-10
+        given: 재검사 가능한 파일의 수동 재시도 트랜잭션이 PostgreSQL에서 커밋된 직후 EF 인터셉터가 응답 유실을 재현한다.
+        when: FA-06과 FA-08에서 각각 MALWARE_SCAN 재시도를 요청한다.
+        then:
+          - DEPENDENCY_UNAVAILABLE을 반환한다. 별도 연결에서 파일의 PENDING 전이와 새 실행, Outbox, 감사 한 건을 확인한다.
+          - 새 실행 PublicId를 담은 커밋 결과 불명 경보가 한 건이다. 롤백으로 기록하지 않으며 관리자 사유를 남기지 않는다.
+      - id: FA-08-DB-01
+        given: A가 Mount를 보관하고 아직 커밋하지 않았다.
+        when: B가 FA-08을 실행한다.
+        then:
+          - A를 기다리지 않고 성공한다.

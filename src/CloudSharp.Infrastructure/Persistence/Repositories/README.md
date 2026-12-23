@@ -11,7 +11,7 @@ Folders mirror the Core port folders in `CloudSharp.Core/Abstractions/Persistenc
 | `Users/`, `Spaces/`, `Memberships/`, `Invites/`, `Mounts/` | Implemented and registered in `AddPostgreSqlPersistence` |
 | `Contents/` | `ContentTreeLock`, `ContentNameConflictReader`, and RP-45–47 readers implemented and registered; the rest are skeletons |
 | `Folders/` | Implemented and registered in `AddPostgreSqlPersistence` |
-| `FileAnalyses/` | Implemented and registered: `FileAnalysisReader` (including RP-66–67), `FileAnalysisWriter`, `FileAnalysisAutoTagReader` (RP-57), and `FileAnalysisResultPointerWriter` (RP-68) |
+| `FileAnalyses/` | Implemented and registered: `FileAnalysisReader` (RP-66–67, RP-95–98, RP-101–103, RP-108), `FileAnalysisWriter` (RP-99–100), `FailedFileAnalysisReader` (RP-104–105), `FileAnalysisAuditWriter` (RP-106–107), `FileAnalysisAutoTagReader` (RP-57), and `FileAnalysisResultPointerWriter` (RP-68). `AppliedMetadataProjection` is shared with the deferred RP-38 analysis projection |
 | `Tags/` | RP-48–57 readers and writers are implemented and registered |
 | `Files/` | RP-36–44 are implemented and registered; RP-38 projects Tags, with FileAnalysis projection deferred |
 | `ShareLinks/` | PostgreSQL readers (RP-82–83, RP-86–87, RP-91), writer, download counter, revoker (including purge audits), and cleaner (RP-93–94) are implemented and registered |

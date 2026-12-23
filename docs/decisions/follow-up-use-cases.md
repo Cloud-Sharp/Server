@@ -61,7 +61,7 @@ P1-07에서 공용 이벤트 Stream과 그룹별 처리 이력, 처리 실패의
 
 RP-38 `IFileAnnotationReader`는 모든 파일에 빈 결과를 반환한다. 그래서 이 포트를 쓰는 FL-01·02·06·07, CT-01~04, SH-08~10, TG-07의 파일 응답은 미리보기가 `PENDING`, `thumbnailAvailable`이 false, 태그가 빈 목록이다. 분석된 파일도 태그도 없는 지금 상태와 같은 값이어서, 이 값으로 FL-01·02를 먼저 연결했다. [File Repository](../repositories/file-repositories.md#조회)
 
-- **분석.** 분석 Worker의 처리기와 복구, RP-68과 RP-95~103은 연결했다. [분석 그룹과 FA-03](../adr/consumer-group-execution.md#활성화-조건)을 열려면 검사기·Magika·썸네일 어댑터, 미리보기 종류·자동 태그 색상 정책과 악성 탐지 감사(RP-107)를 등록해야 한다. 썸네일은 반영된 메타데이터 조회(RP-108)로 전환하고 RP-38과 조회·매핑을 공유한다. 실패 목록과 수동 재시도에는 RP-104~106과 잠금·감사 연동이 남았다. [File Analysis Repository의 연동 작업](../repositories/file-analysis-repositories.md#남은-연동-작업) · P3-02·P3-03 (P1), P3-04 (P0)
+- **분석.** 분석 Worker의 처리기와 복구, RP-68과 RP-95~108, 실패 목록과 수동 재시도의 잠금·감사를 연결했다. [분석 그룹과 FA-03](../adr/consumer-group-execution.md#활성화-조건)을 열려면 검사기·Magika·썸네일 어댑터와 미리보기 종류·자동 태그 색상 정책을 등록해야 한다. RP-38의 분석 projection은 RP-108과 조회·매핑을 공유해 구현한다. FA-05~08에는 권한과 endpoint가 남았다. [File Analysis Repository의 연동 작업](../repositories/file-analysis-repositories.md#남은-연동-작업) · P3-02·P3-03 (P1), P3-04 (P0)
 - **태그.** `tags`·`file_tags`의 EF 매핑은 완료했다. Tag 저장소는 모든 메서드가 `NotImplementedException`이고 DI에 등록되지 않았다. RP-38의 태그 projection은 늦어도 태그 교체(TG-07)와 자동 태그(TG-08)를 연결할 때 함께 구현한다. TG-07은 연결을 저장한 뒤 RP-38로 응답의 태그를 읽으므로, 빈 결과가 남아 있으면 저장한 태그가 응답과 FL-01에 나오지 않는다. 로드맵은 P2-08 (P1)이다. [Tag 테이블](../../.llm/database/content.md#tags) · [TG-07의 조회](../repositories/file-repositories.md#잠금과-트랜잭션)
 
 ### 바이러스 스캔 설정

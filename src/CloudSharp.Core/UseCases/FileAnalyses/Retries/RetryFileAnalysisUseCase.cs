@@ -1,3 +1,5 @@
+using CloudSharp.Core.Abstractions.Observability;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -13,37 +15,41 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.Retries;
 
 public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand, FileAnalysisDto>
 {
-    private IFileAnalysisReader AnalysisReader { get; } = null!;
-    private IFileAccessReader FileAccessReader { get; } = null!;
-    private IMalwareScanPolicyReader ScanPolicyReader { get; } = null!;
-    private IFileAnalysisWriter AnalysisWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private IFileAnalysisAuditWriter AuditWriter { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private FileAnalysisWorkerSettings Settings { get; } = null!;
+    private IContentTreeLock TreeLock { get; }
+    private IFileAnalysisReader AnalysisReader { get; }
+    private IFileAccessReader FileAccessReader { get; }
+    private IMalwareScanPolicyReader ScanPolicyReader { get; }
+    private IFileAnalysisWriter AnalysisWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private IFileAnalysisAuditWriter AuditWriter { get; }
+    private IFileAnalysisAuditAlerts AuditAlerts { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private FileAnalysisWorkerSettings Settings { get; }
 
-    public RetryFileAnalysisUseCase() { }
-
-    internal RetryFileAnalysisUseCase(
+    public RetryFileAnalysisUseCase(
+        IContentTreeLock treeLock,
         IFileAnalysisReader analysisReader,
         IFileAccessReader fileAccessReader,
         IMalwareScanPolicyReader scanPolicyReader,
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
         IFileAnalysisAuditWriter auditWriter,
+        IFileAnalysisAuditAlerts auditAlerts,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
         FileAnalysisWorkerSettings settings)
     {
+        TreeLock = treeLock;
         AnalysisReader = analysisReader;
         FileAccessReader = fileAccessReader;
         ScanPolicyReader = scanPolicyReader;
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
         AuditWriter = auditWriter;
+        AuditAlerts = auditAlerts;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -62,18 +68,11 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
             return validation.ToFailureResult<FileAnalysisDto>();
         }
 
-        if (AnalysisReader is null || FileAccessReader is null || ScanPolicyReader is null
-            || AnalysisWriter is null || FileWriter is null || AuditWriter is null
-            || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
-        {
-            return Result.Fail<FileAnalysisDto>(CommonError.DependencyUnavailable());
-        }
-
         var actor = command.Mount.Space.Actor
             ?? throw new InvalidOperationException("The authorized space context does not contain a verified actor.");
         var workflow = new FileAnalysisManualRetryWorkflow(
             AnalysisReader, FileAccessReader, ScanPolicyReader, AnalysisWriter, FileWriter,
-            AuditWriter, UnitOfWork, TransactionExecutor, Clock, Settings);
+            AuditWriter, AuditAlerts, UnitOfWork, TransactionExecutor, Clock, Settings);
         var retried = await workflow.ExecuteAsync(
             new FileAnalysisManualRetryEntryPoint(
                 ct => ReadMountTargetAsync(command, ct),
@@ -87,11 +86,26 @@ public sealed class RetryFileAnalysisUseCase : IUseCase<RetryFileAnalysisCommand
             : Result.Ok(ToDto(retried.Value));
     }
 
-    /// <summary>다른 Mount·Space의 실행은 없는 실행과 같게 취급한다.</summary>
+    /// <summary>
+    /// 재시도가 끝날 때까지 보관되지 않도록 인가된 Mount를 먼저 공유 잠금한 뒤 그 Mount의 실행을 읽는다.
+    /// 다른 Mount·Space의 실행은 없는 실행과 같게 취급한다.
+    /// </summary>
     private async Task<Result<FileAnalysisReadSnapshot?>> ReadMountTargetAsync(
         RetryFileAnalysisCommand command,
         CancellationToken cancellationToken)
     {
+        var locked = await TreeLock.AcquireAsync(
+            command.Mount.MountId, ContentTreeLockMode.Shared, cancellationToken);
+        if (locked.IsFailed)
+        {
+            return Result.Fail<FileAnalysisReadSnapshot?>(locked.Errors);
+        }
+
+        if (locked.Value is not { } mount || mount.SpaceId != command.Mount.Space.SpaceId)
+        {
+            return Result.Ok<FileAnalysisReadSnapshot?>(null);
+        }
+
         var result = await AnalysisReader.ReadAsync(
             command.Mount.MountId,
             command.AnalysisPublicId,

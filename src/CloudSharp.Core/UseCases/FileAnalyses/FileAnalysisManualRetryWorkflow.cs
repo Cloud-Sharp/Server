@@ -1,3 +1,4 @@
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -14,7 +15,10 @@ using ContentFile = CloudSharp.Core.Domain.Files.File;
 
 namespace CloudSharp.Core.UseCases.FileAnalyses;
 
-/// <summary>FA-06·08이 서로 다르게 정하는 대상 조회 범위, Space·Mount 상태 확인과 감사 값이다.</summary>
+/// <summary>
+/// FA-06·08이 서로 다르게 정하는 대상 조회 범위, Space·Mount 상태 확인과 감사 값이다. 대상 조회는 트랜잭션 안에서 부르며,
+/// 범위를 지키는 데 필요한 잠금도 먼저 얻는다.
+/// </summary>
 internal sealed record FileAnalysisManualRetryEntryPoint(
     Func<CancellationToken, Task<Result<FileAnalysisReadSnapshot?>>> ReadTargetAsync,
     Func<FileAccessReadSnapshot, Result> CheckScopeStatus,
@@ -29,8 +33,8 @@ internal sealed record FileAnalysisManualRetryResult(
     FileAnalysis Analysis);
 
 /// <summary>
-/// FA-06·08의 수동 재시도 흐름이다. 대상의 적격 여부를 확인해 새 실행을 계획한 뒤 재검사 파일, 새 실행,
-/// 이벤트, 감사를 한 트랜잭션에 저장한다. 재검사의 파일 버전이 충돌하면 조회부터 한 번 다시 처리한다.
+/// FA-06·08의 수동 재시도 흐름이다. 대상을 잠그고 다시 읽는 것부터 재검사 파일, 새 실행, 이벤트, 감사의 저장까지 한
+/// 트랜잭션에서 처리한다. 재검사의 파일 버전이 충돌하면 새 트랜잭션에서 잠금부터 한 번 다시 처리한다.
 /// </summary>
 internal sealed class FileAnalysisManualRetryWorkflow(
     IFileAnalysisReader analysisReader,
@@ -39,11 +43,14 @@ internal sealed class FileAnalysisManualRetryWorkflow(
     IFileAnalysisWriter analysisWriter,
     IFileWriter fileWriter,
     IFileAnalysisAuditWriter auditWriter,
+    IFileAnalysisAuditAlerts auditAlerts,
     IUnitOfWork unitOfWork,
     ITransactionExecutor transactionExecutor,
     IClock clock,
     FileAnalysisWorkerSettings settings)
 {
+    private readonly FileAnalysisAuditedTransaction _transaction = new(transactionExecutor, auditWriter, auditAlerts);
+
     internal static ContentError NotEligible() =>
         new(ErrorCodes.FileAnalysis.InvalidState, "The analysis is not eligible for a manual retry.");
 
@@ -53,25 +60,30 @@ internal sealed class FileAnalysisManualRetryWorkflow(
     {
         for (var attemptNumber = 0; attemptNumber < 2; attemptNumber++)
         {
-            var prepared = await PrepareAsync(entryPoint, cancellationToken);
-            if (prepared.IsFailed)
-            {
-                return Result.Fail<FileAnalysisManualRetryResult>(prepared.Errors);
-            }
+            var rescanning = false;
+            var retried = await _transaction.ExecuteAsync(
+                async ct =>
+                {
+                    rescanning = false;
+                    var prepared = await PrepareAsync(entryPoint, ct);
+                    if (prepared.IsFailed)
+                    {
+                        return Result.Fail<FileAnalysisManualRetryResult>(prepared.Errors);
+                    }
 
-            var attempt = prepared.Value;
-            var written = await transactionExecutor.ExecuteAsync(
-                ct => CommitAsync(entryPoint, attempt, ct),
-                cancellationToken: cancellationToken);
-            if (written.IsSuccess)
+                    var attempt = prepared.Value;
+                    rescanning = attempt.Analysis.AnalysisType == FileAnalysisType.MalwareScan;
+                    var written = await CommitAsync(entryPoint, attempt, ct);
+                    return written.IsFailed
+                        ? Result.Fail<FileAnalysisManualRetryResult>(written.Errors)
+                        : Result.Ok(new FileAnalysisManualRetryResult(attempt.Target, attempt.File, attempt.Analysis));
+                },
+                cancellationToken);
+            if (retried.IsSuccess
+                || !rescanning
+                || !FileAnalysisExecutionPolicy.HasCode(retried.Errors, ErrorCodes.Common.PreconditionFailed))
             {
-                return Result.Ok(new FileAnalysisManualRetryResult(attempt.Target, attempt.File, attempt.Analysis));
-            }
-
-            if (attempt.Analysis.AnalysisType != FileAnalysisType.MalwareScan
-                || !FileAnalysisExecutionPolicy.HasCode(written.Errors, ErrorCodes.Common.PreconditionFailed))
-            {
-                return Result.Fail<FileAnalysisManualRetryResult>(written.Errors);
+                return retried;
             }
         }
 
@@ -94,7 +106,7 @@ internal sealed class FileAnalysisManualRetryWorkflow(
         }
 
         var previous = target.Analysis;
-        var fileResult = await fileAccessReader.FindByIdAsync(previous.FileId, cancellationToken);
+        var fileResult = await fileAccessReader.FindByIdForUpdateAsync(previous.FileId, cancellationToken);
         if (fileResult.IsFailed)
         {
             return Result.Fail<RetryAttempt>(fileResult.Errors);
@@ -115,6 +127,7 @@ internal sealed class FileAnalysisManualRetryWorkflow(
             return Result.Fail<RetryAttempt>(scope.Errors);
         }
 
+        // 대상 실행은 파일 잠금을 기다리기 전에 읽었다. 그 사이의 변화는 잠근 뒤 읽은 최신 실행으로 판단한다.
         var latestResult = await analysisReader.FindLatestAsync(
             previous.FileId,
             previous.AnalysisType,
@@ -126,8 +139,8 @@ internal sealed class FileAnalysisManualRetryWorkflow(
 
         if (latestResult.Value is not { } latest
             || latest.PublicId != previous.PublicId
-            || previous.Status is not (FileAnalysisStatus.Failed or FileAnalysisStatus.Partial)
-            || previous.ErrorCode is ErrorCodes.FileAnalysis.ScanDisabled or ErrorCodes.FileAnalysis.TargetUnavailable
+            || latest.Status is not (FileAnalysisStatus.Failed or FileAnalysisStatus.Partial)
+            || latest.ErrorCode is ErrorCodes.FileAnalysis.ScanDisabled or ErrorCodes.FileAnalysis.TargetUnavailable
             || latest.ExecutionSequence == int.MaxValue)
         {
             return Result.Fail<RetryAttempt>(NotEligible());
@@ -203,14 +216,18 @@ internal sealed class FileAnalysisManualRetryWorkflow(
         }
 
         var (spaceId, spacePublicId) = entryPoint.SelectAuditSpace(attempt.Target);
-        var audited = await auditWriter.RecordRetryAsync(
+        var audited = await _transaction.RecordRetryAsync(
             new FileAnalysisRetryAudit(
+                attempt.File.PublicId,
+                attempt.Target.MountPublicId,
+                attempt.Analysis.AnalysisType,
                 attempt.Target.Analysis.PublicId,
                 attempt.Analysis.PublicId,
                 spaceId,
                 spacePublicId,
                 entryPoint.Actor,
-                entryPoint.Reason),
+                entryPoint.Reason,
+                attempt.Analysis.CreatedAt),
             cancellationToken);
         if (audited.IsFailed)
         {

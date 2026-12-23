@@ -1,7 +1,7 @@
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Transactions;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.Spaces;
@@ -13,26 +13,26 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.AdminRetries;
 public sealed class RetryAdminFileAnalysisUseCase
     : IUseCase<RetryAdminFileAnalysisCommand, AdminFileAnalysisDto>
 {
-    private IFileAnalysisReader AnalysisReader { get; } = null!;
-    private IFileAccessReader FileAccessReader { get; } = null!;
-    private IMalwareScanPolicyReader ScanPolicyReader { get; } = null!;
-    private IFileAnalysisWriter AnalysisWriter { get; } = null!;
-    private IFileWriter FileWriter { get; } = null!;
-    private IFileAnalysisAuditWriter AuditWriter { get; } = null!;
-    private IUnitOfWork UnitOfWork { get; } = null!;
-    private ITransactionExecutor TransactionExecutor { get; } = null!;
-    private IClock Clock { get; } = null!;
-    private FileAnalysisWorkerSettings Settings { get; } = null!;
+    private IFileAnalysisReader AnalysisReader { get; }
+    private IFileAccessReader FileAccessReader { get; }
+    private IMalwareScanPolicyReader ScanPolicyReader { get; }
+    private IFileAnalysisWriter AnalysisWriter { get; }
+    private IFileWriter FileWriter { get; }
+    private IFileAnalysisAuditWriter AuditWriter { get; }
+    private IFileAnalysisAuditAlerts AuditAlerts { get; }
+    private IUnitOfWork UnitOfWork { get; }
+    private ITransactionExecutor TransactionExecutor { get; }
+    private IClock Clock { get; }
+    private FileAnalysisWorkerSettings Settings { get; }
 
-    public RetryAdminFileAnalysisUseCase() { }
-
-    internal RetryAdminFileAnalysisUseCase(
+    public RetryAdminFileAnalysisUseCase(
         IFileAnalysisReader analysisReader,
         IFileAccessReader fileAccessReader,
         IMalwareScanPolicyReader scanPolicyReader,
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
         IFileAnalysisAuditWriter auditWriter,
+        IFileAnalysisAuditAlerts auditAlerts,
         IUnitOfWork unitOfWork,
         ITransactionExecutor transactionExecutor,
         IClock clock,
@@ -44,6 +44,7 @@ public sealed class RetryAdminFileAnalysisUseCase
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
         AuditWriter = auditWriter;
+        AuditAlerts = auditAlerts;
         UnitOfWork = unitOfWork;
         TransactionExecutor = transactionExecutor;
         Clock = clock;
@@ -62,16 +63,9 @@ public sealed class RetryAdminFileAnalysisUseCase
             return validation.ToFailureResult<AdminFileAnalysisDto>();
         }
 
-        if (AnalysisReader is null || FileAccessReader is null || ScanPolicyReader is null
-            || AnalysisWriter is null || FileWriter is null || AuditWriter is null
-            || UnitOfWork is null || TransactionExecutor is null || Clock is null || Settings is null)
-        {
-            return Result.Fail<AdminFileAnalysisDto>(CommonError.DependencyUnavailable());
-        }
-
         var workflow = new FileAnalysisManualRetryWorkflow(
             AnalysisReader, FileAccessReader, ScanPolicyReader, AnalysisWriter, FileWriter,
-            AuditWriter, UnitOfWork, TransactionExecutor, Clock, Settings);
+            AuditWriter, AuditAlerts, UnitOfWork, TransactionExecutor, Clock, Settings);
         var retried = await workflow.ExecuteAsync(
             new FileAnalysisManualRetryEntryPoint(
                 ct => AnalysisReader.ReadAsync(command.AnalysisPublicId, ct),
@@ -85,7 +79,7 @@ public sealed class RetryAdminFileAnalysisUseCase
             : Result.Ok(ToDto(retried.Value));
     }
 
-    /// <summary>보관된 Space·Mount는 허용하고, 삭제 중이거나 삭제된 Space만 막는다.</summary>
+    /// <summary>보관된 Space·Mount는 허용하므로 Mount를 잠그지 않는다. 삭제 중이거나 삭제된 Space만 막는다.</summary>
     private static Result CheckScopeStatus(FileAccessReadSnapshot access) =>
         access.SpaceStatus is SpaceStatus.Deleting or SpaceStatus.Deleted
             ? Result.Fail(FileAnalysisManualRetryWorkflow.NotEligible())

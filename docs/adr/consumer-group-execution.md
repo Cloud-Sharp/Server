@@ -1,6 +1,6 @@
 # 단일 Worker 프로세스와 소비자 그룹 설계
 
-> **1~6단계 구현 완료.** 다섯 그룹의 처리기, 기존 PostgreSQL 포트와 복구 주기를 연결했다. 분석 그룹은 운영 어댑터와 악성 탐지 감사까지 연결해야 열린다([활성화 조건](#활성화-조건)). 어댑터를 아직 만들지 않아 지금 `--worker`는 Relay와 `notification` 그룹만 실행한다.
+> **1~6단계 구현 완료.** 다섯 그룹의 처리기, 기존 PostgreSQL 포트와 복구 주기를 연결했다. 악성 탐지 감사도 연결했으므로 분석 그룹은 운영 어댑터만 등록하면 열린다([활성화 조건](#활성화-조건)). 어댑터를 아직 만들지 않아 지금 `--worker`는 Relay와 `notification` 그룹만 실행한다.
 
 **API 1개와 Worker 1개를 유지하고, 같은 파일의 바이러스 검사와 메타데이터 추출을 동시에 실행한다.** Worker 안에서 `file-analysis`가 분석을 계획하고 `malware-scan`과 `metadata`가 각각 자기 작업을 실행한다. 그룹마다 소비자를 하나씩 두고 실행 이력, 미확인 메시지, ACK와 실패 격리를 독립적으로 관리한다.
 
@@ -394,7 +394,7 @@ public interface IJobDeliveryStatusReader
 | `file-analysis`, `malware-scan`, `metadata` | `IMalwareScanner`, `IMetadataExtractor`, `IThumbnailGenerator`, `IFileAnalysisPreviewKindSelector`, `IFileAnalysisAutoTagColorSelector`, [RP-107](../repositories/file-analysis-repositories.md#악성-탐지-감사-rp-107)을 구현한 `IFileAnalysisAuditWriter` | FA-03 |
 
 - 분석 세 그룹은 함께 열거나 함께 닫는다. 검사기만 등록하고 `malware-scan`만 여는 구성은 없다.
-- 현재 `WorkerHost.AnalysisPorts`는 처리 포트 다섯 개만 검사한다. 운영 활성화 전 탐지 감사 등록 확인을 추가한다. 처리 포트가 모두 있어도 감사 포트가 빠지면 세 그룹과 FA-03을 시작하지 않는다.
+- `WorkerHost.AnalysisPorts`는 처리 포트 다섯 개와 감사 포트를 함께 검사한다. 처리 포트가 모두 있어도 감사 포트가 빠지면 세 그룹과 FA-03을 시작하지 않으며, `trash` 같은 다른 그룹은 영향을 받지 않는다. 감사 포트는 PostgreSQL 저장소와 함께 등록된다.
 - 열지 않은 그룹이 있으면 시작할 때 빠진 포트 이름을 Warning으로 남긴다. 그 그룹의 이벤트는 Stream에 남고, 그룹을 처음 열 때 `0-0`부터 읽는다.
 - 스캔 사용 여부는 FA-01이 계획할 때 적용한다. 스캔을 꺼도 기존 메시지 처리를 위해 그룹을 유지한다.
 - TR-08과 FA-03은 1분(제안)마다 실행한다. 첫 실행도 한 주기 뒤다. 시작하자마자 확인하면 중단된 동안 쌓인 메시지를 소비자가 읽기 전에 `Suspected`로 볼 수 있다.

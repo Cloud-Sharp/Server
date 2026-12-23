@@ -1,3 +1,4 @@
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Domain.FileAnalyses;
 using FluentResults;
 
@@ -29,5 +30,12 @@ public interface IFileAnalysisReader
 
     /// <summary>지정 파일에 실행 이력이 하나 이상 있는 분석 유형을 읽는다.</summary>
     Task<Result<IReadOnlySet<FileAnalysisType>>> ReadExistingTypesAsync(
+        long fileId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 최신 실행의 상태와 관계없이 파일에 반영된 METADATA 결과를 읽는다. 파일이나 반영된 결과가 없으면 성공한 null을,
+    /// 결과에 미리보기 종류가 없으면 PreviewKind가 null인 snapshot을 반환한다.
+    /// </summary>
+    Task<Result<FileMetadataReadSnapshot?>> ReadAppliedMetadataAsync(
         long fileId, CancellationToken cancellationToken = default);
 }

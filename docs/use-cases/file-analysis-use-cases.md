@@ -109,6 +109,7 @@ flowchart LR
    - `METADATA`·`THUMBNAIL`의 성공·부분 성공 결과를 저장할 때는 [RP-39](../repositories/file-repositories.md#잠금과-트랜잭션)로 파일 항목과 Space를 잠근다. 잠금을 얻은 뒤 최신 상태를 읽고 아래의 유형별 규칙에 따라 완료 여부와 포인터 전진 여부를 정한다.
    - 완료할 수 있으면 성공은 `Complete(resultJson, now)`, 부분 성공은 `CompletePartial(resultJson, warningCode, now)`를 호출한다. 결과가 schema를 통과하지 못하면 `Fail(ANALYSIS_SCHEMA_INVALID)`로 끝내고 다시 시도하지 않는다.
    - 같은 트랜잭션에서 분석 이벤트(`FileAnalysisCompleted`·`FileAnalysisPartiallyCompleted`)와 반영이 만든 파일·태그·계획 이벤트를 Outbox에 기록한다. 실행 완료, 파일 갱신, 자동 태그, 악성 탐지 감사, Outbox는 함께 커밋되거나 함께 취소된다.
+   - 실행 전략이 반영 콜백을 다시 호출하면 실행기 출력은 유지하고 실행 상태는 DB에서 새로 읽는다. 롤백된 시도에서 변경한 객체를 재사용하지 않는다. 감사가 등록된 업무 콜백의 성공 뒤 커밋 응답이 유실되면 [커밋 결과 불명으로 경보](../repositories/file-analysis-repositories.md#감사-실패-경보)한다.
    - 저장이 충돌하면 롤백하고 같은 실행기 결과로 이 트랜잭션만 처음부터 다시 시도한다(Worker 설정 횟수, 기본값 14). 실행 행의 충돌과 파일·Tag 버전 충돌은 모두 `PRECONDITION_FAILED`로 올라와 구분하지 않는다. 자동 태그가 만드는 Tag나 연결이 동시 처리와 겹친 유일성 충돌(`TAG_NAME_CONFLICT`·`TAG_AUTO_TAG_KEY_CONFLICT`·`FILE_TAG_CONFLICT`)도 같은 충돌로 보고 다시 시도한다. 다시 읽은 실행이 더 이상 `PROCESSING`·같은 JobId가 아니면 결과를 버리고 같은 호출에서 성공으로 끝낸다. 호출 안에서 허용한 시도를 다 쓰면 마지막 충돌 오류를 반환한다. Worker는 처리 실패를 DLQ에 격리한다.
 6. **실패.** 실행기가 실패하면 한 트랜잭션에서 실행을 다시 확인하고 `Fail(원인 코드, now)`와 `FileAnalysisFailed`를 기록한 뒤, [실패와 재시도](#실패와-재시도)대로 다음 실행을 만들거나 마지막 실패를 처리한다. 실패를 기록하면 유즈케이스는 성공으로 끝나며, 결과에 실행 상태와 이번 처리의 원래 원인을 담는다. Worker 호스트는 이를 구조화 로그와 지표로 남긴다.
 7. **Job 확인.** 분석 결과와 필요한 후속 예약을 커밋하면 해당 그룹에서 ACK한다. 일시적인 인프라 장애에는 저장 상태를 확인하고 자동 복구한다. 처리 실패가 확정되면 즉시 DLQ에 저장하고 격리 완료를 기록한 뒤 ACK한다. [Outbox와 Worker 설계](../adr/outbox-worker.md#장애별-동작)
@@ -313,8 +314,8 @@ FA-06의 Mount 공유 잠금은 RP-29(`IContentTreeLock`)를 쓴다. 파일은 R
   - Space Role 마스크 CHECK를 `131071`로, Mount 덮어쓰기 마스크 CHECK를 `122908`로 넓힌다.
   - 구현할 때 [Space와 Mount 권한](../security/permissions.md), [Mount API](../api/mount-api.md), [Memberships README](../../src/CloudSharp.Core/Domain/Memberships/README.md)의 권한 표와 예시를 갱신한다.
 - **오류 코드.** `ANALYSIS_PROVIDER_FAILED`·`ANALYSIS_TIMEOUT`·`ANALYSIS_UNSUPPORTED`·`ANALYSIS_TARGET_UNAVAILABLE`과 경고 코드 `ANALYSIS_SCAN_INCOMPLETE`를 `ErrorCodes.FileAnalysis`에 더한다. 이들은 실행의 원인 코드로만 쓰므로 HTTP 카탈로그에 등록하지 않는다. `ANALYSIS_INVALID_STATE`·`ANALYSIS_SCAN_DISABLED`는 HTTP 카탈로그에 409로 등록하고, UnitOfWork는 `ux_file_analyses_execution` 위반을 `ANALYSIS_INVALID_STATE`로 바꾼다. `FILE_STORAGE_MISSING`은 File 유즈케이스의 선행 변경으로 더한다. [오류 카탈로그](../../src/CloudSharp.Api/Contracts/Mapping/ErrorHttpStatusCodeCatalog.cs)
-- **처리 포트와 감사.** [처리 포트 다섯 개](../repositories/file-analysis-repositories.md#처리-포트)의 운영 구현을 등록하고 Worker 활성화 조건에 악성 탐지 감사를 추가한다.
-- **영속성.** RP-95~103은 구현돼 있다. RP-104~108과 RP-38의 분석 projection을 구현하고 FA-06·08의 잠금·트랜잭션 경계를 변경한다. `ux_file_analyses_execution`은 현재 `schema_version`을 포함하므로 [세 열 유일 키](../../.llm/database/content.md#file_analyses)로 전환한다. [저장소 연동 작업](../repositories/file-analysis-repositories.md#남은-연동-작업)
+- **처리 포트.** [처리 포트 다섯 개](../repositories/file-analysis-repositories.md#처리-포트)의 운영 구현을 등록한다. 악성 탐지 감사는 Worker 활성화 조건에 넣었다.
+- **영속성.** RP-95~108, FA-06·08의 잠금·트랜잭션 경계와 [세 열 유일 키](../../.llm/database/content.md#file_analyses)를 반영했다. RP-38의 분석 projection이 남았다. [저장소 연동 작업](../repositories/file-analysis-repositories.md#남은-연동-작업)
 - **Outbox.** 이벤트를 기록할 때 전달 가능 시각을 받을 수 있게 한다(기본값 3).
 - **기반.** Outbox 기록·relay와 공용 Stream의 그룹별 소비(P1-07), Worker 실행 모드(P3-01), Upload finalize의 `FileCreated` 기록이 먼저 있어야 한다. 처리 어댑터는 P3-02·03·04·09에서 만든다.
 - **설계 문서(반영함).** 이 문서의 결정을 다음 문서에 반영했다.
@@ -359,7 +360,6 @@ FA-06의 Mount 공유 잠금은 RP-29(`IContentTreeLock`)를 쓴다. 파일은 R
 - **Local FS 밖의 저장소.** 원문을 로컬 경로로 열 수 없는 저장소(S3 등)를 쓰게 되면 Magika·검사기·생성기에 원문을 넘기는 방식(임시 파일, stream, 앞뒤 Range 읽기)을 정한다.
 - **스캔을 끈 시각과 캐시.** 끈 시각을 저장할 위치와 FA-04를 시작하는 이벤트를 시스템 설정 설계에서 정한다. 캐시 TTL 동안 계획된 검사까지 취소하려면 기준 시각에 TTL을 더하거나 FA-01·finalize가 캐시 없이 읽어야 하며, 다시 켠 직후 계획된 검사와 겹치지 않게 함께 정한다.
 - **분석 이전 파일.** FileAnalysis를 배포하기 전에 만든 파일에는 실행이 없다. 운영 데이터가 있으면 FA-03의 계획 누락 기간을 넓혀 한 번에 계획할지 정한다.
-- **실패 목록 인덱스 도입 여부.** [저장소 기본값 3](../repositories/file-analysis-repositories.md#실패-목록-rp-104105)에 따라 기존 구성과 두 부분 인덱스 후보를 비교한다. 실패율, 누적 재시도 이력, 유형 필터 유무에 따른 읽기·쓰기 비용을 측정한 뒤 추가할 인덱스를 정한다.
 - **Space 삭제와의 순서.** 진행 중인 실행과 Space 삭제 정리의 순서를 Space 삭제 완료 설계에서 정한다.
 
 ## 검증 기준

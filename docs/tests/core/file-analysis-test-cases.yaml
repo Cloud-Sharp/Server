@@ -5,7 +5,7 @@
 # 실패 목록의 적격 조건, 정렬, 위치 토큰 해석은 읽기 포트의 Infrastructure 계약이다. Core 케이스는 전달값과 반환값만 확인한다.
 # 실행을 FAILED로 끝내는 모든 경우에 FileAnalysisFailed를 같은 트랜잭션에 기록한다(설계 문서 기본값 18).
 # 각 ExecuteAsync에 null 입력을 전달하면 ArgumentNullException이 발생하고 업무 포트 호출은 0회다.
-# RP-106 입력 확장, RP-107·108 및 FA-06·08 잠금 관련 검증은 저장소 기본값에 따른 구현 목표다. 실제 행 경합은 PostgreSQL 통합 테스트로 확인한다.
+# 실제 행 경합과 감사 저장은 docs/tests/infrastructure/file-analysis-repository-integration-test-cases.yaml의 PostgreSQL 통합 테스트로 확인한다.
 use_cases:
   - id: FA-01
     entrypoint: PlanFileAnalysesUseCase.ExecuteAsync
@@ -381,6 +381,23 @@ use_cases:
         then:
           - 분석 종료, 파일 판정, Outbox와 감사가 함께 롤백된다. 이전에 커밋한 점유는 보존한다.
           - 감사 실패에 대한 운영 경보가 발생한다.
+      - id: FA-02-43
+        given: 악성 판정 반영이 버전 충돌로 롤백된다. 재시도 중 커밋 직전에 다시 롤백되고 실행 전략이 같은 콜백을 재호출한다.
+        when: 같은 Job이 검사 결과를 반영한다.
+        then:
+          - 검사기는 한 번만 호출한다. 콜백 재실행 시 DB의 PROCESSING 실행을 다시 읽어 COMPLETED로 저장하고 같은 상태를 반환한다.
+          - 파일 판정, 완료 이벤트, 탐지 감사는 각각 한 건만 커밋된다. 운영 경보는 없다.
+      - id: FA-02-44
+        given: 탐지 감사를 등록한 첫 시도가 파일 버전 충돌로 롤백된 뒤 다음 트랜잭션을 열 수 없다.
+        when: 악성 판정 반영을 재시도한다.
+        then:
+          - DEPENDENCY_UNAVAILABLE을 반환한다. 커밋은 없고 이전 시도의 감사로 경보하지 않는다.
+      - id: FA-02-45
+        given: 악성 판정과 탐지 감사가 커밋되었으나 트랜잭션 실행기가 DEPENDENCY_UNAVAILABLE을 반환하거나 TimeoutException을 던진다.
+        when: 결과 반영을 요청한 뒤 같은 실행을 재전달한다.
+        then:
+          - 원래 오류 또는 예외를 전달한다. 커밋 결과 불명 경보는 한 건이고 롤백 경보는 없다.
+          - 재전달은 이미 끝난 실행을 확인한다. 검사기 호출과 커밋된 탐지 감사는 각각 한 건이다.
 
   - id: FA-03
     entrypoint: RecoverFileAnalysesUseCase.ExecuteAsync
@@ -618,6 +635,11 @@ use_cases:
         when: 검사 재시도를 요청한다.
         then:
           - 저장을 한 번 시도하고 DEPENDENCY_UNAVAILABLE을 반환한다. 이번 등록분을 롤백하며 커밋은 0회다.
+      - id: FA-06-12
+        given: 재검사 감사 등록 뒤 첫 저장이 파일 버전 충돌로 롤백되고 두 번째 트랜잭션 시작이 실패한다.
+        when: Mount 범위에서 MALWARE_SCAN 재시도를 요청한다.
+        then:
+          - DEPENDENCY_UNAVAILABLE을 반환한다. 커밋은 없고 첫 시도의 감사로 경보하지 않는다.
 
   - id: FA-07
     entrypoint: ListAdminFailedFileAnalysesUseCase.ExecuteAsync

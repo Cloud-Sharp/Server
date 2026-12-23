@@ -1,5 +1,6 @@
 using CloudSharp.Core.Abstractions.Idempotency;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
@@ -26,6 +27,7 @@ using CloudSharp.Core.Domain.Tags;
 using CloudSharp.Core.Domain.TrashOperations;
 using CloudSharp.Core.Domain.Users;
 using CloudSharp.Core.UseCases.Trash.Recoveries;
+using CloudSharp.Infrastructure.Observability;
 using CloudSharp.Infrastructure.Persistence.Entities;
 using CloudSharp.Infrastructure.Persistence.Idempotency;
 using CloudSharp.Infrastructure.Persistence.Repositories.Contents;
@@ -154,6 +156,9 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IFileAnalysisResultPointerWriter, FileAnalysisResultPointerWriter>();
         services.AddScoped<IFileAnalysisReader, FileAnalysisReader>();
         services.AddScoped<IFileAnalysisMaintenanceReader, FileAnalysisReader>();
+        services.AddScoped<IFailedFileAnalysisReader, FailedFileAnalysisReader>();
+        services.AddScoped<IFileAnalysisAuditWriter, FileAnalysisAuditWriter>();
+        services.AddSingleton<IFileAnalysisAuditAlerts, FileAnalysisAuditAlerts>();
         services.AddScoped<IShareLinkReader, ShareLinkReader>();
         services.AddScoped<IShareLinkListReader, ShareLinkListReader>();
         services.AddScoped<IShareLinkAccessReader, ShareLinkAccessReader>();

@@ -6,30 +6,30 @@ FileAnalysis 유즈케이스(FA-01~08)가 쓰는 PostgreSQL 포트(RP-95~108), �
 
 | 구분 | 구현 | 구현 없음 |
 |---|---|---|
-| 이 문서의 PostgreSQL 포트 | RP-95~103 | RP-104·105 실패 목록, RP-106 재시도 감사, RP-107 악성 탐지 감사, RP-108 반영된 메타데이터 조회 |
+| 이 문서의 PostgreSQL 포트 | RP-95~108 | 없음 |
 | 처리 포트 | 없음 | 검사기, 유형 판별, 썸네일, 미리보기 종류, 자동 태그 색상 |
 | [재사용 포트](#이-문서-밖의-포트) | 모두 구현. RP-40은 `Default`만 반환 | 없음 |
 
-RP-104~106은 Core에 메서드가 있다. RP-106의 입력 확장과 RP-107·108의 메서드 추가, 세 포트의 호출부 변경은 후속 작업이다.
+RP-95~108과 호출부, API·Worker의 DI를 연결했다. FA-05~08은 API 호스트에서 만들 수 있지만 부를 endpoint와 권한이 아직 없다. 분석 그룹은 처리 포트가 없어 열리지 않는다.
 
 ## 유즈케이스별 포트
 
-| 유즈케이스 | 트랜잭션·잠금 | 포트 호출 순서 | 미구현 포트·메서드 |
+| 유즈케이스 | 트랜잭션·잠금 | 포트 호출 순서 | 구현이 없는 포트 |
 |---|---|---|---|
 | FA-01 계획 | 조회는 트랜잭션 밖, 저장만 쓰기 트랜잭션. 잠금 없음 | RP-42 → RP-39 → RP-98 → 검사 상태가 `PENDING`이고 검사 이력이 없으면 RP-40 → 계획한 유형마다 RP-99 → 스캔이 꺼져 있었으면 RP-37 → 저장 | 없음 |
 | FA-02 점유 | RP-95는 트랜잭션 밖, 점유는 쓰기 트랜잭션. 잠금 없음 | RP-95 → `PENDING`이면 RP-39 → RP-100 → 저장. 충돌하면 RP-95를 다시 읽고 끝낸다 | 없음 |
-| FA-02 실행 | 트랜잭션 없음 | 이어받은 실행이면 RP-39 → `THUMBNAIL`이면 RP-108로 반영된 `METADATA` 조회 → 유형별 [처리 포트](#처리-포트) | RP-108, 처리 포트 |
-| FA-02 결과 반영 | 쓰기 트랜잭션. `METADATA`·`THUMBNAIL`은 항목과 Space 잠금 | RP-95 → `METADATA`·`THUMBNAIL`이면 RP-39 `FindByIdForUpdateAsync` → RP-100 → [유형별 반영](#유형별-반영) → 저장 | RP-107, 자동 태그 색상 |
+| FA-02 실행 | 트랜잭션 없음 | 이어받은 실행이면 RP-39 → `THUMBNAIL`이면 RP-108로 반영된 `METADATA` 조회 → 유형별 [처리 포트](#처리-포트) | 처리 포트 |
+| FA-02 결과 반영 | 쓰기 트랜잭션. `METADATA`·`THUMBNAIL`은 항목과 Space 잠금 | RP-95 → `METADATA`·`THUMBNAIL`이면 RP-39 `FindByIdForUpdateAsync` → RP-100 → [유형별 반영](#유형별-반영) → 저장 | 자동 태그 색상 |
 | FA-02 실패 기록 | 쓰기 트랜잭션. 잠금 없음 | RP-95 → RP-100 → 자동 재시도면 RP-99, 마지막으로 실패한 `MALWARE_SCAN`이면 RP-39 → RP-37 → 저장 | 없음 |
 | FA-02 자산 정리 | 커밋 뒤, 트랜잭션 없음 | 버린 썸네일이면 `IThumbnailGenerator.DeleteAsync` | 썸네일 |
 | FA-03 재전달 | 후보 조회는 트랜잭션 밖, 실행마다 쓰기 트랜잭션과 실행 행 잠금 | RP-101 → 실행마다 RP-66 → RP-64 → `IEventCollector` → 저장 | 없음 |
 | FA-03 시간 초과 | 위와 같음 | 유형마다 RP-102 → 실행마다 RP-66 → RP-64 → RP-100 → 저장 → 자동 재시도면 RP-99, 마지막으로 실패한 `MALWARE_SCAN`이면 RP-39 → RP-37 → 저장 | 없음 |
 | FA-03 재계획 | 후보 조회는 트랜잭션 밖, 파일마다 쓰기 트랜잭션과 파일 잠금 | RP-103 → 파일마다 RP-67 → RP-64 → FA-01의 조회와 저장 | 없음 |
 | FA-04 스캔 중지 | 후보 조회는 트랜잭션 밖, batch마다 쓰기 트랜잭션. 잠금 없음 | RP-44 → 실행마다 RP-96 → RP-100 → 파일의 검사 상태가 `PENDING`이고 `PURGED`가 아니면 RP-37 → 저장 | 없음 |
-| FA-05 실패 조회 | 없음 | RP-104 | RP-104 |
-| FA-06 재시도 | 한 쓰기 트랜잭션. Mount 공유 잠금, 파일 항목과 Space 잠금 | RP-29 공유 → RP-95(Mount 범위) → RP-39 `FindByIdForUpdateAsync` → RP-97 → `MALWARE_SCAN`일 때만 (RP-40 → RP-37) → RP-99 → RP-106 → 저장 | RP-106 |
-| FA-07 실패 조회 (관리자) | 없음 | RP-105 | RP-105 |
-| FA-08 재시도 (관리자) | 한 쓰기 트랜잭션. 파일 항목과 Space 잠금 | RP-95(범위 없음) → RP-39 `FindByIdForUpdateAsync` → 이후는 FA-06과 같음 | RP-106 |
+| FA-05 실패 조회 | 없음 | RP-104 | 없음 |
+| FA-06 재시도 | 한 쓰기 트랜잭션. Mount 공유 잠금, 파일 항목과 Space 잠금 | RP-29 공유 → RP-95(Mount 범위) → RP-39 `FindByIdForUpdateAsync` → RP-97 → `MALWARE_SCAN`일 때만 (RP-40 → RP-37) → RP-99 → RP-106 → 저장 | 없음 |
+| FA-07 실패 조회 (관리자) | 없음 | RP-105 | 없음 |
+| FA-08 재시도 (관리자) | 한 쓰기 트랜잭션. 파일 항목과 Space 잠금 | RP-95(범위 없음) → RP-39 `FindByIdForUpdateAsync` → 이후는 FA-06과 같음 | 없음 |
 
 RP-39는 따로 적지 않으면 `FindByIdAsync`다. 앞 단계에서 끝나면 뒤의 포트를 부르지 않는다.
 
@@ -65,13 +65,13 @@ RP-39는 따로 적지 않으면 `FindByIdAsync`다. 앞 단계에서 끝나면 
 | RP-101 | 재전달 후보 조회 · [IFileAnalysisMaintenanceReader](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisMaintenanceReader.cs) `ReadPendingForRedeliveryAsync` | FA-03 · 첫 실행과 재시도의 생성 기준 시각, batch 크기, 이전 페이지의 마지막 PublicId | 기준보다 먼저 만든 `PENDING` 실행을 읽는다. 시도 수가 0이면 첫 기준, 1 이상이면 재시도 기준을 쓴다. | 구현 · 등록 |
 | RP-102 | 시간 초과 후보 조회 · 같은 포트 `ReadTimedOutAsync` | FA-03 · 유형, 시작 기준 시각, batch 크기, 이전 PublicId | 지정 유형의 `PROCESSING` 실행 중 기준보다 먼저 시작한 실행을 읽는다. | 구현 · 등록 |
 | RP-103 | 미계획 파일 조회 · 같은 포트 `ReadUnplannedFilePublicIdsAsync` | FA-03 · 생성 시각의 하한(포함)과 상한(제외), batch 크기, 이전 PublicId | `METADATA` 실행이 없는 파일의 PublicId를 읽는다. `PURGING`·`PURGED` 파일과 `DELETING`·`DELETED` Space의 파일은 뺀다. | 구현 · 등록 |
-| RP-104 | Mount 실패 목록 조회 · [IFailedFileAnalysisReader](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFailedFileAnalysisReader.cs) `ReadMountPageAsync` | FA-05 · Mount 내부 ID, 유형(선택), cursor, 한도 1~100 | [실패 목록](#실패-목록-rp-104105) 조건에 맞는 실행을 한 페이지 읽는다. 잘못된 cursor는 `CURSOR_INVALID`다. | 구현 없음 |
-| RP-105 | 관리자 실패 목록 조회 · 같은 포트 `ReadAdminPageAsync` | FA-07 · 유형(선택), cursor, 한도 1~100 | RP-104와 같은 조건을 Space 구분 없이 적용한다. 항목에 Space·Mount PublicId와 실행기 이름·버전을 더한다. | 구현 없음 |
-| RP-106 | 재시도 감사 등록 · [IFileAnalysisAuditWriter](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisAuditWriter.cs) `RecordRetryAsync` | FA-06·08 · 활성 트랜잭션, `FileAnalysisRetryAudit` | [수동 재시도 감사](#재시도-감사-rp-106) 한 건을 등록한다. | 입력 확장·구현 필요 |
-| RP-107 | 악성 탐지 감사 등록 · 같은 포트 `RecordMalwareDetectionAsync` | FA-02(FL-04) · 활성 트랜잭션, 판정을 반영한 실행과 파일의 식별자·소속, 판정 시각 | [시스템 감사](#악성-탐지-감사-rp-107) 한 건을 등록한다. | Core 메서드·구현 필요 |
-| RP-108 | 반영된 메타데이터 조회 · `IFileAnalysisReader.ReadAppliedMetadataAsync` | FA-02(`THUMBNAIL`) · 파일 내부 ID | [반영된 결과](#반영된-메타데이터-rp-108)를 `FileMetadataReadSnapshot?`으로 읽는다. | Core 메서드·구현 필요 |
+| RP-104 | Mount 실패 목록 조회 · [IFailedFileAnalysisReader](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFailedFileAnalysisReader.cs) `ReadMountPageAsync` | FA-05 · Mount 내부 ID, 유형(선택), cursor, 한도 1~100 | [실패 목록](#실패-목록-rp-104105) 조건에 맞는 실행을 한 페이지 읽는다. 잘못된 cursor는 `CURSOR_INVALID`다. | 구현 · 등록 |
+| RP-105 | 관리자 실패 목록 조회 · 같은 포트 `ReadAdminPageAsync` | FA-07 · 유형(선택), cursor, 한도 1~100 | RP-104와 같은 조건을 Space 구분 없이 적용한다. 항목에 Space·Mount PublicId와 실행기 이름·버전을 더한다. | 구현 · 등록 |
+| RP-106 | 재시도 감사 등록 · [IFileAnalysisAuditWriter](../../src/CloudSharp.Core/Abstractions/Persistence/FileAnalyses/IFileAnalysisAuditWriter.cs) `RecordRetryAsync` | FA-06·08 · 활성 트랜잭션, `FileAnalysisRetryAudit` | [수동 재시도 감사](#재시도-감사-rp-106) 한 건을 등록한다. | 구현 · 등록 |
+| RP-107 | 악성 탐지 감사 등록 · 같은 포트 `RecordMalwareDetectionAsync` | FA-02(FL-04) · 활성 트랜잭션, 판정을 반영한 실행과 파일의 식별자·소속, 판정 시각 | [시스템 감사](#악성-탐지-감사-rp-107) 한 건을 등록한다. | 구현 · 등록 |
+| RP-108 | 반영된 메타데이터 조회 · `IFileAnalysisReader` `ReadAppliedMetadataAsync` | FA-02(`THUMBNAIL`) · 파일 내부 ID | [반영된 결과](#반영된-메타데이터-rp-108)를 `FileMetadataReadSnapshot?`으로 읽는다. | 구현 · 등록 |
 
-[FileAnalysisReader](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisReader.cs)가 RP-95~98과 RP-101~103을, [FileAnalysisWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisWriter.cs)가 RP-99·100을 구현하며 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록했다.
+[FileAnalysisReader](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisReader.cs)가 RP-95~98·101~103·108을, [FileAnalysisWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisWriter.cs)가 RP-99·100을, [FailedFileAnalysisReader](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FailedFileAnalysisReader.cs)가 RP-104·105를, [FileAnalysisAuditWriter](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/FileAnalysisAuditWriter.cs)가 RP-106·107을 구현하며 [AddPostgreSqlPersistence](../../src/CloudSharp.Infrastructure/Persistence/DbContext/PersistenceServiceCollectionExtensions.cs)에 scoped로 등록했다.
 
 ## 실행 조회와 변경 등록 (RP-95~100)
 
@@ -79,7 +79,7 @@ RP-39는 따로 적지 않으면 `FindByIdAsync`다. 앞 단계에서 끝나면 
 - **상태로 거르지 않는다.** RP-95~98은 끝난 실행, `PURGED` 파일, `DELETED` Space의 실행도 반환한다. 점유, 최신 여부, 404와 409의 판정은 Core가 맡는다.
 - **최신 실행.** RP-97은 실행 순서만 비교한다. 재시도를 기다리는 `PENDING` 실행이 최신이면 그 실행을 반환하며, 이때 결과는 `null`이다. `files.latest_*_analysis_id`가 가리키는 반영된 결과와 다를 수 있다. [공통 규칙](../use-cases/file-analysis-use-cases.md#공통-규칙)
 - **변경 등록.** RP-99·100은 활성 트랜잭션이 없으면 `InvalidOperationException`을 던진다. RP-100이 바꾸는 열은 상태, JobId, 결과, 오류 코드, 시도 수, 시작·종료 시각이다. 파일, 유형, 순서, schema version과 실행기 정보는 바꾸지 않는다.
-- **순서 경합.** `ux_file_analyses_execution`의 유일 키는 `(file_id, analysis_type, execution_sequence)`다. schema version이 달라도 같은 순서를 두 번 쓸 수 없다. UnitOfWork가 위반을 `ANALYSIS_INVALID_STATE`로 바꾼다. FA-01의 처리기는 이 오류를 받으면 한 번 더 계획하고, FA-06·08은 409로 끝낸다. [현행 키 전환](../../.llm/database/content.md#file_analyses)
+- **순서 경합.** `ux_file_analyses_execution`의 유일 키는 `(file_id, analysis_type, execution_sequence)`다. schema version이 달라도 같은 순서를 두 번 쓸 수 없다. UnitOfWork가 위반을 `ANALYSIS_INVALID_STATE`로 바꾼다. FA-01의 처리기는 이 오류를 받으면 한 번 더 계획하고, FA-06·08은 409로 끝낸다. [테이블 제약](../../.llm/database/content.md#file_analyses)
 
 ## 계획과 재시도의 트랜잭션
 
@@ -88,14 +88,14 @@ RP-39는 따로 적지 않으면 `FindByIdAsync`다. 앞 단계에서 끝나면 
 - **FA-01.** RP-42·39·98과 필요한 RP-40을 잠금 없이 읽는다. 새 실행이나 `SKIPPED` 전이가 있을 때만 쓰기 트랜잭션을 연다. 조회 뒤 삭제가 시작돼도 파일 행이 남아 있으면 새 실행이 생길 수 있다. 이 경합은 허용하며 FA-02가 시작 시 다시 확인해 실행기를 부르지 않고 `ANALYSIS_TARGET_UNAVAILABLE`로 끝낸다. FA-03의 재계획은 RP-67로 잠근 트랜잭션 안에서 조회와 저장을 모두 한다.
 - **FA-06.** 인가된 Mount를 RP-29 `Shared`로 먼저 잠근다. Mount가 없거나 인가된 Space와 소속이 다르면 404다. RP-95로 해당 Mount의 실행을 찾고 RP-39로 파일 항목과 Space를 잠근 뒤 최신 상태를 읽는다. 파일·실행의 소속이 다르거나 대상이 없으면 404다. 파일이 `PURGING`·`PURGED`이거나 Space가 `DELETING`·`DELETED`여도 404다. Space와 Mount 모두 `ACTIVE`여야 하며 보관 상태면 각각 409 `SPACE_ARCHIVED`·`MOUNT_ARCHIVED`다.
 - **FA-08.** RP-95로 전체 범위에서 실행을 찾고 RP-39로 파일 항목과 Space를 잠가 다시 확인한다. 대상 없음과 파일의 영구 삭제 상태는 404, Space의 삭제 상태는 409 `ANALYSIS_INVALID_STATE`다. 보관된 Space·Mount도 허용하므로 RP-29는 생략한다.
-- **두 재시도 공통.** 잠금 뒤 RP-97로 최신 여부를 확인한다. [재시도 조건](../use-cases/file-analysis-use-cases.md#실패-조회와-재시도-fa-0508)을 통과하면 필요한 파일 변경과 새 실행, Outbox, 감사를 한 트랜잭션에서 저장한다. 커밋 또는 롤백까지 잠금을 유지한다. 상태 확인에 실패하면 아무것도 등록하지 않는다.
+- **두 재시도 공통.** 잠금 뒤 RP-97로 최신 여부를 확인한다. [재시도 조건](../use-cases/file-analysis-use-cases.md#실패-조회와-재시도-fa-0508)을 통과하면 필요한 파일 변경과 새 실행, Outbox, 감사를 한 트랜잭션에서 저장한다. 커밋 또는 롤백까지 잠금을 유지한다. 상태 확인에 실패하면 아무것도 등록하지 않는다. 대상 실행은 파일 잠금을 얻기 전에 읽으므로, 상태와 오류 코드는 잠근 뒤 RP-97로 읽은 최신 실행으로 판단한다. [FileAnalysisManualRetryWorkflow](../../src/CloudSharp.Core/UseCases/FileAnalyses/FileAnalysisManualRetryWorkflow.cs)
 
 ## 복구 후보 조회 (RP-101~103)
 
 - **후보만 고른다.** 세 조회는 행을 잠그지 않는다. FA-03이 후보마다 RP-66·67로 잠근 뒤 조건을 다시 확인한다.
 - **순서와 페이지.** PublicId 오름차순으로 읽고, 다음 페이지는 이전 PublicId보다 큰 행부터 읽는다. 격리됐거나 전달 중인 후보가 첫 페이지를 채워도 그 뒤를 확인하기 위해서다. FA-03은 복구한 수가 batch 크기에 이르거나 페이지가 덜 찰 때까지 이어서 읽는다.
 - **경계.** 생성·시작 시각이 기준과 같은 실행은 후보가 아니다. RP-103만 하한을 포함한다.
-- **비용은 재지 않았다.** FA-03은 기본 1분마다 이 조회를 부른다. `directory_entries`에는 생성 시각으로 시작하는 인덱스가 없어 RP-103이 파일 수에 비례해 읽을 수 있다. RP-95~103의 [SQL 벤치마크](../../benchmarks/sql/README.md) 시나리오도 없다.
+- **비용은 재지 않았다.** FA-03은 기본 1분마다 이 조회를 부른다. `directory_entries`에는 생성 시각으로 시작하는 인덱스가 없어 RP-103이 파일 수에 비례해 읽을 수 있다. [SQL 벤치마크](../../benchmarks/sql/README.md#file-analysis-포트)의 `file-analysis-ports`도 RP-104·105와 실행을 끝내는 갱신만 잰다.
 
 ## 실패 목록 (RP-104·105)
 
@@ -107,11 +107,16 @@ FA-05·07의 [유즈케이스](../use-cases/file-analysis-use-cases.md#실패-�
 - **페이지.** `limit + 1`건을 읽어 다음 행이 있을 때만 `NextCursor`를 만든다.
 - **노출.** RP-104 항목에는 실행기 이름·버전이 없다(분석 기본값 15). RP-105 항목에만 담는다.
 - **최신 판정.** `FAILED`·`PARTIAL`인 후보마다 같은 `file_id`·`analysis_type`에 더 큰 `execution_sequence`가 있는지 `NOT EXISTS`로 확인한다. 내부 조회에 상태·오류 코드·schema version·cursor 조건을 적용하면 새 실행이 있어도 이전 실패가 다시 나타날 수 있다. 모든 제외 조건과 최신 판정을 마친 뒤 `limit + 1`을 적용한다.
-- **인덱스.** 먼저 기존 인덱스로 구현한다. `status IN ('FAILED', 'PARTIAL')` 조건의 부분 인덱스 후보는 RP-104의 `(mount_id, completed_at DESC, public_id DESC)`와 RP-105의 `(completed_at DESC, public_id DESC)`다. [SQL 벤치마크](../../benchmarks/sql/README.md)에서 기존 구성과 후보를 비교한다. 실패율, 누적 재시도 이력, 유형 필터 유무를 달리해 첫 페이지와 이후 페이지의 읽기 비용, 실행 종료 시 쓰기 비용을 확인한 뒤 도입 여부를 정한다.
+- **cursor 조건.** `(completed_at, public_id) < (x, y)`를 행 값으로 비교한다. 인덱스 범위 조건이 되어 cursor 앞의 행을 읽지 않는다. [RP-48과 같은 방식](tag-repositories.md#저장소-기본값)
+- **인덱스.** `idx_file_analyses_failed_admin`을 둔다. `(completed_at DESC, public_id DESC)`에 `status IN ('FAILED', 'PARTIAL')` 조건을 붙인 부분 인덱스다. 후보였던 Mount용 `(mount_id, completed_at DESC, public_id DESC)`는 두지 않는다. [측정 결과](../../benchmarks/sql/README.md#file-analysis-포트)
+  - RP-105 첫 페이지는 기본 구성에서 101 ms·21,329버퍼에서 2.6 ms·6,096버퍼로 줄었다. 실패율 0.1~10%와 이력 5~15회에서 모두 30~90배 빨라졌다.
+  - 쓰기는 `FAILED`·`PARTIAL`로 끝나는 실행마다 약 3버퍼(6%) 늘고 `COMPLETED`는 그대로다.
+  - 관리자용이 있으면 큰 Mount의 RP-104도 16.2 → 2.3 ms가 된다. Mount용을 더해도 플래너가 대부분 관리자용을 골라 추가 쓰기 비용만 남는다.
+  - 가려진 실패가 대부분인 Mount는 인덱스와 관계없이 이력에 비례한다. 파일 2만 개를 5번씩 재시도한 Mount가 약 0.3초다.
 
 ## 감사 등록 공통 규칙
 
-RP-106·107은 같은 `IFileAnalysisAuditWriter`에 둔다. 활성 트랜잭션이 없으면 `InvalidOperationException`을 던진다. 호출자가 넘긴 값으로 `audit_events` 한 건만 등록하고 추가 SELECT나 저장은 하지 않는다. 등록 또는 저장에 실패하면 해당 업무 변경과 Outbox를 함께 롤백하고 운영 경보를 보낸다. [감사 설계](../../.llm/database/integration-operations.md#audit_events) · [휴지통 감사](trash-repositories.md#요청과-재시작-감사)
+RP-106·107은 같은 `IFileAnalysisAuditWriter`에 둔다. 활성 트랜잭션이 없으면 `InvalidOperationException`을 던진다. 호출자가 넘긴 값으로 `audit_events` 한 건만 등록하고 추가 SELECT나 저장은 하지 않는다. 등록 또는 저장에 실패하면 해당 업무 변경과 Outbox를 함께 롤백하고 [운영 경보](#감사-실패-경보)를 보낸다. [감사 설계](../../.llm/database/integration-operations.md#audit_events) · [휴지통 감사](trash-repositories.md#요청과-재시작-감사)
 
 | 공통 열 | 값 |
 |---|---|
@@ -121,6 +126,15 @@ RP-106·107은 같은 `IFileAnalysisAuditWriter`에 둔다. 활성 트랜잭션�
 | `outcome`, `reason_code` | `SUCCESS`, `null`. 관리자가 입력한 사유는 RP-106의 metadata에만 담는다 |
 | `created_at` | 감사 행을 작성한 UTC 시각. 업무 발생 시각은 아래의 `occurred_at`에 둔다 |
 
+### 감사 실패 경보
+
+[FileAnalysisAuditedTransaction](../../src/CloudSharp.Core/UseCases/FileAnalyses/FileAnalysisAuditedTransaction.cs)이 FA-02의 반영과 FA-06·08의 트랜잭션을 감싼다. 트랜잭션 시작 전과 콜백 진입 때마다 이전 감사 등록 정보를 지운다. 경보는 트랜잭션 실행기가 종료된 뒤 마지막 시도에 대해서만 보낸다.
+
+- **커밋 전 실패**는 감사 등록·저장 중 오류나 예외로 업무 변경까지 롤백된 경우다. `Failed`로 알리고 `file_analysis.audit.failures`를 올린다.
+- **커밋 결과 불명**은 업무 콜백이 성공한 뒤 트랜잭션 실행기가 오류를 반환하거나 예외를 던진 경우다. 커밋 응답만 유실됐을 수 있으므로 `CommitUnconfirmed`로 알리고 `file_analysis.audit.commit_unconfirmed`를 올린다. 같은 `DEPENDENCY_UNAVAILABLE`도 발생 단계에 따라 구분한다. 호출자에게 원래 오류나 예외를 전달한다.
+- **경보 제외** 대상은 파일 버전 충돌(`PRECONDITION_FAILED`), 실행 순서 충돌(`ANALYSIS_INVALID_STATE`), 취소와 감사 등록 전 실패다. 경합 뒤 다음 트랜잭션을 열지 못해도 이전 감사로 경보하지 않는다.
+- [FileAnalysisAuditAlerts](../../src/CloudSharp.Infrastructure/Observability/FileAnalysisAuditAlerts.cs)는 Meter `CloudSharp.Audit`에서 각 경우를 매번 세고, 같은 파일·감사 종류·경보 유형의 Error 로그는 5분에 한 번 남긴다. 로그에는 감사 종류, 파일·분석 PublicId와 오류 코드(없으면 형식 이름)만 담는다.
+
 ### 재시도 감사 (RP-106)
 
 FA-06·08은 새 실행을 등록한 뒤 `RecordRetryAsync`를 한 번 부른다. 자동 재시도는 제외한다. `FileAnalysisRetryAudit`에 `FilePublicId`, `MountPublicId`, `AnalysisType`, `OccurredAt`을 더한다. 파일·Mount PublicId와 유형은 각각 재시도할 파일, RP-95의 결과, 이전 실행에서 가져온다. Space는 FA-06이 인가 컨텍스트에서, FA-08이 RP-95의 결과에서 넘긴다(저장소 기본값 4·5).
@@ -128,7 +142,7 @@ FA-06·08은 새 실행을 등록한 뒤 `RecordRetryAsync`를 한 번 부른다
 | 열 | 값 |
 |---|---|
 | `event_type` | `FILE_ANALYSIS_RETRY_REQUESTED` |
-| `actor_type`, `actor_user_id`, `actor_public_id` | `USER`와 Session 행위자의 두 ID |
+| `actor_type`, `actor_user_id`, `actor_public_id` | `USER`와 Session 행위자의 두 ID. Session이 아닌 행위자는 `ArgumentException`이다 |
 | `metadata_json` | `mountPublicId`, `previousAnalysisPublicId`, `newAnalysisPublicId`, `analysisType`. FA-08만 필수 `reason`을 추가한다 |
 | `occurred_at` | 새 실행의 `CreatedAt`을 그대로 전달한 `OccurredAt` |
 
@@ -151,7 +165,7 @@ FA-02가 썸네일을 만들 때 `IFileAnalysisReader.ReadAppliedMetadataAsync`�
 
 - 더 최근 실행이 `PENDING`·`PROCESSING`·`FAILED`여도 반영된 결과를 쓴다. RP-97은 최신 여부와 이력 확인에만 쓴다.
 - `IMAGE`·`VIDEO`일 때만 생성기를 부른다. 대상 확인을 통과했지만 반영된 종류가 없거나 지원하지 않으면 `ANALYSIS_UNSUPPORTED`로 끝낸다. 조회 장애는 그대로 전파한다.
-- RP-38의 분석 projection을 구현할 때 같은 포인터 조회와 매핑을 공유한다. RP-108은 태그를 조회하지 않고 RP-38은 파일마다 RP-108을 반복 호출하지 않는다.
+- 포인터 조회와 매핑은 [AppliedMetadataProjection](../../src/CloudSharp.Infrastructure/Persistence/Repositories/FileAnalyses/AppliedMetadataProjection.cs)에 있다. 파일 조회식을 받으므로 RP-38의 분석 projection을 구현할 때 파일 ID 집합으로 좁혀 한 문장으로 읽는다. RP-108은 태그를 조회하지 않고 RP-38은 파일마다 RP-108을 반복 호출하지 않는다.
 
 ## 처리 포트
 
@@ -173,7 +187,7 @@ FA-02가 썸네일을 만들 때 `IFileAnalysisReader.ReadAppliedMetadataAsync`�
 - **연결 장애는 `ANALYSIS_PROVIDER_FAILED`로 바꾼다.** 자동 재시도는 이 코드와 `ANALYSIS_TIMEOUT`에만 적용된다. `DEPENDENCY_UNAVAILABLE`을 그대로 반환하면 재시도 없이 마지막 실패가 된다. 손상됐거나 지원하지 않는 내용은 `ANALYSIS_UNSUPPORTED`, 없는 원문은 `FILE_STORAGE_MISSING`이다. [실패와 재시도](../use-cases/file-analysis-use-cases.md#실패와-재시도)
 - **경고 코드가 있으면 부분 성공이다.** 비어 있지 않은 100자 이하여야 한다. 어기거나 필수 값이 비면 실행이 `ANALYSIS_SCHEMA_INVALID`로 끝난다.
 
-[분석 세 그룹과 FA-03의 활성화 조건](../adr/consumer-group-execution.md#활성화-조건)은 처리 포트 다섯 개와 RP-107을 구현한 `IFileAnalysisAuditWriter`의 등록이다. [현재 WorkerHost](../../src/CloudSharp.Api/Hosting/WorkerHost.cs)는 처리 포트만 검사한다. 운영 어댑터를 연결하기 전에 감사 포트 확인을 추가한다.
+[분석 세 그룹과 FA-03의 활성화 조건](../adr/consumer-group-execution.md#활성화-조건)은 처리 포트 다섯 개와 RP-107을 구현한 `IFileAnalysisAuditWriter`의 등록이다. [WorkerHost](../../src/CloudSharp.Api/Hosting/WorkerHost.cs)가 여섯 포트를 함께 확인한다. 감사 포트는 `AddPostgreSqlPersistence`가 등록하므로 남은 조건은 처리 포트다.
 
 ## 이 문서 밖의 포트
 
@@ -181,9 +195,9 @@ FileAnalysis 유즈케이스가 쓰지만 다른 문서가 계약을 정하는 �
 
 | 포트 | 쓰는 유즈케이스 | 계약을 정하는 곳 | 현황 |
 |---|---|---|---|
-| RP-29 `IContentTreeLock` | FA-06(인가된 Mount 공유 잠금) | [Folder Repository](folder-repositories.md#잠금과-트랜잭션) | 구현 · FA-06 연결 필요 |
+| RP-29 `IContentTreeLock` | FA-06(인가된 Mount 공유 잠금) | [Folder Repository](folder-repositories.md#잠금과-트랜잭션) | 구현 |
 | RP-37 `IFileWriter` | FA-01~04·06·08(검사 상태), FA-02(자동 태그) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
-| RP-39 `IFileAccessReader` | FA-01~03(`FindByIdAsync`), FA-02 반영·FA-06·08(`FindByIdForUpdateAsync`) | [File Repository](file-repositories.md#저장소-계약) | 구현 · 재시도 호출부 변경 필요 |
+| RP-39 `IFileAccessReader` | FA-01~03(`FindByIdAsync`), FA-02 반영·FA-06·08(`FindByIdForUpdateAsync`) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
 | RP-40 `IMalwareScanPolicyReader` | FA-01·03·06·08 | [File Repository](file-repositories.md#저장소-계약) | `Default` 반환 · 설정 저장소 후속 |
 | RP-42 `IAdminFileReader` | FA-01·03(파일 PublicId를 내부 ID로 해석) | [File Repository](file-repositories.md#저장소-계약) | 구현 |
 | RP-44 `IScanPendingFileReader` | FA-04 | [File Repository](file-repositories.md#저장소-계약) | 구현 |
@@ -201,13 +215,13 @@ RP-40이 `Default`(스캔 꺼짐)를 반환하는 동안 FA-01은 검사 이력�
 
 ## 저장소 기본값
 
-다음 여덟 항목을 확정했다. 3번은 비교 방법과 도입 기준을 정하며 인덱스 추가 여부는 측정 결과에 따른다.
+다음 여덟 항목을 확정했고 모두 구현했다.
 
 | # | 항목 | 결정 | 근거 |
 |---|---|---|---|
 | 1 | 실패 목록 위치 토큰 | `KeysetCursor`에 완료 시각과 실행 PublicId를 담는다. | API가 요청자와 조회 조건에 묶어 서명하므로 저장소에서 필터를 중복 관리할 필요가 없다. |
 | 2 | 최신 실행 판정 | 실패·부분 성공 후보에 더 큰 순서의 실행이 없는지 `NOT EXISTS`로 확인한다. | 모든 상태와 schema version을 비교해야 새 실행이 이전 실패를 가린다. |
-| 3 | 실패 목록 인덱스 | 기존 구성과 Mount·관리자용 부분 인덱스를 벤치마크로 비교한다. | 실패율, 재시도 이력과 유형 필터에 따라 읽기 이득과 쓰기 비용이 달라진다. |
+| 3 | 실패 목록 인덱스 | 기존 구성과 Mount·관리자용 부분 인덱스를 벤치마크로 비교해 관리자용만 도입했다. | RP-105는 모든 분포에서 전체 스캔이 사라졌고, Mount용은 관리자용이 있을 때 이득이 거의 없었다. |
 | 4 | 감사 입력과 발생 시각 | 파일·Mount PublicId, 분석 유형, 새 실행 생성 시각을 `FileAnalysisRetryAudit`에 담는다. | 호출자가 이미 가진 값으로 같은 시점을 기록하고 추가 조회를 피한다. |
 | 5 | 재시도 감사 대상 | `FILE`을 대상으로 두고 두 실행 PublicId를 metadata에 담는다. | 분석 행을 지운 뒤에도 파일별 감사 이력을 찾을 수 있다. |
 | 6 | 악성 탐지 감사 | FL-04가 실제 악성 전이 때 RP-107을 직접 호출한다. 감사 포트를 연결해야 분석 그룹을 연다. | 파일 변경 여부를 아는 단계에서 감사 누락과 중복을 막는다. |
@@ -216,18 +230,18 @@ RP-40이 `Default`(스캔 꺼짐)를 반환하는 동안 FA-01은 검사 이력�
 
 ## 남은 연동 작업
 
-- **실행 순서.** [현행 EF 매핑](../../src/CloudSharp.Infrastructure/Persistence/Configurations/FileAnalysisConfiguration.cs)의 유일 키에는 `schema_version`도 있다. 중복 여부를 점검하고 [세 열 유일 키](../../.llm/database/content.md#file_analyses)로 전환한다.
-- **FA-02.** [현재 썸네일 실행](../../src/CloudSharp.Core/UseCases/FileAnalyses/Execution/ExecuteFileAnalysisUseCase.cs)은 RP-97을 쓴다. RP-108로 교체한다. [FL-04](../../src/CloudSharp.Core/UseCases/FileAnalyses/MalwareScanCompletions/ApplyMalwareScanResultStep.cs)에 RP-107과 감사 실패 경보를 연결하고 Worker 활성화 조건을 갱신한다.
-- **FA-06·08.** [현재 재시도 흐름](../../src/CloudSharp.Core/UseCases/FileAnalyses/FileAnalysisManualRetryWorkflow.cs)은 트랜잭션 밖에서 RP-39 `FindByIdAsync` 등으로 준비한다. [확정한 잠금 순서](#계획과-재시도의-트랜잭션)에 따라 각 트랜잭션 시도 안에서 상태를 다시 읽고 RP-106의 입력을 채운다.
-- **스캔 설정.** RP-40의 설정 저장소와 FA-04를 시작하는 `MalwareScanDisabled` 발행은 [시스템 설정 설계](../decisions/follow-up-use-cases.md#바이러스-스캔-설정)에 따른다.
-- **FA-05~08의 생성자.** 포트를 받는 생성자가 `internal`이라 DI는 무인자 생성자를 쓰고, 유효한 요청에 `DEPENDENCY_UNAVAILABLE`을 반환한다. RP-104~106을 등록한 뒤 생성자를 공개한다.
-- **API 호스트의 분석 설정.** FA-06·08은 `FileAnalysisWorkerSettings`가 필요하지만 [AddWorkerRecovery](../../src/CloudSharp.Api/DependencyInjection/WorkerJobServiceCollectionExtensions.cs)를 부르는 Worker 호스트에만 등록된다. API 호스트에도 같은 값을 등록해야 하며, 두 호스트의 실행기 이름·버전이 다르면 재시도한 실행에 잘못된 값이 기록된다.
+저장소 기본값 1~8은 모두 구현했다. 분석과 재시도를 운영에서 쓰려면 다음이 더 필요하다.
+
+- **처리 포트.** [다섯 포트](#처리-포트)의 운영 구현이 없어 분석 세 그룹과 FA-03이 열리지 않는다. 등록하면 [활성화 조건](../adr/consumer-group-execution.md#활성화-조건)이 채워진다.
+- **스캔 설정.** RP-40의 설정 저장소와 FA-04를 시작하는 `MalwareScanDisabled` 발행은 [시스템 설정 설계](../decisions/follow-up-use-cases.md#바이러스-스캔-설정)에 따른다. 그 전까지 `MALWARE_SCAN` 재시도는 409 `ANALYSIS_SCAN_DISABLED`다.
+- **실행기 설정값.** API와 Worker 호스트는 [같은 등록 코드](../../src/CloudSharp.Api/DependencyInjection/FileAnalysisServiceCollectionExtensions.cs)로 `Workers:FileAnalysis`를 읽는다. 값은 배포 설정에서 오므로 두 프로세스에 같은 설정을 줘야 한다. 다르면 재시도한 실행에 잘못된 실행기 이름·버전이 기록된다.
 - **권한과 HTTP.** `FILES_REANALYZE` 권한, 관리자 인가 정책, `ANALYSIS_INVALID_STATE`·`ANALYSIS_SCAN_DISABLED`의 409 등록과 FA-05~08 endpoint가 없다. [선행 변경](../use-cases/file-analysis-use-cases.md#선행-변경)
 - **파일 응답.** 반영된 결과를 파일 상세·목록에 보이려면 RP-38의 분석 projection이 필요하다. FA 유즈케이스는 RP-38을 쓰지 않는다.
+- **기존 DB.** 배포된 DB가 없어 [EF 모델만 바꿨다](../../ops/migrations/README.md). 이전 모델로 만든 개발 DB에는 네 열 유일 키가 남아 있다. 이어서 쓰려면 `(file_id, analysis_type, execution_sequence)` 중복이 없는지 확인한 뒤 DB를 새로 만들거나 `ux_file_analyses_execution`을 직접 바꾼다.
 
 ## 검증 기준
 
-아래는 확정 계약의 검증 기준이다. [Core 명세](../tests/core/file-analysis-test-cases.yaml)는 호출 순서와 업무 결과를, [File 저장소 명세](../tests/infrastructure/file-repository-integration-test-cases.yaml)의 RP-39-DB-07·08은 잠금 범위를 다룬다. [Outbox 명세](../tests/infrastructure/outbox-integration-test-cases.yaml)의 OB-FA-01~03은 이벤트 수집과 실행 순서·상태·JobId 경합을 다룬다. RP-95~98과 RP-101~103은 현재 [Worker 통합 테스트](../../tests/CloudSharp.Worker.IntegrationTests/PostProcessing/README.md)에서 간접 검증한다. 신규 명세의 테스트 구현은 남아 있다.
+아래는 확정 계약의 검증 기준이다. [Core 명세](../tests/core/file-analysis-test-cases.yaml)는 호출 순서와 업무 결과를, [File 저장소 명세](../tests/infrastructure/file-repository-integration-test-cases.yaml)의 RP-39-DB-07·08은 잠금 범위를 다룬다. [Outbox 명세](../tests/infrastructure/outbox-integration-test-cases.yaml)의 OB-FA-01~03은 이벤트 수집과 실행 순서·상태·JobId 경합을 다룬다. [File Analysis 저장소 명세](../tests/infrastructure/file-analysis-repository-integration-test-cases.yaml)는 RP-95~98·101~108과 FA-06·08의 경합을, [Worker 통합 테스트](../../tests/CloudSharp.Worker.IntegrationTests/PostProcessing/README.md)는 중복 전달과 탐지 감사의 원자성, 재분석 중 썸네일을 다룬다. 처리 포트의 기준만 어댑터 구현과 함께 남아 있다.
 
 - **실행 조회.** 다른 Mount의 실행은 `null`이다. Space ID와 세 PublicId를 채우고, 끝난 실행과 `PURGED` 파일의 실행도 읽는다. schema version이 달라도 순서가 가장 큰 실행이 최신이다. schema version만 다른 같은 파일·유형·순서의 행은 중복으로 거부되고 계획 이벤트도 추가되지 않는다.
 - **복구 후보.** 기준 시각과 같은 실행은 빠지고, 시도 수가 0인 실행과 1 이상인 실행에 서로 다른 기준을 적용한다. RP-103은 하한과 같은 파일을 포함하고 상한과 같은 파일을 뺀다. 이전 PublicId를 넘기면 누락과 중복 없이 이어진다.
@@ -235,6 +249,6 @@ RP-40이 `Default`(스캔 꺼짐)를 반환하는 동안 FA-01은 검사 이력�
 - **재시도 경합.** 두 연결로 보관·삭제와 재시도의 선후를 바꾼다. 상태 변경이 먼저면 잠금 뒤의 상태대로 404·409를 반환하며 FA-08은 보관을 허용한다. 재시도가 먼저면 잠근 행의 상태 변경은 커밋까지 기다린다. FA-06·08이 같은 실행을 재시도하면 한 요청만 성공한다.
 - **재시도 감사.** RP-106은 SELECT 없이 새 실행의 생성 시각과 동일한 시각을 기록한다. 두 경로 모두 파일과 두 실행의 PublicId를 보존하며 FA-08만 사유를 담는다. 분석 이력을 지워도 파일로 감사를 찾을 수 있다.
 - **탐지 감사.** 정상 완료와 부분 성공의 악성 판정 각각에 시스템 감사가 한 건 남는다. 반영 충돌 뒤 재시도·중복 전달로 늘지 않으며 파일 전이가 없으면 0건이다. 감사 포트가 빠지면 분석 그룹과 FA-03은 시작하지 않는다.
-- **감사 공통.** RP-106·107을 트랜잭션 없이 호출하면 `InvalidOperationException`이다. 감사 등록·저장 실패 시 실행, 파일, Outbox와 감사가 함께 롤백되고 운영 경보가 발생한다.
+- **감사 공통.** RP-106·107을 트랜잭션 없이 호출하면 `InvalidOperationException`이다. 감사 등록·저장 실패 시 실행, 파일, Outbox와 감사가 함께 롤백되고 운영 경보가 발생한다. PostgreSQL 커밋 직후 응답이 유실되면 저장된 변경이 유지되고 커밋 결과 불명 경보만 발생한다.
 - **썸네일.** `PARTIAL`로 반영된 `IMAGE`·`VIDEO` 뒤에 최신 실행이 `PENDING`·`PROCESSING`·`FAILED`여도 반영된 종류로 생성한다. 포인터 없음, 종류 없음, 미지원 종류와 조회 장애를 구분한다.
 - **처리 포트.** 각 어댑터의 테스트에서 시간 초과, 없는 원문, 손상된 원문, 연결 장애가 예외가 아니라 위의 오류 코드로 돌아오는지 확인한다. 같은 실행의 썸네일은 같은 key를 덮어쓰고, 없는 자산의 삭제는 성공이다.

@@ -1,8 +1,6 @@
 using CloudSharp.Core.Abstractions.Messaging;
-using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Messaging;
 using CloudSharp.Core.UseCases;
-using CloudSharp.Core.UseCases.FileAnalyses;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.MalwareScanCancellations;
@@ -60,39 +58,7 @@ internal static class WorkerJobServiceCollectionExtensions
     /// <summary>복구 유즈케이스와 분석 설정을 등록한다. 주기 실행은 해당 그룹을 열 때 <c>WorkerHost</c>가 시작한다.</summary>
     internal static void AddWorkerRecovery(this IServiceCollection services, IConfiguration configuration)
     {
-        var section = configuration.GetSection("Workers:FileAnalysis");
-        var executors = Enum.GetValues<FileAnalysisType>().ToDictionary(type => type, type =>
-        {
-            var executor = section.GetSection($"Executors:{type}");
-            var schemaVersion = executor.GetValue("SchemaVersion", 1);
-            if (!FileAnalysis.SupportsSchemaVersion(schemaVersion))
-                throw new InvalidOperationException($"Unsupported analysis schema version at '{executor.Path}:SchemaVersion'.");
-            return new FileAnalysisExecutorSettings(schemaVersion,
-                executor["Provider"], executor["ModelVersion"], executor.GetValue("MaxAttempts", 3),
-                executor.GetValue("Timeout", TimeSpan.FromMinutes(2)));
-        });
-        var retry = new FileAnalysisRetrySettings(
-            section.GetValue("Retry:InitialBackoff", TimeSpan.FromSeconds(30)),
-            section.GetValue("Retry:MaximumBackoff", TimeSpan.FromMinutes(5)),
-            section.GetValue("Retry:Jitter", TimeSpan.FromSeconds(5)));
-        var maintenance = new FileAnalysisMaintenanceSettings(
-            section.GetValue("Maintenance:GracePeriod", TimeSpan.FromMinutes(1)),
-            section.GetValue("Maintenance:UnplannedFileLookback", TimeSpan.FromDays(1)),
-            section.GetValue("Maintenance:BatchSize", 100));
-        if (maintenance.BatchSize <= 0 || maintenance.GracePeriod < TimeSpan.Zero
-            || maintenance.UnplannedFileLookback <= maintenance.GracePeriod
-            || retry.InitialBackoff < TimeSpan.Zero || retry.MaximumBackoff < retry.InitialBackoff
-            || retry.Jitter < TimeSpan.Zero
-            || executors.Values.Any(x => x.MaxAttempts <= 0 || x.Timeout <= TimeSpan.Zero))
-            throw new InvalidOperationException("Invalid worker file analysis recovery settings.");
-        var resultWriteRetryCount = section.GetValue("ResultWriteRetryCount", 2);
-        var scanCancellationBatchSize = section.GetValue("ScanCancellationBatchSize", 100);
-        if (resultWriteRetryCount < 0)
-            throw new InvalidOperationException($"'{section.Path}:ResultWriteRetryCount' cannot be negative.");
-        if (scanCancellationBatchSize <= 0)
-            throw new InvalidOperationException($"'{section.Path}:ScanCancellationBatchSize' must be positive.");
-        services.AddSingleton(new FileAnalysisWorkerSettings(
-            executors, retry, maintenance, resultWriteRetryCount, scanCancellationBatchSize));
+        services.AddFileAnalysisSettings(configuration);
         services.AddLoggedUseCase<PlanFileAnalysesCommand, PlanFileAnalysesResultDto, PlanFileAnalysesUseCase>();
         services.AddLoggedUseCase<RecoverFileAnalysesCommand, RecoverFileAnalysesResultDto, RecoverFileAnalysesUseCase>();
         services.AddLoggedUseCase<RecoverTrashOperationsCommand, RecoverTrashOperationsResultDto, RecoverTrashOperationsUseCase>();

@@ -1,6 +1,7 @@
 using CloudSharp.Api.Hosting;
 using CloudSharp.Api.Workers;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Processing;
 using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Time;
@@ -10,6 +11,7 @@ using CloudSharp.Core.Workers;
 using CloudSharp.Infrastructure.Persistence.DbContext;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using FluentResults;
@@ -119,6 +121,27 @@ public sealed class WorkerHostTests
             Is.EqualTo(businessGroups.Length + 1 + recoveries));
         var expectedMissing = AnalysisPorts.Append(typeof(ITrashFileStorageDeleter)).Except(ports).Select(port => port.Name);
         Assert.That(provider.GetRequiredService<InactiveWorkerGroups>().MissingPorts, Is.EquivalentTo(expectedMissing));
+    }
+
+    [Test]
+    public void AddWorkerGroups_ShouldKeepAnalysisClosedWithoutTheAuditWriter()
+    {
+        var services = GroupServices([.. AnalysisPorts, typeof(ITrashFileStorageDeleter)]);
+        services.RemoveAll<IFileAnalysisAuditWriter>();
+        WorkerHost.AddWorkerGroups(services, Configuration());
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var scope = provider.CreateScope();
+        Assert.That(() => provider.GetRequiredService<IOptions<HostOptions>>().Value, Throws.Nothing);
+        Assert.That(provider.GetRequiredService<WorkerJobSettings>().Groups.Keys,
+            Is.EquivalentTo(new[] { Consumers.Notification, Consumers.Trash }));
+        Assert.That(scope.ServiceProvider.GetServices<IJobHandler>().Select(handler => handler.ConsumerGroup).Distinct(),
+            Is.EquivalentTo(new[] { Consumers.Notification, Consumers.Trash }));
+        // notification·trash 소비자와 TR-08 복구만 남고 FA-03 복구는 등록하지 않는다.
+        Assert.That(services.Count(s => s.ServiceType == typeof(IHostedService) && s.ImplementationFactory is not null),
+            Is.EqualTo(3));
+        Assert.That(provider.GetRequiredService<InactiveWorkerGroups>().MissingPorts,
+            Is.EqualTo(new[] { nameof(IFileAnalysisAuditWriter) }));
     }
 
     [Test]

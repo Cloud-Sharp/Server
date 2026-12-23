@@ -1,5 +1,4 @@
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using FluentResults;
@@ -9,11 +8,9 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.AdminListings;
 public sealed class ListAdminFailedFileAnalysesUseCase
     : IUseCase<ListAdminFailedFileAnalysesQuery, AdminFileAnalysisPageDto>
 {
-    private IFailedFileAnalysisReader FailedAnalysisReader { get; } = null!;
+    private IFailedFileAnalysisReader FailedAnalysisReader { get; }
 
-    public ListAdminFailedFileAnalysesUseCase() { }
-
-    internal ListAdminFailedFileAnalysesUseCase(IFailedFileAnalysisReader failedAnalysisReader) =>
+    public ListAdminFailedFileAnalysesUseCase(IFailedFileAnalysisReader failedAnalysisReader) =>
         FailedAnalysisReader = failedAnalysisReader;
 
     public async Task<Result<AdminFileAnalysisPageDto>> ExecuteAsync(
@@ -26,11 +23,6 @@ public sealed class ListAdminFailedFileAnalysesUseCase
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<AdminFileAnalysisPageDto>();
-        }
-
-        if (FailedAnalysisReader is null)
-        {
-            return Result.Fail<AdminFileAnalysisPageDto>(CommonError.DependencyUnavailable());
         }
 
         var pageResult = await FailedAnalysisReader.ReadAdminPageAsync(

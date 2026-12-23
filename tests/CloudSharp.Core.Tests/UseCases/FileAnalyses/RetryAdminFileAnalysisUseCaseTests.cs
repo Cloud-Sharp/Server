@@ -1,3 +1,4 @@
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
@@ -58,6 +59,11 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
         var settings = harness.Settings.Executors[FileAnalysisType.Thumbnail];
         Assert.That(harness.AnalysisReads, Is.EqualTo(new[] { ((long?)null, previous.PublicId) }));
         Assert.That(harness.LatestReads, Is.EqualTo(new[] { (file.Id, FileAnalysisType.Thumbnail) }));
+        Assert.That(harness.Calls, Is.EqualTo(new[]
+        {
+            "transaction.begin", "analysis.read", "file.lock-access", "file.read-access", "analysis.read-latest",
+            "analysis.add", "analysis.event-planned", "analysis.audit", "save", "transaction.commit",
+        }));
         Assert.That(add.Analysis.PublicId, Is.Not.EqualTo(previous.PublicId));
         Assert.That(add.Analysis.PublicId.Version, Is.EqualTo(7));
         Assert.That(add.Analysis.ExecutionSequence, Is.EqualTo(5));
@@ -147,8 +153,7 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
         FileAnalysisTestData.Failure(result, ErrorCodes.Common.ResourceNotFound);
         Assert.That(harness.AnalysisReads, Is.EqualTo(new[] { ((long?)null, publicId) }));
         Assert.That(harness.ScanPolicyReadCount, Is.Zero);
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCaseSource(nameof(DeletingSpaces))]
@@ -164,8 +169,7 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
 
         FileAnalysisTestData.Failure(result, ErrorCodes.FileAnalysis.InvalidState);
         Assert.That(harness.FileReads, Is.EqualTo(new[] { file.Id }));
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCaseSource(nameof(IneligibleCases))]
@@ -190,8 +194,7 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
 
         FileAnalysisTestData.Failure(result, ErrorCodes.FileAnalysis.InvalidState);
         Assert.That(harness.ScanPolicyReadCount, Is.Zero);
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCaseSource(nameof(MalwarePreconditionCases))]
@@ -212,8 +215,7 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
 
         FileAnalysisTestData.Failure(result, expectedError);
         Assert.That(harness.ScanPolicyReadCount, Is.EqualTo(1));
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCase(TestName = "FA-08-08 ExecuteAsync_ShouldRetryAdminRescanOnceWithLatestSnapshot")]
@@ -246,6 +248,10 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
         Assert.That(harness.Audits.Select(item => item.Audit.Actor), Is.All.EqualTo(admin.Actor));
         Assert.That(harness.Saves, Has.Count.EqualTo(2));
         Assert.That(harness.ScanPolicyReadCount, Is.EqualTo(2));
+        Assert.That(harness.AnalysisReads, Has.Count.EqualTo(2));
+        Assert.That(harness.Calls.Count(call => call == "file.lock-access"), Is.EqualTo(2));
+        Assert.That(harness.TreeLocks, Is.Empty);
+        Assert.That(harness.AuditAlerts, Is.Empty);
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
         Assert.That(dto.AnalysisPublicId, Is.EqualTo(harness.AnalysisAdds.Last().Analysis.PublicId));
@@ -298,6 +304,46 @@ public sealed class RetryAdminFileAnalysisUseCaseTests
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
         Assert.That(harness.RolledBackCalls, Does.Contain("analysis.add"));
         Assert.That(harness.RolledBackCalls, Does.Contain("analysis.audit"));
+        Assert.That(harness.AuditAlerts, Is.EqualTo(new[]
+        {
+            new RecordedAuditAlert(FileAnalysisAuditKind.Retry, file.PublicId,
+                harness.AnalysisAdds.Single().Analysis.PublicId, ErrorCodes.Common.DependencyUnavailable),
+        }));
+    }
+
+    [TestCase(TestName = "FA-08-10 ExecuteAsync_ShouldAlertAndRethrowWhenAuditThrows")]
+    public void ExecuteAsync_ShouldAlertAndRethrowWhenAuditThrows()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var previous = FileAnalysisTestData.Analysis(
+            file: file, type: FileAnalysisType.Thumbnail, status: FileAnalysisStatus.Failed);
+        harness.Seed(previous, file);
+        harness.AuditException = new NotSupportedException("secret detail");
+
+        Assert.ThrowsAsync<NotSupportedException>(() => harness.RetryAdmin.ExecuteAsync(
+            new RetryAdminFileAnalysisCommand(FileAnalysisTestData.Admin(), previous.PublicId, Reason)));
+
+        Assert.That(harness.Transaction.CommitCount, Is.Zero);
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.AuditAlerts.Single().Cause, Is.EqualTo(nameof(NotSupportedException)));
+    }
+
+    [TestCase(TestName = "FA-08-10 ExecuteAsync_ShouldNotAlertWhenCancelledDuringAudit")]
+    public void ExecuteAsync_ShouldNotAlertWhenCancelledDuringAudit()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var previous = FileAnalysisTestData.Analysis(
+            file: file, type: FileAnalysisType.Thumbnail, status: FileAnalysisStatus.Failed);
+        harness.Seed(previous, file);
+        harness.AuditException = new OperationCanceledException();
+
+        Assert.ThrowsAsync<OperationCanceledException>(() => harness.RetryAdmin.ExecuteAsync(
+            new RetryAdminFileAnalysisCommand(FileAnalysisTestData.Admin(), previous.PublicId, Reason)));
+
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.AuditAlerts, Is.Empty);
     }
 
     [TestCase(TestName = "FA-08-11 ExecuteAsync_ShouldReturnRequestConflictAfterTwoAdminVersionConflicts")]

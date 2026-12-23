@@ -1,5 +1,7 @@
 using System.Text.Json;
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Processing;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
@@ -309,6 +311,10 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         var scanEvent = harness.ScanEvents.Single();
         Assert.That(scanEvent.Status, Is.EqualTo(FileScanStatus.Malicious));
         Assert.That(scanEvent.TransactionId, Is.EqualTo(completion.TransactionId));
+        Assert.That(harness.Detections, Is.EqualTo(new[] { Detection(latestFile, analysis, completion.TransactionId) }));
+        Assert.That(harness.Audits, Is.Empty);
+        Assert.That(harness.AuditAlerts, Is.Empty);
+        Assert.That(harness.Transaction.CommittedTransactionIds, Does.Contain(completion.TransactionId));
         Assert.That(harness.AnalysisAdds, Is.Empty);
         Assert.That(harness.PlannedEvents, Is.Empty);
         Assert.That(dto.Status, Is.EqualTo(expectedStatus));
@@ -338,6 +344,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(outcome.Status, Is.EqualTo(FileAnalysisStatus.Partial));
         Assert.That(outcome.ErrorCode, Is.EqualTo(FileAnalysisTestData.ScanIncomplete));
         Assert.That(harness.ScanEvents.Single().Status, Is.EqualTo(FileScanStatus.Failed));
+        Assert.That(harness.Detections, Is.Empty);
         Assert.That(harness.Transaction.CommittedTransactionIds, Does.Contain(completion.TransactionId));
         Assert.That(dto.Status, Is.EqualTo(FileAnalysisStatus.Partial));
         Assert.That(dto.ErrorCode, Is.EqualTo(FileAnalysisTestData.ScanIncomplete));
@@ -1132,6 +1139,7 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(fileUpdate.File.UpdatedAt, Is.EqualTo(FileAnalysisTestData.Now));
         Assert.That(fileUpdate.TransactionId, Is.EqualTo(failure.TransactionId));
         Assert.That(harness.ScanEvents.Single().Status, Is.EqualTo(FileScanStatus.Failed));
+        Assert.That(harness.Detections, Is.Empty);
         Assert.That(harness.ScanEvents.Single().TransactionId, Is.EqualTo(failure.TransactionId));
         harness.AssertFailedOutcomeInTransaction(analysis.PublicId, errorCode, failure.TransactionId);
         Assert.That(harness.AnalysisAdds, Is.Empty);
@@ -1398,6 +1406,223 @@ public sealed class ExecuteFileAnalysisUseCaseTests
         Assert.That(harness.CommittedCalls, Does.Not.Contain("file.update"));
     }
 
+    [TestCaseSource(nameof(AppliedMetadataFallbackCases))]
+    public async Task ExecuteAsync_ShouldGenerateThumbnailFromAppliedMetadata(
+        string previewKind,
+        FileAnalysisStatus latestMetadataStatus)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var analysis = Pending(FileAnalysisType.Thumbnail, file);
+        harness.Seed(analysis, file);
+        harness.Seed(FileAnalysisTestData.Analysis(
+            id: 490, file: file, type: FileAnalysisType.Metadata, status: FileAnalysisStatus.Partial, sequence: 1,
+            resultJson: $$"""{"magikaGroup":"media","previewKind":"{{previewKind}}"}"""));
+        harness.Seed(FileAnalysisTestData.Analysis(
+            id: 491, file: file, type: FileAnalysisType.Metadata, status: latestMetadataStatus, sequence: 2));
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        Assert.That(FileAnalysisTestData.Success(result).Status, Is.EqualTo(FileAnalysisStatus.Completed));
+        Assert.That(harness.ThumbnailCalls.Single().PreviewKind, Is.EqualTo(previewKind));
+        Assert.That(harness.AppliedMetadataReads, Is.EqualTo(new[] { file.Id }));
+        Assert.That(harness.LatestReads, Is.Empty);
+        Assert.That(harness.FileTagReads, Is.Empty);
+    }
+
+    [TestCaseSource(nameof(UnsupportedAppliedMetadataCases))]
+    public async Task ExecuteAsync_ShouldFailThumbnailWithoutSupportedAppliedKind(FileMetadataReadSnapshot? applied)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var analysis = Pending(FileAnalysisType.Thumbnail, file);
+        harness.Seed(analysis, file);
+        harness.ScriptAppliedMetadataReads(Result.Ok(applied));
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        var dto = FileAnalysisTestData.Success(result);
+        Assert.That((dto.Status, dto.ErrorCode), Is.EqualTo(((FileAnalysisStatus?)FileAnalysisStatus.Failed,
+            FileAnalysisTestData.Unsupported)));
+        Assert.That(harness.ThumbnailCalls, Is.Empty);
+        harness.AssertFailedOutcomeInTransaction(
+            analysis.PublicId, FileAnalysisTestData.Unsupported, harness.AnalysisUpdates.Last().TransactionId);
+    }
+
+    [TestCase(TestName = "FA-02-40 ExecuteAsync_ShouldPropagateAppliedMetadataReadFailure")]
+    public async Task ExecuteAsync_ShouldPropagateAppliedMetadataReadFailure()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var analysis = Pending(FileAnalysisType.Thumbnail, file);
+        harness.Seed(analysis, file);
+        harness.ScriptAppliedMetadataReads(Result.Fail<FileMetadataReadSnapshot?>(
+            FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable)));
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        Assert.That(harness.ThumbnailCalls, Is.Empty);
+        // 점유만 남고 실행은 끝나지 않는다.
+        Assert.That(harness.AnalysisUpdates.Single().Analysis.Status, Is.EqualTo(FileAnalysisStatus.Processing));
+        Assert.That(harness.OutcomeEvents, Is.Empty);
+    }
+
+    [TestCaseSource(nameof(MaliciousConflictCases))]
+    public async Task ExecuteAsync_ShouldAuditOnlyCommittedMaliciousTransition(
+        FileScanStatus retryScanStatus,
+        int expectedDetections)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var initialFile = FileAnalysisTestData.File(version: 4);
+        var retryFile = FileAnalysisTestData.File(version: 5, scanStatus: retryScanStatus);
+        var analysis = Pending(FileAnalysisType.MalwareScan, initialFile);
+        harness.Seed(analysis, initialFile);
+        harness.ScriptFileReads(
+            initialFile.Id,
+            FileAnalysisTestData.Access(initialFile),
+            FileAnalysisTestData.Access(initialFile),
+            FileAnalysisTestData.Access(retryFile));
+        harness.MalwareResults.Enqueue(Result.Ok(new MalwareScanResult(MalwareScanVerdict.Malicious)));
+        harness.SaveOutcomes.Enqueue(null);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.PreconditionFailed));
+
+        FileAnalysisTestData.Success(await harness.Execute.ExecuteAsync(Command(analysis)));
+        FileAnalysisTestData.Success(await harness.Execute.ExecuteAsync(Command(analysis)));
+
+        Assert.That(harness.ScanCalls, Has.Count.EqualTo(1));
+        var committed = harness.Detections
+            .Where(item => harness.Transaction.CommittedTransactionIds.Contains(item.TransactionId)).ToArray();
+        Assert.That(committed, Has.Length.EqualTo(expectedDetections));
+        Assert.That(harness.CommittedCalls.Count(call => call == "file.update"), Is.EqualTo(expectedDetections));
+        if (expectedDetections == 1)
+        {
+            Assert.That(committed.Single(),
+                Is.EqualTo(Detection(retryFile, analysis, harness.FileUpdates.Last().TransactionId)));
+        }
+
+        Assert.That(harness.AuditAlerts, Is.Empty);
+    }
+
+    [TestCase(true, TestName = "FA-02-42 ExecuteAsync_ShouldRollbackVerdictWhenDetectionAuditRegistrationFails")]
+    [TestCase(false, TestName = "FA-02-42 ExecuteAsync_ShouldRollbackVerdictWhenDetectionAuditSaveFails")]
+    public async Task ExecuteAsync_ShouldRollbackVerdictWhenDetectionAuditFails(bool registrationFails)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var analysis = Pending(FileAnalysisType.MalwareScan, file);
+        harness.Seed(analysis, file);
+        harness.MalwareResults.Enqueue(Result.Ok(new MalwareScanResult(MalwareScanVerdict.Malicious)));
+        var failure = FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable);
+        if (registrationFails)
+        {
+            harness.AuditFailure = failure;
+        }
+        else
+        {
+            harness.SaveOutcomes.Enqueue(null);
+            harness.SaveOutcomes.Enqueue(failure);
+        }
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        var claim = harness.AnalysisUpdates.First();
+        var completion = harness.AnalysisUpdates.Last();
+        Assert.That(harness.Transaction.CommittedTransactionIds, Is.EqualTo(new[] { claim.TransactionId }));
+        Assert.That(harness.Transaction.RolledBackTransactionIds, Is.EqualTo(new[] { completion.TransactionId }));
+        Assert.That(harness.FileUpdates.Single().TransactionId, Is.EqualTo(completion.TransactionId));
+        Assert.That(harness.OutcomeEvents.Single().TransactionId, Is.EqualTo(completion.TransactionId));
+        Assert.That(harness.Detections.Single().TransactionId, Is.EqualTo(completion.TransactionId));
+        Assert.That(harness.AuditAlerts, Is.EqualTo(new[]
+        {
+            new RecordedAuditAlert(FileAnalysisAuditKind.MalwareDetection, file.PublicId, analysis.PublicId,
+                ErrorCodes.Common.DependencyUnavailable),
+        }));
+    }
+
+    [TestCase(TestName = "FA-02-43 ExecuteAsync_ShouldRebuildVerdictWhenTheRetryCallbackIsReplayed")]
+    public async Task ExecuteAsync_ShouldRebuildVerdictWhenTheRetryCallbackIsReplayed()
+    {
+        var (harness, file, analysis) = RunningMaliciousScan();
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.PreconditionFailed));
+        harness.Transaction.FaultAt = (2, TransactionFault.RollbackAndReplay);
+
+        var result = FileAnalysisTestData.Success(await harness.Execute.ExecuteAsync(Command(analysis)));
+
+        Assert.That(result.Status, Is.EqualTo(FileAnalysisStatus.Completed));
+        Assert.That((await harness.ReadAsync(analysis.PublicId)).Value!.Analysis.Status, Is.EqualTo(result.Status));
+        Assert.That(harness.ScanCalls, Has.Count.EqualTo(1));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(2));
+        var committed = harness.Transaction.CommittedTransactionIds.Single();
+        Assert.That(harness.FileUpdates.Single(item => item.TransactionId == committed).File.ScanStatus,
+            Is.EqualTo(FileScanStatus.Malicious));
+        Assert.That(harness.Detections.Where(item => item.TransactionId == committed),
+            Is.EqualTo(new[] { Detection(file, analysis, committed) }));
+        Assert.That(harness.CommittedCalls.Count(call => call == "analysis.event-outcome"), Is.EqualTo(1));
+        Assert.That(harness.AuditAlerts, Is.Empty);
+        Assert.That(harness.UnconfirmedCommits, Is.Empty);
+    }
+
+    [TestCase(TestName = "FA-02-44 ExecuteAsync_ShouldForgetRolledBackAuditWhenRetryCannotBegin")]
+    public async Task ExecuteAsync_ShouldForgetRolledBackAuditWhenRetryCannotBegin()
+    {
+        var (harness, _, analysis) = RunningMaliciousScan();
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.PreconditionFailed));
+        harness.Transaction.FaultAt = (2, TransactionFault.BeginUnavailable);
+
+        var result = await harness.Execute.ExecuteAsync(Command(analysis));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        Assert.That(harness.Detections.Single().TransactionId, Is.EqualTo(harness.Transaction.RolledBackTransactionIds.Single()));
+        Assert.That(harness.Transaction.CommitCount, Is.Zero);
+        Assert.That(harness.AuditAlerts, Is.Empty);
+        Assert.That(harness.UnconfirmedCommits, Is.Empty);
+    }
+
+    [TestCase(false, TestName = "FA-02-45 ExecuteAsync_ShouldReportUnconfirmedCommitOnLostResponse")]
+    [TestCase(true, TestName = "FA-02-45 ExecuteAsync_ShouldReportUnconfirmedCommitOnException")]
+    public async Task ExecuteAsync_ShouldReportUnconfirmedCommitWhenAcknowledgementIsLost(bool throws)
+    {
+        var (harness, file, analysis) = RunningMaliciousScan();
+        harness.Transaction.FaultAt = (1, throws ? TransactionFault.ThrowAfterCommit : TransactionFault.CommitResponseLost);
+
+        if (throws)
+        {
+            Assert.ThrowsAsync<TimeoutException>(async () => await harness.Execute.ExecuteAsync(Command(analysis)));
+        }
+        else
+        {
+            var result = await harness.Execute.ExecuteAsync(Command(analysis));
+            FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        }
+
+        FileAnalysisTestData.Success(await harness.Execute.ExecuteAsync(Command(analysis)));
+        Assert.That(harness.ScanCalls, Has.Count.EqualTo(1));
+        Assert.That(harness.Detections.Single().TransactionId, Is.EqualTo(harness.Transaction.CommittedTransactionIds.Single()));
+        Assert.That(harness.AuditAlerts, Is.Empty);
+        Assert.That(harness.UnconfirmedCommits, Is.EqualTo(new[]
+        {
+            new RecordedAuditAlert(FileAnalysisAuditKind.MalwareDetection, file.PublicId, analysis.PublicId,
+                throws ? nameof(TimeoutException) : ErrorCodes.Common.DependencyUnavailable),
+        }));
+    }
+
+    private static (FileAnalysisTestHarness Harness, ContentFile File, FileAnalysis Analysis) RunningMaliciousScan()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var analysis = Processing(FileAnalysisType.MalwareScan, file);
+        harness.Seed(analysis, file);
+        harness.MalwareResults.Enqueue(Result.Ok(new MalwareScanResult(MalwareScanVerdict.Malicious)));
+        return (harness, file, analysis);
+    }
+
+    private static RecordedDetection Detection(ContentFile file, FileAnalysis analysis, int transactionId) =>
+        new(new FileMalwareDetectionAudit(
+            file.PublicId, PublicId(300_000 + file.MountId), analysis.PublicId, file.SpaceId, PublicId(file.SpaceId),
+            FileAnalysisTestData.Now), transactionId);
+
     private static FileAnalysis SeedFirstImageMetadataResult(FileAnalysisTestHarness harness, ContentFile file)
     {
         var analysis = Processing(FileAnalysisType.Metadata, file);
@@ -1571,6 +1796,39 @@ public sealed class ExecuteFileAnalysisUseCaseTests
                     .SetName($"FA-02-07 ExecuteAsync_ShouldFail{status}AnalysisFor{space}Space");
             }
         }
+    }
+
+    private static IEnumerable<TestCaseData> AppliedMetadataFallbackCases()
+    {
+        foreach (var kind in new[] { "IMAGE", "VIDEO" })
+        {
+            foreach (var status in new[]
+                { FileAnalysisStatus.Pending, FileAnalysisStatus.Processing, FileAnalysisStatus.Failed })
+            {
+                yield return new TestCaseData(kind, status)
+                    .SetName($"FA-02-39 ExecuteAsync_ShouldGenerate{kind}ThumbnailWhileLatestMetadataIs{status}");
+            }
+        }
+    }
+
+    private static IEnumerable<TestCaseData> UnsupportedAppliedMetadataCases()
+    {
+        yield return new TestCaseData((FileMetadataReadSnapshot?)null)
+            .SetName("FA-02-40 ExecuteAsync_ShouldFailThumbnailWithoutAppliedMetadata");
+        yield return new TestCaseData(new FileMetadataReadSnapshot(null))
+            .SetName("FA-02-40 ExecuteAsync_ShouldFailThumbnailWithoutAppliedKind");
+        yield return new TestCaseData(new FileMetadataReadSnapshot("TEXT"))
+            .SetName("FA-02-40 ExecuteAsync_ShouldFailThumbnailForUnsupportedAppliedKind");
+    }
+
+    private static IEnumerable<TestCaseData> MaliciousConflictCases()
+    {
+        yield return new TestCaseData(FileScanStatus.Pending, 1)
+            .SetName("FA-02-41 ExecuteAsync_ShouldAuditMaliciousTransitionOnceAfterConflict");
+        yield return new TestCaseData(FileScanStatus.Skipped, 0)
+            .SetName("FA-02-41 ExecuteAsync_ShouldNotAuditWhenFileWasSkippedAfterConflict");
+        yield return new TestCaseData(FileScanStatus.Malicious, 0)
+            .SetName("FA-02-41 ExecuteAsync_ShouldNotAuditWhenFileIsAlreadyMalicious");
     }
 
     private static IEnumerable<TestCaseData> MaliciousResultCases()

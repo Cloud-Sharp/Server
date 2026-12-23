@@ -1,4 +1,5 @@
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
+using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Domain.Common.Event;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
@@ -48,6 +49,12 @@ internal sealed class FileAnalysisReader(AppDbContext db) : IFileAnalysisReader,
         db.ExecuteReadAsync<AppDbContext, IReadOnlySet<FileAnalysisType>>(async (context, ct) =>
             await context.FileAnalyses.Where(x => x.FileId == fileId)
                 .Select(x => x.AnalysisType).Distinct().ToHashSetAsync(ct), cancellationToken);
+
+    public Task<Result<FileMetadataReadSnapshot?>> ReadAppliedMetadataAsync(
+        long fileId, CancellationToken cancellationToken = default) =>
+        db.ExecuteReadAsync(async (context, ct) =>
+            (await AppliedMetadataProjection.Query(context, context.Files.Where(x => x.Id == fileId))
+                .SingleOrDefaultAsync(ct))?.ToSnapshot(), cancellationToken);
 
     public Task<Result<FileAnalysis?>> ReadAnalysisForUpdateAsync(
         Guid analysisPublicId, CancellationToken cancellationToken = default)

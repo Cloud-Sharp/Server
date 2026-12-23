@@ -1,6 +1,7 @@
 using CloudSharp.Api.DependencyInjection;
 using CloudSharp.Api.Workers;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Processing;
 using CloudSharp.Core.Abstractions.Storage;
 using CloudSharp.Core.Common.Time;
@@ -22,12 +23,14 @@ internal static class WorkerHost
     private const string RelayOnly = "--outbox-relay";
     private const string NotificationOnly = "--notification-worker";
 
-    // 업무 그룹은 저장소와 분석 어댑터까지 등록돼야 연다. 어댑터 없이 열면 처리기를 만들지 못해 Worker 전체가 시작하지 못한다.
+    // 업무 그룹은 저장소, 분석 어댑터와 감사까지 등록돼야 연다. 어댑터 없이 열면 처리기를 만들지 못해 Worker 전체가 시작하지 못한다.
     private static readonly Type[] TrashPorts = [typeof(ITrashFileStorageDeleter)];
     private static readonly Type[] AnalysisPorts =
     [
         typeof(IMalwareScanner), typeof(IMetadataExtractor), typeof(IThumbnailGenerator),
         typeof(IFileAnalysisPreviewKindSelector), typeof(IFileAnalysisAutoTagColorSelector),
+        // 악성 탐지를 감사 없이 커밋할 수 없으므로 처리 어댑터와 함께 확인한다.
+        typeof(IFileAnalysisAuditWriter),
     ];
 
     /// <summary>Worker 실행 옵션이 없으면 기본 HTTP 호스트에 인자를 그대로 넘긴다.</summary>
@@ -76,7 +79,7 @@ internal static class WorkerHost
     }
 
     /// <summary>
-    /// <c>notification</c>과, 업무 포트가 모두 등록된 그룹을 연다. 저장소와 분석 어댑터는 이 호출보다 먼저 등록한다.
+    /// <c>notification</c>과, 업무 포트가 모두 등록된 그룹을 연다. 저장소, 분석 어댑터와 감사는 이 호출보다 먼저 등록한다.
     /// 분석은 계획·검사·메타데이터 세 그룹을 함께 연다. 그룹을 열면 그 업무의 복구 주기도 시작한다.
     /// </summary>
     internal static void AddWorkerGroups(IServiceCollection services, IConfiguration configuration)

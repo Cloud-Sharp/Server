@@ -7,7 +7,6 @@ using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.Common.Time;
 using CloudSharp.Core.Domain.FileAnalyses;
 using CloudSharp.Core.Domain.FileAnalyses.Event;
-using CloudSharp.Core.Domain.Files;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using CloudSharp.Core.UseCases.FileAnalyses.Execution;
 using CloudSharp.Core.UseCases.FileAnalyses.MalwareScanCompletions;
@@ -226,7 +225,7 @@ public sealed class RecoverFileAnalysesUseCase : IUseCase<RecoverFileAnalysesCom
         if (!retryScheduled && analysis.AnalysisType == FileAnalysisType.MalwareScan)
         {
             var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
-                .ExecuteAsync(analysis.FileId, FileScanStatus.Failed, cancellationToken);
+                .FailAsync(analysis.FileId, cancellationToken);
             if (applied.IsFailed)
             {
                 return applied;

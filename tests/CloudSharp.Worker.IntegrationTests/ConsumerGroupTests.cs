@@ -57,7 +57,7 @@ public sealed partial class ConsumerGroupTests
         using var host = CreateHost();
         await using var scope = host.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync(
-            "TRUNCATE users, outbox_events, worker_job_executions, notifications RESTART IDENTITY CASCADE");
+            "TRUNCATE users, outbox_events, worker_job_executions, notifications, audit_events RESTART IDENTITY CASCADE");
     }
 
     private IHost CreateHost(TestHandler? handler = null, Action<IServiceCollection>? customize = null)
