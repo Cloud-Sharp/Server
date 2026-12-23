@@ -9,8 +9,9 @@ namespace CloudSharp.Infrastructure.Persistence.Repositories.ShareLinks;
 
 internal static class ShareLinkReadQueries
 {
-    public static IQueryable<ShareLinkReadRow> ManagementRows(AppDbContext context) =>
-        (from link in context.ShareLinks
+    /// <summary>고른 링크에 대상, 생성자와 Location을 붙인다. 정렬은 보장하지 않으므로 호출자가 다시 정한다.</summary>
+    public static IQueryable<ShareLinkReadRow> ManagementRows(AppDbContext context, IQueryable<ShareLinkEntity> links) =>
+        (from link in links
          join target in context.DirectoryEntries
              on new { Id = link.FileId ?? link.FolderId, link.MountId }
              equals new { Id = (long?)target.Id, target.MountId }

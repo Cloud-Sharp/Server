@@ -43,7 +43,7 @@ Core 포트와 SH-01~14의 Core 코드, `share_links`의 EF 매핑은 있다. �
 | ID | 작업·Core 포트 | 주요 호출 경로·입력 | 결과와 계약 | 현황 |
 |---|---|---|---|---|
 | RP-82 | 관리 링크 조회 · [IShareLinkReader](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkReader.cs) `ReadAsync` | SH-03, SH-04~07(트랜잭션 안) · Mount 내부 ID, 링크 PublicId | 링크, 대상의 PublicId·이름·상태, 생성자의 PublicId·표시명을 `ShareLinkReadSnapshot`으로 읽는다. 지정 Mount에 없으면 `null`이다. 링크·대상의 상태로 거르지 않는다. | 후속 |
-| RP-83 | 관리 목록 조회 · [IShareLinkListReader](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkListReader.cs) `ReadPageAsync` | SH-01 · `ShareLinkListCriteria`(Mount 내부 ID, 기준 시각, 상태 집합, 대상 PublicId, 생성자 내부 ID, cursor, 한도 1~100, 방향) | 조건에 맞는 링크를 [목록 정렬](#관리-조회-rp-8283)대로 한 페이지 읽어 `ShareLinkReadPage`로 반환한다. 항목은 RP-82와 같은 snapshot이다. 잘못된 cursor는 `CURSOR_INVALID`다. | 후속 |
+| RP-83 | 관리 목록 조회 · [IShareLinkListReader](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkListReader.cs) `ReadPageAsync` | SH-01 · `ShareLinkListCriteria`(Mount 내부 ID, 기준 시각, 상태 집합, 대상 PublicId, 생성자 내부 ID, cursor, 한도 1~100, 방향) | 조건에 맞는 링크를 [목록 정렬](#관리-조회-rp-8283)대로 한 페이지 읽어 `ShareLinkReadPage`로 반환한다. 항목은 RP-82와 같은 snapshot이다. 잘못된 cursor는 `CURSOR_INVALID`다. | 구현 · 등록 |
 | RP-84 | 링크 등록 · [IShareLinkWriter](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkWriter.cs) `AddAsync` | SH-02 · 활성 트랜잭션, 새 `ShareLink` | 내부 ID를 먼저 발급받아 행을 등록하고 그 ID를 반환한다. `ShareLinkCreated`를 수집한다. | 구현 · 등록 |
 | RP-85 | 링크 변경 등록 · 같은 포트 `UpdateAsync` | SH-04~07·12, RP-92 · 활성 트랜잭션, 변경한 `ShareLink`, 관찰한 버전 | 정책·상태·버전 열의 변경을 등록하고 이벤트를 수집한다. 다운로드 수와 접근 시각은 쓰지 않는다. | 구현 · 등록 |
 | RP-86 | token으로 접근 조회 · [IShareLinkAccessReader](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkAccessReader.cs) `FindByTokenHashAsync` | SH-08~10 · token 해시 | 링크, Space·Mount 상태, 공유 대상과 조상 사슬을 `ShareLinkAccessSnapshot`으로 읽는다. 미등록 해시는 `null`이다. 상태로 거르지 않는다. | 후속 |
@@ -52,7 +52,7 @@ Core 포트와 SH-01~14의 Core 코드, `share_links`의 EF 매핑은 있다. �
 | RP-89 | 완료 수 조건부 증가 · 같은 포트 `TryIncrementCompletedAsync` | SH-11 · 링크 내부 ID | 완료 수가 시도 수와 한도보다 작을 때만 1 올리고 `true`를 반환한다. 조건에 맞지 않으면 `false`다. | 후속 |
 | RP-90 | 접근 시각 갱신 · 같은 포트 `TouchAccessAsync` | SH-08~10 · 링크 내부 ID, 접근 시각 | 첫 접근이거나 마지막 기록에서 5분 이상 지났을 때만 `last_accessed_at`을 바꾼다. 바꾸지 않아도 성공이다. | 후속 |
 | RP-91 | 만료 대상 조회 · [IShareLinkMaintenanceReader](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkMaintenanceReader.cs) `ReadDueAsync` | SH-12 · 기준 시각, batch 크기 | 저장 상태가 `ACTIVE`·`DISABLED`이고 `expires_at <= now`인 링크를 만료 시각, 내부 ID 순서로 batch 크기까지 읽는다. | 후속 |
-| RP-92 | 영구 삭제 대상 폐기 · [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs) `RevokeForPurgedTargetsAsync` | SH-13(TR-06) · 활성 트랜잭션, 대상 집합, 기준 시각 | 유효한 `ACTIVE`·`DISABLED` 링크를 `Revoke(now, TargetPurged)`로 바꿔 RP-85로 등록하고 폐기한 링크마다 감사를 등록한다. `Result`를 반환한다. | 폐기 구현 · 등록, 감사 후속 |
+| RP-92 | 영구 삭제 대상 폐기 · [IShareLinkRevoker](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs) `RevokeForPurgedTargetsAsync` | SH-13(TR-06) · 활성 트랜잭션, 대상 집합, 기준 시각 | 유효한 `ACTIVE`·`DISABLED` 링크를 `Revoke(now, TargetPurged)`로 바꿔 RP-85로 등록하고 폐기한 링크마다 감사를 등록한다. `Result`를 반환한다. | 구현 · 등록 |
 | RP-93 | 끝난 링크 삭제 · [IShareLinkCleaner](../../src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkCleaner.cs) `DeleteEndedAsync` | SH-14 · 활성 트랜잭션, 기준 시각, batch 크기 | 보존 기간이 지난 `REVOKED`·`EXPIRED` 링크를 batch 크기까지 지우고 지운 수를 반환한다. | 후속 |
 | RP-94 | 영구 삭제 항목의 링크 삭제 · 같은 포트 `DeleteForPurgedContentAsync` | TR-09 · 활성 트랜잭션, `purged_at` 기준 시각 | `purged_at`이 기준 시각 이전이거나 같은 `PURGED` 항목을 대상으로 하는 링크를 상태와 관계없이 모두 지운다. | 구현 · 미등록 |
 
@@ -71,8 +71,9 @@ RP-94는 구현했지만 같은 포트의 RP-93이 남아 있어 `IShareLinkClea
 | `EXPIRED` | 저장 상태가 `EXPIRED`이거나, `ACTIVE`·`DISABLED`이면서 `expires_at <= Now` |
 | `REVOKED` | 저장 상태가 `REVOKED` |
 
+- **상태별로 나눠 읽는다(기본값 2).** 위 표의 유효 상태마다 `limit + 1`건을 정렬 순서대로 읽어 한 문장에서 합치고, 합친 결과를 다시 `limit + 1`건으로 자른다. 상태 조건을 `OR`로 묶으면 인덱스 순서를 쓰지 못해 Mount의 링크를 모두 읽는다. 대상, 생성자, Space·Mount는 페이지를 자른 뒤에 조인한다. `EXPIRED`는 저장 상태가 `EXPIRED`인 행과 만료 시각만 지난 행을 따로 읽는다.
 - **대상·생성자 조건.** 대상 PublicId는 지정 Mount의 파일·폴더로만 해석한다. 없거나 다른 Mount의 항목이면 빈 페이지다. 생성자는 내부 ID로 비교한다.
-- **정렬과 cursor.** `created_at`, `public_id` 순서이며 둘에 같은 방향을 적용한다. 위치 토큰은 공용 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)에 두 값을 담는다. 정렬 시각이 없는 토큰도 `CURSOR_INVALID`다. 방향과 조건은 토큰에 담지 않으며, 요청자·조건에 묶어 서명하는 일은 API가 맡는다.
+- **정렬과 cursor.** `created_at`, `public_id` 순서이며 둘에 같은 방향을 적용한다. 위치 토큰은 공용 [KeysetCursor](../../src/CloudSharp.Infrastructure/Persistence/Repositories/KeysetCursor.cs)에 두 값을 담는다. cursor 조건은 행 값 비교 `(created_at, public_id) < (x, y)`(오름차순은 `>`)로 두어 cursor 앞의 행을 읽지 않는다. 정렬 시각이 없는 토큰도 `CURSOR_INVALID`다. 방향과 조건은 토큰에 담지 않으며, 요청자·조건에 묶어 서명하는 일은 API가 맡는다.
 - **페이지.** `limit + 1`건을 읽어 다음 행이 있을 때만 마지막 반환 행으로 `NextCursor`를 만든다. 목록의 인덱스는 기본값 2를 따른다.
 
 ## 공개 접근 조회 (RP-86·87)
@@ -93,7 +94,8 @@ RP-94는 구현했지만 같은 포트의 RP-93이 남아 있어 `IShareLinkClea
 - **별도로 갱신하는 열.** 다운로드 수와 `last_accessed_at`은 UPDATE에 넣지 않는다. 조회와 저장 사이에 RP-88~90이 바꾼 값을 보존한다.
 - **RP-92의 범위.** 대상을 Space·Mount별로 묶어 링크를 내부 ID 순서로 읽는다. 만료 시각이 지난 링크는 이미 끝난 것으로 보고 건드리지 않으며, SH-12가 `EXPIRED`로 바꾼다. 같은 트랜잭션에서 대상이 다시 들어와도 이미 폐기한 링크는 다시 바꾸지 않는다.
 - **RP-92의 감사(기본값 7).** RP-92 구현이 실제로 폐기한 링크마다 시스템 행위자의 감사 한 건을 같은 트랜잭션에 등록한다. [공유 기본값 16](../use-cases/share-link-use-cases.md#공유-기본값)에 따라 Space·Mount, 링크 PublicId, 대상 유형·PublicId와 결과를 기록한다. 같은 대상의 반복 호출과 이미 끝난 링크에는 감사가 추가되지 않는다.
-- **저장과 롤백.** TR-06은 RP-92의 `Result`를 확인하고 저장한다. 감사 등록이나 저장에 실패하면 같은 트랜잭션의 업무 변경, Outbox와 감사가 함께 롤백된다. 현재 [ShareLinkRevoker](../../src/CloudSharp.Infrastructure/Persistence/Repositories/ShareLinks/ShareLinkRevoker.cs)에는 감사 등록이 남아 있다.
+- **저장과 롤백.** TR-06은 RP-92의 `Result`를 확인하고 저장한다. 감사 등록이나 저장에 실패하면 같은 트랜잭션의 업무 변경, Outbox와 감사가 함께 롤백된다.
+- **RP-92의 변경 감지.** RP-85는 등록할 때마다 추적 중인 행을 찾으며, 이때 EF가 추적 중인 모든 행의 변경을 다시 비교한다. 링크마다 부르면 비용이 링크 수의 제곱으로 늘어 PURGE 트랜잭션이 길어진다. RP-85가 바꾼 열을 직접 표시하므로 RP-92는 폐기하는 동안 EF의 자동 변경 감지를 끄고, 끝나거나 실패하면 이전 설정으로 되돌린다. 저장할 때의 변경 감지는 그대로다.
 - **이벤트.** 실제로 바뀐 링크마다 한 건을 수집한다. [ShareLink 이벤트 저장 경로](../events/share-link-events.md#저장-경로)
 
 ## 집계와 접근 시각 (RP-88~90)
@@ -179,7 +181,7 @@ RP-38의 분석 projection이 없는 동안에는 어떤 파일의 미리보기 
 | #   | 항목                 | 결정                                                                                                                                                                                                                                        | 고르지 않은 대안                                                                                              |
 | --- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 1   | 조회한 링크의 `Location` | RP-82·91이 Space와 Mount의 PublicId를 함께 읽어 채운다. 이미 RP-92가 이렇게 한다.                                                                                                                                                                            | 비워 둔다. 동작은 같지만, 저장할 때 이벤트 수집기가 이벤트마다 Space와 Mount를 따로 조회한다. SH-12 batch에서는 링크마다 두 번씩 늘어난다.             |
-| 2   | 목록 인덱스             | 기존 `idx_share_links_listing` `(mount_id, status, created_at DESC, id DESC)`으로 구현하고, [SQL 벤치마크](../../benchmarks/sql/README.md)로 잰 뒤 바꿀지 정한다. 기본 조회는 상태가 둘이고 동률 기준도 `id`가 아니라 `public_id`라서, 이 인덱스만으로는 정렬을 대신하지 못하고 Mount의 해당 링크를 모아 정렬한다. | 처음부터 `(mount_id, created_at, public_id)`로 바꾼다. 정렬 없이 읽지만, 끝난 링크가 많은 Mount에서는 상태가 맞지 않는 행을 건너뛰는 비용이 든다. |
+| 2   | 목록 인덱스             | 기존 `idx_share_links_listing` `(mount_id, status, created_at DESC, id DESC)`을 유효 상태마다 읽어 합친다. 인덱스의 동률 기준은 `id`이고 정렬은 `public_id`라서 생성 시각이 같은 행만 다시 정렬한다. 링크 2만 개 Mount의 첫 페이지가 6,371버퍼에서 약 460버퍼로 줄었다. [SQL 벤치마크](../../benchmarks/sql/README.md#share-link-포트) | `(mount_id, created_at, public_id)` 인덱스를 더한다. 첫 페이지는 비슷하게 줄지만, 쿼리를 그대로 두면 중간 페이지는 3,576버퍼가 남고 대상 조건과 링크가 적은 Mount는 나아지지 않는다. 링크 20만 개에 9.8MB인 인덱스의 쓰기 비용도 생긴다. |
 | 3   | 없는 링크의 집계          | 바뀐 행이 없으면 RP-88·90은 성공, RP-89는 `false`로 본다. 링크가 정리된 뒤 끝난 전송은 오류가 아니다.                                                                                                                                                                     | 실패로 반환한다. 호출자가 결과를 무시하므로 동작은 같고 로그만 늘어난다.                                                              |
 | 4   | 접근 시각의 하한          | RP-90은 접근 시각이 `created_at`보다 이르면 바꾸지 않는다. 노드의 시계가 어긋나면 생성 직후의 접근이 생성 시각보다 이를 수 있다. `ShareLink.Reconstitute`는 그런 행에 예외를 던지고 DB에는 이를 막는 CHECK가 없다. 한 번 저장되면 그 링크는 관리 조회와 공개 접근 모두 실패한다.                                                     | (a) `created_at`으로 올려 저장한다. (b) 도메인 복원에서 이 검사를 없앤다.                                                    |
 | 5   | 끝난 링크의 삭제 순서와 인덱스  | 상태 시각, 내부 ID 순서로 batch만큼 고른 뒤 지운다. 만료 시각이 없는 `REVOKED` 링크를 `revoked_at`으로 찾을 인덱스가 없으므로, 구현할 때 벤치마크로 재고 필요하면 `revoked_at` 부분 인덱스를 더한다.                                                                                                     | 처음부터 인덱스를 더한다. 가끔 도는 정리 작업을 위해 폐기할 때마다 쓰기 비용이 생긴다.                                                     |

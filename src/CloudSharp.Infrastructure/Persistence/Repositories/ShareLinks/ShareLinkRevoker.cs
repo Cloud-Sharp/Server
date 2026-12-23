@@ -18,6 +18,24 @@ internal sealed class ShareLinkRevoker(AppDbContext db, IShareLinkWriter writer)
     {
         ArgumentNullException.ThrowIfNull(targets);
         db.RequireTransaction(cancellationToken);
+
+        // RP-85는 링크마다 추적 중인 행을 찾고, 그때마다 EF가 추적 중인 모든 행을 다시 비교해 비용이 링크 수의 제곱으로 는다.
+        // RP-85가 바꾼 열을 직접 표시하므로 등록하는 동안에는 감지를 끈다. 저장할 때의 감지는 그대로 한 번 돈다.
+        var autoDetectChanges = db.ChangeTracker.AutoDetectChangesEnabled;
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            return await RevokeAsync(targets, now, cancellationToken);
+        }
+        finally
+        {
+            db.ChangeTracker.AutoDetectChangesEnabled = autoDetectChanges;
+        }
+    }
+
+    private async Task<Result> RevokeAsync(
+        IReadOnlyCollection<ShareLinkTarget> targets, DateTimeOffset now, CancellationToken cancellationToken)
+    {
         foreach (var group in targets.GroupBy(t => (t.SpaceId, t.MountId)))
         {
             var files = group.Select(t => t.FileId).OfType<long>().Distinct().ToArray();

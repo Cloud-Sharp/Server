@@ -196,6 +196,49 @@ public sealed class ShareLinkRevokerIntegrationTests
     }
 
     [Test]
+    [Property("CaseId", "RP-92-DB-04")]
+    public async Task RevokeForPurgedTargetsAsync_ShouldNotRescanTrackedRowsPerLink()
+    {
+        const int linkCount = 5;
+        var t = ShareLinkRepositoryTestData.T;
+        var file = await database.InsertFileAsync(
+            database.MountId, null, "purged-many.txt", status: ContentLifecycleStatus.Purged,
+            createdAt: t.AddHours(-3), updatedAt: t, trashedAt: t.AddHours(-2), purgedAt: t.AddHours(-1));
+        for (var index = 0; index < linkCount; index++)
+        {
+            await data.InsertShareLinkAsync(file, version: 3, createdAt: t.AddHours(-2), updatedAt: t.AddHours(-1));
+        }
+
+        var target = ShareLinkTarget.File(FolderRepositoryTestDatabase.SpaceId, database.MountId, file.Id);
+        var scans = 0;
+        var scansWhileRevoking = -1;
+        bool? autoDetectAfterRevoking = null;
+        await using var scope = database.CreateScope();
+        scope.Context.ChangeTracker.DetectingAllChanges += (_, _) => scans++;
+        var result = await scope.Executor.ExecuteAsync(async ct =>
+        {
+            scans = 0;
+            var revoked = await scope.Revoker.RevokeForPurgedTargetsAsync([target], t, ct);
+            scansWhileRevoking = scans;
+            autoDetectAfterRevoking = scope.Context.ChangeTracker.AutoDetectChangesEnabled;
+            if (revoked.IsFailed) return revoked;
+            var saved = await scope.UnitOfWork.SaveChangesAsync(ct);
+            return saved.IsSuccess ? Result.Ok() : Result.Fail(saved.Errors);
+        });
+
+        ShareLinkRepositoryAssertions.AssertSuccess(result);
+        var rows = await data.ReadShareLinksAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(scansWhileRevoking, Is.Zero);
+            Assert.That(autoDetectAfterRevoking, Is.True);
+            Assert.That(rows, Has.Count.EqualTo(linkCount));
+            Assert.That(rows.Select(row => (row.Status, row.Version, row.RevokedAt)),
+                Is.All.EqualTo(("REVOKED", 4L, (DateTimeOffset?)t)));
+        });
+    }
+
+    [Test]
     [Property("CaseId", "RP-92-DB-02")]
     public async Task RevokeForPurgedTargetsAsync_ShouldRollBackStaleVersionThenCommitRetry()
     {

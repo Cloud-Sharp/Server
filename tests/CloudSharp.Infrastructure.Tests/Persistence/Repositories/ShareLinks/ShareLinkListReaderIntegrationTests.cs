@@ -245,6 +245,7 @@ public sealed class ShareLinkListReaderIntegrationTests
 
         var all = await ReadOnceAsync(scope, recorder, Criteria());
         var targetF = await ReadOnceAsync(scope, recorder, Criteria(targetPublicId: fileF.PublicId));
+        var targetD = await ReadOnceAsync(scope, recorder, Criteria(targetPublicId: folderD.PublicId));
         var creatorU = await ReadOnceAsync(scope, recorder,
             Criteria(createdByUserId: FolderRepositoryTestDatabase.UserId));
         var targetFAndU = await ReadOnceAsync(scope, recorder,
@@ -261,6 +262,7 @@ public sealed class ShareLinkListReaderIntegrationTests
             Assert.That(all.NextCursor, Is.Null);
             Assert.That(targetF.Items.Select(item => item.Link.PublicId),
                 Is.EquivalentTo(new[] { linkUF.PublicId, linkVF.PublicId }));
+            Assert.That(targetD.Items.Select(item => item.Link.PublicId), Is.EqualTo(new[] { linkUD.PublicId }));
             Assert.That(creatorU.Items.Select(item => item.Link.PublicId),
                 Is.EquivalentTo(new[] { linkUF.PublicId, linkUD.PublicId }));
             Assert.That(targetFAndU.Items.Select(item => item.Link.PublicId),
@@ -270,7 +272,7 @@ public sealed class ShareLinkListReaderIntegrationTests
             Assert.That(missingTarget.Items, Is.Empty);
             Assert.That(missingTarget.NextCursor, Is.Null);
         });
-        foreach (var page in new[] { all, targetF, creatorU, targetFAndU })
+        foreach (var page in new[] { all, targetF, targetD, creatorU, targetFAndU })
         {
             Assert.That(page.NextCursor, Is.Null);
             foreach (var item in page.Items)
@@ -302,6 +304,69 @@ public sealed class ShareLinkListReaderIntegrationTests
 
         ShareLinkRepositoryAssertions.AssertCursorInvalid(malformedResult, "malformed token");
         ShareLinkRepositoryAssertions.AssertCursorInvalid(missingSortResult, "token without sort time");
+    }
+
+    [TestCaseSource(nameof(MixedStatusPages))]
+    [Property("CaseId", "RP-83-DB-05")]
+    public async Task ReadPageAsync_ShouldKeepOneOrderAcrossStatusesWhilePaging(
+        ShareLinkStatus[] statuses, int limit, bool descending)
+    {
+        var target = await database.InsertFileAsync(database.MountId, null, "mixed-target.txt");
+        var t = ShareLinkRepositoryTestData.T;
+        var tie = t.AddHours(-1);
+        // 번호는 PublicId 순서다. 1~5는 상태가 다르고 생성 시각이 같으며, 내부 ID는 PublicId와 반대 순서다.
+        var seeds = new (int Ordinal, ShareLinkStatus Stored, ShareLinkStatus Effective, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt)[]
+        {
+            (1, ShareLinkStatus.Active, ShareLinkStatus.Active, tie, null),
+            (2, ShareLinkStatus.Disabled, ShareLinkStatus.Disabled, tie, t.AddHours(1)),
+            (3, ShareLinkStatus.Expired, ShareLinkStatus.Expired, tie, t.AddMinutes(-30)),
+            (4, ShareLinkStatus.Active, ShareLinkStatus.Expired, tie, t),
+            (5, ShareLinkStatus.Revoked, ShareLinkStatus.Revoked, tie, null),
+            (6, ShareLinkStatus.Active, ShareLinkStatus.Active, t.AddHours(-2), t.AddHours(1)),
+            (7, ShareLinkStatus.Disabled, ShareLinkStatus.Expired, t.AddHours(-3), t.AddMinutes(-1)),
+            (8, ShareLinkStatus.Expired, ShareLinkStatus.Expired, t.AddHours(-4), t.AddMinutes(-2)),
+            (9, ShareLinkStatus.Revoked, ShareLinkStatus.Revoked, t.AddMinutes(-10), t.AddMinutes(-5)),
+        };
+        foreach (var seed in seeds)
+        {
+            await data.InsertShareLinkAsync(target, seed.Stored, createdAt: seed.CreatedAt,
+                updatedAt: seed.Stored == ShareLinkStatus.Expired ? seed.ExpiresAt : seed.CreatedAt,
+                expiresAt: seed.ExpiresAt, publicId: PublicId(seed.Ordinal), id: 100 - seed.Ordinal);
+        }
+
+        var ascending = seeds.Where(seed => statuses.Contains(seed.Effective))
+            .OrderBy(seed => seed.CreatedAt).ThenBy(seed => seed.Ordinal)
+            .Select(seed => PublicId(seed.Ordinal)).ToArray();
+        var expectedPages = (descending ? ascending.Reverse() : ascending).Chunk(limit).ToArray();
+        await using var scope = database.CreateScope();
+        using var recorder = new NpgsqlCommandRecorder();
+        var criteria = Criteria(statuses, limit: limit) with { Descending = descending };
+
+        for (var index = 0; index < expectedPages.Length; index++)
+        {
+            var page = await ReadOnceAsync(scope, recorder, criteria);
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.Items.Select(item => item.Link.PublicId), Is.EqualTo(expectedPages[index]), $"Page {index}");
+                Assert.That(page.NextCursor is null, Is.EqualTo(index == expectedPages.Length - 1), $"NextCursor on page {index}");
+            });
+            criteria = criteria with { Cursor = page.NextCursor };
+        }
+    }
+
+    private static IEnumerable<TestCaseData> MixedStatusPages()
+    {
+        ShareLinkStatus[][] sets =
+        [
+            [ShareLinkStatus.Active, ShareLinkStatus.Disabled, ShareLinkStatus.Expired, ShareLinkStatus.Revoked],
+            [ShareLinkStatus.Expired],
+            [ShareLinkStatus.Revoked, ShareLinkStatus.Active, ShareLinkStatus.Active],
+        ];
+        return from statuses in sets
+               from limit in new[] { 1, 2 }
+               from newestFirst in new[] { false, true }
+               select new TestCaseData(statuses, limit, newestFirst)
+                   .SetArgDisplayNames(string.Join("+", statuses), $"limit {limit}", newestFirst ? "descending" : "ascending");
     }
 
     private ShareLinkListCriteria Criteria(

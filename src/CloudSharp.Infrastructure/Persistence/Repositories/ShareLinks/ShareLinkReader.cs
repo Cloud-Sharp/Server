@@ -12,10 +12,9 @@ internal sealed class ShareLinkReader(AppDbContext dbContext) : IShareLinkReader
         dbContext.ExecuteReadAsync(
             async (context, ct) =>
             {
-                var row = await ShareLinkReadQueries.ManagementRows(context)
-                    .SingleOrDefaultAsync(
-                        item => item.Link.MountId == mountId && item.Link.PublicId == shareLinkPublicId,
-                        ct);
+                var links = context.ShareLinks
+                    .Where(link => link.MountId == mountId && link.PublicId == shareLinkPublicId);
+                var row = await ShareLinkReadQueries.ManagementRows(context, links).SingleOrDefaultAsync(ct);
                 return row is null ? null : ShareLinkReadQueries.ToSnapshot(row);
             },
             cancellationToken);

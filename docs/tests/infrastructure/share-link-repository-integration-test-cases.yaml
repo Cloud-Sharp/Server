@@ -86,9 +86,9 @@ contracts:
         given: >-
           M의 TRASHED 파일 F를 대상으로 사용자 U와 V가 링크를 하나씩, 폴더 D를 대상으로 U가 링크를 하나 만들었다. V의 display_name은 null이다.
           S의 다른 Mount N에는 파일 X를 대상으로 U가 만든 링크가 있다.
-        when: M에서 조건 없이, 대상 F로, 생성자 U로, 대상 F와 생성자 U로 각각 조회한다. 대상 X와 저장되지 않은 대상 PublicId로도 조회한다.
+        when: M에서 조건 없이, 대상 F로, 대상 D로, 생성자 U로, 대상 F와 생성자 U로 각각 조회한다. 대상 X와 저장되지 않은 대상 PublicId로도 조회한다.
         then:
-          - 차례로 세 건, F의 두 건, U의 두 건, F를 대상으로 U가 만든 한 건이다. N의 링크는 어느 결과에도 없다.
+          - 차례로 세 건, F의 두 건, D의 한 건, U의 두 건, F를 대상으로 U가 만든 한 건이다. N의 링크는 어느 결과에도 없다.
           - 대상 X와 없는 대상은 빈 목록과 null 토큰이다.
           - 항목의 링크 필드, 대상의 이름·상태, 생성자의 PublicId·표시명, Location이 각 행과 일치한다. 항목 수와 관계없이 SQL 명령은 한 건이다.
           - EF 추적 항목이 남지 않는다.
@@ -97,6 +97,16 @@ contracts:
         when: 각 토큰으로 조회한다.
         then:
           - 두 경우 모두 CURSOR_INVALID로 실패한다. 첫 페이지로 돌아가지 않는다.
+      - id: RP-83-DB-05
+        given: >-
+          M에 유효 상태가 ACTIVE·DISABLED·EXPIRED·REVOKED인 링크가 섞여 있다. EXPIRED에는 EXPIRED로 저장된 링크와
+          만료 시각만 지난 ACTIVE·DISABLED 링크가 있다. 상태가 다른 다섯 건은 생성 시각이 같고, 내부 ID는 PublicId와 반대 순서다.
+        when: >-
+          네 상태 모두, EXPIRED만, ACTIVE가 중복된 REVOKED·ACTIVE로 각각 조회한다. limit 1과 2, 오름차순과 내림차순으로
+          NextCursor를 따라 끝까지 읽는다.
+        then:
+          - 상태와 관계없이 created_at, PublicId 순서이며 누락과 중복이 없다. 생성 시각이 같은 링크 사이에서 페이지가 나뉘어도 같다.
+          - 마지막 페이지만 NextCursor가 null이다. 페이지마다 SQL 명령은 한 건이다.
 
   - repository_id: RP-84
     entrypoint: IShareLinkWriter.AddAsync
@@ -348,7 +358,7 @@ contracts:
     interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs
     notes:
       - RP-92 구현이 실제 폐기한 링크마다 TR-06의 트랜잭션에 감사를 등록한다. 반환형은 Result로 유지하고 TR-06이 저장한다.
-      - 현재 구현에는 감사 등록이 빠져 있다. OB-SH-03은 지정하지 않은 대상의 보존과 반복·롤백 시 링크 및 Outbox를 검증한다.
+      - OB-SH-03은 지정하지 않은 대상의 보존과 반복·롤백 시 링크 및 Outbox를 검증한다.
     cases:
       - id: RP-92-DB-01
         given: >-
@@ -377,6 +387,12 @@ contracts:
         then:
           - 감사 저장 실패로 트랜잭션이 실패한다. 독립 연결에서 링크는 ACTIVE, 버전 3이고 revoked_at은 null이다.
           - 해당 링크의 ShareLinkRevoked와 폐기 감사가 모두 없다.
+      - id: RP-92-DB-04
+        given: PURGED 파일 하나에 버전 3의 ACTIVE 링크 다섯 개가 있다.
+        when: 트랜잭션에서 그 파일로 RP-92를 호출하고 저장·커밋한다. 호출하는 동안 EF가 추적 중인 모든 행의 변경을 비교한 횟수를 센다.
+        then:
+          - 호출하는 동안의 비교 횟수는 0이고, 호출이 끝나면 자동 변경 감지가 다시 켜져 있다.
+          - 다섯 링크가 모두 REVOKED, 버전 4이고 revoked_at이 T다.
 
   - repository_id: RP-93
     entrypoint: IShareLinkCleaner.DeleteEndedAsync
