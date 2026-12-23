@@ -1,0 +1,523 @@
+# 유즈케이스 근거는 docs/use-cases/share-link-use-cases.md의 SH-01~14와 docs/use-cases/trash-use-cases.md의 TR-06·09다. 기대 결과는 Share Link Repository 설계와 Core 포트를 따른다.
+# 다른 명세가 이미 다루는 회귀는 반복하지 않는다. outbox 명세의 OB-SH-01~03은 ID 발급, 이벤트 수집, 한도 CHECK 변환, 버전 충돌, 집계 값 보존과 폐기의 롤백·반복을 다룬다.
+# outbox 명세의 OB-DB-07은 RP-84·92의 트랜잭션 밖 호출을, trash 명세의 RP-81-DB-04·07은 RP-94와 RP-81의 실제 외래 키 순서와 롤백을 다룬다.
+# 케이스와 입력 변형마다 현재 EF 모델로 만든 PostgreSQL 데이터와 비어 있는 Redis를 격리한다. 링크의 초기 상태는 SQL로 저장한다.
+# M은 활성 Space S의 활성 Mount다. T는 UTC로 고정한 2026-12-01T00:00:00Z이며 시각은 마이크로초 단위다.
+# 상태를 적지 않은 링크와 콘텐츠는 ACTIVE다. DISABLED 링크는 disabled_at, REVOKED 링크는 revoked_at을 created_at 이상 updated_at 이하로 둔다.
+# EXPIRED 링크는 created_at < expires_at <= updated_at을 만족한다. 다른 상태도 expires_at이 있으면 created_at보다 뒤다.
+# 상태별 필수 시각을 제외하고 적지 않은 만료 시각·한도·비밀번호는 null이다.
+# 포트를 호출하는 주체로 적은 A와 B는 독립 scope와 연결이다. 트랜잭션은 ITransactionExecutor가 READ COMMITTED로 연다. 잠금 대기는 관찰 연결의 pg_blocking_pids로 확인하고 모든 경합에 시간 상한을 둔다.
+# 저장은 IUnitOfWork.SaveChangesAsync다. 커밋·롤백 후의 DB 값은 독립 연결의 SQL로, Redis 값은 별도 연결의 명령으로 확인한다. SQL 명령 수는 포트 호출 구간의 Npgsql 명령을 센다.
+contracts:
+  - repository_id: RP-82
+    entrypoint: IShareLinkReader.ReadAsync
+    provider: PostgreSQL
+    use_case: [SH-03, SH-04, SH-05, SH-06, SH-07]
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkReader.cs
+    cases:
+      - id: RP-82-DB-01
+        given: >-
+          M의 파일 F를 대상으로 한 DISABLED 링크에는 제목, 비밀번호 해시, 만료 시각, 한도, 0이 아닌 두 다운로드 수, 접근 시각과 disabled_at이 있다.
+          미리보기는 허용하고 다운로드는 허용하지 않는다. M의 폴더 D를 대상으로 한 링크에는 선택 값이 모두 null이다.
+        when: 트랜잭션 없이 M의 내부 ID와 각 링크의 PublicId로 두 번씩 조회한다.
+        then:
+          - 링크의 모든 필드가 share_links 행과 일치한다. Target은 각각 F의 FileId와 D의 FolderId만 담는다.
+          - 대상의 PublicId·이름·상태는 directory_entries, 생성자의 PublicId·표시명은 users 행과 일치한다.
+          - Location은 S와 M의 PublicId다. 호출마다 SQL 명령은 한 건이다.
+          - 같은 링크의 두 결과는 서로 다른 인스턴스이고 EF 추적 항목이 남지 않는다.
+      - id: RP-82-DB-02
+        given: >-
+          M이 보관 상태다. ACTIVE, DISABLED, REVOKED, EXPIRED로 저장한 링크와 만료 시각만 지난 ACTIVE 링크가 있다.
+          대상은 각각 ACTIVE, TRASHING, PURGED, TRASHED, RESTORING이다. 생성자의 display_name은 null이다.
+        when: 각 링크를 조회한다.
+        then:
+          - 다섯 링크를 모두 반환한다. 링크 상태는 유효 상태로 바꾸지 않은 저장값이고, 대상 상태도 저장값이다.
+          - 표시명은 null이다. 사용자 이름으로 대신하지 않는다.
+      - id: RP-82-DB-03
+        given: S의 다른 Mount N에 링크가 있다.
+        when: M의 내부 ID와 그 링크의 PublicId로 조회하고, N의 내부 ID와 저장되지 않은 PublicId로도 조회한다.
+        then:
+          - 두 호출 모두 성공 값 null을 반환한다.
+      - id: RP-82-DB-04
+        given: 버전 3인 ACTIVE 링크가 있다.
+        when: >-
+          A가 트랜잭션에서 링크를 조회한 뒤 B가 같은 링크를 조회해 비활성화하고 커밋한다.
+          A는 조회한 링크의 제목을 바꿔 expectedVersion 3으로 RP-85에 등록하고 저장한다. A는 새 트랜잭션에서 다시 조회해 같은 변경을 저장하고 커밋한다.
+        then:
+          - B는 A의 조회 때문에 기다리지 않는다. A의 첫 저장은 PRECONDITION_FAILED이고 롤백한다.
+          - 다시 조회한 링크는 버전 4의 DISABLED다. 마지막 행은 버전 5, DISABLED와 새 제목이다.
+          - 커밋한 ShareLinkDisabled와 ShareLinkUpdated가 한 건씩 있고 두 payload의 Space·Mount PublicId가 S와 M이다.
+
+  - repository_id: RP-83
+    entrypoint: IShareLinkListReader.ReadPageAsync
+    provider: PostgreSQL
+    use_case: SH-01
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkListReader.cs
+    notes:
+      - 저장소는 받은 위치 토큰의 형식만 검사한다. 요청자·경로·조건·방향을 묶는 서명은 API의 PageCursor가 맡는다.
+      - 정렬 비용과 인덱스 사용은 통합 테스트가 아니라 SQL 벤치마크로 확인한다.
+    cases:
+      - id: RP-83-DB-01
+        given: >-
+          M에 생성 시각이 다른 링크 여덟 개가 있다. ACTIVE인 A는 만료 시각이 없고 B는 T보다 1마이크로초 뒤, C는 T에 만료된다.
+          DISABLED인 E는 만료 시각이 없고 D는 T보다 1마이크로초 앞에 만료됐다. X는 EXPIRED로 저장됐다. R과 만료 시각이 지난 Q는 REVOKED다.
+          생성 순서는 A, C, B, D, E, X, R, Q다.
+        when: >-
+          Now는 T, Descending은 false로 두고 상태 집합 ACTIVE, DISABLED, EXPIRED, REVOKED와 ACTIVE·DISABLED로 각각 조회한다.
+          마지막 조회의 limit은 3이고 나머지는 10이다.
+        then:
+          - ACTIVE는 A·B, DISABLED는 E, EXPIRED는 C·D·X, REVOKED는 R·Q다.
+          - ACTIVE·DISABLED는 A·B·E이고 NextCursor는 null이다. 사이에 있는 만료 링크가 페이지나 다음 페이지 여부에 영향을 주지 않는다.
+          - 항목의 링크 상태는 저장값이다.
+      - id: RP-83-DB-02
+        given: >-
+          M의 ACTIVE 링크 L0~L4 중 L0이 가장 오래됐고 L4가 가장 최근이다. L1·L2·L3의 created_at은 같고 PublicId는 L1 < L2 < L3,
+          내부 ID는 L2 < L3 < L1이다. L0·L4의 생성 시각은 동률 시각과 각각 1마이크로초 차이다.
+        when: >-
+          상태 집합 ACTIVE·DISABLED, limit 2로 첫 페이지를 읽는다. 다른 연결에서 첫 페이지의 마지막 링크를 폐기하고 가장 최근 시각의 새 링크를 추가해 커밋한다.
+          이어서 NextCursor를 따라 끝까지 읽는다. 오름차순과 내림차순을 각각 별도 데이터로 검증한다.
+        then:
+          - 오름차순은 [L0, L1] → [L2, L3] → [L4, 새 링크]다.
+          - 내림차순은 [L4, L3] → [L2, L1] → [L0]이다. 새 링크는 나오지 않는다.
+          - 경계 링크가 목록에서 빠져도 누락과 중복이 없고 마지막 페이지에만 NextCursor가 null이다.
+      - id: RP-83-DB-03
+        given: >-
+          M의 TRASHED 파일 F를 대상으로 사용자 U와 V가 링크를 하나씩, 폴더 D를 대상으로 U가 링크를 하나 만들었다. V의 display_name은 null이다.
+          S의 다른 Mount N에는 파일 X를 대상으로 U가 만든 링크가 있다.
+        when: M에서 조건 없이, 대상 F로, 대상 D로, 생성자 U로, 대상 F와 생성자 U로 각각 조회한다. 대상 X와 저장되지 않은 대상 PublicId로도 조회한다.
+        then:
+          - 차례로 세 건, F의 두 건, D의 한 건, U의 두 건, F를 대상으로 U가 만든 한 건이다. N의 링크는 어느 결과에도 없다.
+          - 대상 X와 없는 대상은 빈 목록과 null 토큰이다.
+          - 항목의 링크 필드, 대상의 이름·상태, 생성자의 PublicId·표시명, Location이 각 행과 일치한다. 항목 수와 관계없이 SQL 명령은 한 건이다.
+          - EF 추적 항목이 남지 않는다.
+      - id: RP-83-DB-04
+        given: M에 링크가 있다. 형식이 깨진 토큰과 정렬 시각이 없는 위치 토큰을 준비한다.
+        when: 각 토큰으로 조회한다.
+        then:
+          - 두 경우 모두 CURSOR_INVALID로 실패한다. 첫 페이지로 돌아가지 않는다.
+      - id: RP-83-DB-05
+        given: >-
+          M에 유효 상태가 ACTIVE·DISABLED·EXPIRED·REVOKED인 링크가 섞여 있다. EXPIRED에는 EXPIRED로 저장된 링크와
+          만료 시각만 지난 ACTIVE·DISABLED 링크가 있다. 상태가 다른 다섯 건은 생성 시각이 같고, 내부 ID는 PublicId와 반대 순서다.
+        when: >-
+          네 상태 모두, EXPIRED만, ACTIVE가 중복된 REVOKED·ACTIVE로 각각 조회한다. limit 1과 2, 오름차순과 내림차순으로
+          NextCursor를 따라 끝까지 읽는다.
+        then:
+          - 상태와 관계없이 created_at, PublicId 순서이며 누락과 중복이 없다. 생성 시각이 같은 링크 사이에서 페이지가 나뉘어도 같다.
+          - 마지막 페이지만 NextCursor가 null이다. 페이지마다 SQL 명령은 한 건이다.
+
+  - repository_id: RP-84
+    entrypoint: IShareLinkWriter.AddAsync
+    provider: PostgreSQL
+    use_case: SH-02
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkWriter.cs
+    notes:
+      - ID 발급, 커밋 전 비공개와 ShareLinkCreated 수집은 OB-SH-01이 다룬다. 여기서는 열 매핑만 확인한다.
+    cases:
+      - id: RP-84-DB-01
+        given: >-
+          파일 F의 링크에는 제목, 비밀번호 해시, 만료 시각과 한도 5가 있고 미리보기와 다운로드를 모두 허용하지 않는다.
+          폴더 D의 링크에는 선택 값이 모두 null이고 미리보기와 다운로드를 모두 허용한다.
+        when: 한 트랜잭션에서 두 링크를 등록하고 저장·커밋한 뒤 독립 연결의 SQL로 share_links를 읽는다.
+        then:
+          - F의 행은 target_type FILE, file_id F, folder_id null이고 D의 행은 FOLDER, folder_id D, file_id null이다. 두 행의 space_id와 mount_id는 S와 M이다.
+          - F의 allow_preview와 allow_download는 false다. DB 기본값 true로 바뀌지 않는다.
+          - token_hash, password_hash, title, expires_at, max_download_count와 created_by_user_id가 등록한 값과 일치한다.
+          - 두 행 모두 ACTIVE, 버전 1, 다운로드 수 0이다. created_at과 updated_at이 같고 last_accessed_at, disabled_at, revoked_at은 null이다.
+
+  - repository_id: RP-85
+    entrypoint: IShareLinkWriter.UpdateAsync
+    provider: PostgreSQL
+    use_case: [SH-04, SH-05, SH-06, SH-07, SH-12]
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkWriter.cs
+    notes:
+      - 한도 CHECK 변환, 버전 충돌과 집계 값 보존은 OB-SH-02가 다룬다. 여기서는 변경 종류별 열 매핑과 이벤트, 트랜잭션 요구를 확인한다.
+    cases:
+      - id: RP-85-DB-01
+        given: 제목, 비밀번호 해시, T 뒤의 만료 시각과 한도가 있는 버전 3의 DISABLED 링크가 있다. 만료 변형의 링크만 만료 시각이 T다.
+        when: >-
+          변형마다 새 트랜잭션에서 링크를 읽어 T에 다음 중 하나로 바꾸고 expectedVersion 3으로 등록해 저장·커밋한다.
+          제목·만료 시각·한도·비밀번호를 없애고 두 허용 값을 뒤집는 정책 변경, 다시 활성화, 직접 폐기, 만료다.
+        then:
+          - 정책 변경 뒤 title, expires_at, max_download_count, password_hash는 null이고 두 허용 값이 뒤집힌다. 상태와 disabled_at은 그대로다.
+          - 다시 활성화하면 ACTIVE이고 disabled_at은 null이다. 폐기하면 REVOKED, revoked_at은 T이고 disabled_at이 남는다. 만료되면 EXPIRED이고 expires_at은 그대로다.
+          - 모든 변형에서 버전은 4, updated_at은 T다. public_id, token_hash, 대상, 생성자와 created_at은 바뀌지 않는다.
+          - Outbox에는 변경한 링크의 버전 4에 해당하는 이벤트가 한 건만 남는다. 변형 순서대로 ShareLinkUpdated, ShareLinkActivated, ShareLinkRevoked, ShareLinkExpired다.
+          - ShareLinkRevoked의 payload에서 reason은 DIRECT다.
+      - id: RP-85-DB-02
+        given: 저장된 링크를 읽어 비활성화했고 활성 트랜잭션은 없다.
+        when: 변경을 등록하고 이어서 저장을 호출한다.
+        then:
+          - 등록은 InvalidOperationException을 던진다. 저장 후에도 링크의 상태와 버전이 그대로이고 Outbox 행이 없다.
+
+  - repository_id: RP-86
+    entrypoint: IShareLinkAccessReader.FindByTokenHashAsync
+    provider: PostgreSQL
+    use_case: [SH-08, SH-09, SH-10]
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkAccessReader.cs
+    cases:
+      - id: RP-86-DB-01
+        given: >-
+          M의 최상위 폴더 R 아래에 P, P 아래에 공유 폴더 D, D 아래에 폴더 C가 있다. D의 링크에는 비밀번호 해시, 한도, 0이 아닌 두 다운로드 수와 접근 시각이 있다.
+          최상위 폴더 R을 대상으로 한 링크도 있다.
+        when: 트랜잭션 없이 각 링크의 token 해시로 조회한다.
+        then:
+          - D 링크의 Target은 D의 PublicId·이름·상태이고 Ancestors는 P, R 순서다. 공유 root인 D와 하위 폴더 C는 Ancestors에 없다.
+          - 조상의 내부 ID, PublicId, 이름과 상태가 directory_entries 행과 일치한다. R 링크의 Ancestors는 빈 목록이다.
+          - 링크의 정책, 비밀번호 해시, 버전, 다운로드 수와 접근 시각이 share_links 행과 일치한다. File은 null이다.
+          - 각 호출이 보낸 SQL 명령은 하나이고 EF 추적 항목이 남지 않는다.
+      - id: RP-86-DB-02
+        given: >-
+          폴더 P 아래의 파일 F와 최상위 파일 G를 각각 대상으로 한 링크가 있다. F는 MALICIOUS이고 격리 해제 시각이 있다. G는 PASSED다.
+        when: 각 링크의 token 해시로 조회한다.
+        then:
+          - File의 내부 ID·PublicId, 이름, 크기, MIME, storage 참조, 검사 상태, 격리 해제 시각과 버전이 files·directory_entries 행과 일치한다.
+          - Target은 File과 같은 PublicId·이름·상태다. Ancestors는 F가 P 하나, G가 빈 목록이다.
+      - id: RP-86-DB-03
+        given: >-
+          다음 중 하나만 다른 링크를 변형별로 준비한다. 링크가 DISABLED, REVOKED, EXPIRED이거나 만료 시각이 지난 ACTIVE다.
+          Space가 ARCHIVED, DELETING, DELETED이거나 Mount가 ARCHIVED다. 대상이 TRASHED, PURGED이거나 최상위 조상이 TRASHING이다.
+        when: 각 변형을 token 해시로 조회한다.
+        then:
+          - 모든 변형에서 snapshot을 반환한다. 링크, Space, Mount, 대상과 조상의 상태는 저장값 그대로다.
+      - id: RP-86-DB-04
+        given: 영문자가 포함된 token 해시로 저장한 링크가 있다.
+        when: 저장되지 않은 해시와, 저장된 해시에서 영문자 하나의 대소문자만 바꾼 값으로 조회한다.
+        then:
+          - 두 호출 모두 성공 값 null을 반환한다.
+      - id: RP-86-DB-05
+        given: >-
+          조상 폴더가 정확히 100개인 파일의 링크를 둔다. SQL로 최상위까지 101개가 필요한 파일과 폴더의 링크,
+          부모 폴더 둘이 서로를 부모로 가리키는 파일과 폴더의 링크도 별도 데이터로 준비한다. 모든 링크에 비밀번호 해시가 있다.
+        when: 각 링크의 token 해시로 조회하고 호출 중 기록된 로그를 수집한다.
+        then:
+          - 조상이 100개인 링크는 부모부터 최상위까지 빠짐없이 순서대로 반환한다.
+          - 나머지는 조회 제한 시간 안에 InvalidOperationException을 던진다.
+          - 예외 메시지와 모든 호출의 로그에 token 해시와 비밀번호 해시가 없다.
+
+  - repository_id: RP-87
+    entrypoint: IShareLinkAccessReader.FindByIdAsync
+    provider: PostgreSQL
+    use_case: SH-11
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkAccessReader.cs
+    cases:
+      - id: RP-87-DB-01
+        given: >-
+          폴더 P 아래의 파일 F와 폴더 D를 각각 대상으로 한 링크가 있다. F의 링크는 REVOKED다.
+          RP-86-DB-03의 상태 변형도 각각 별도 데이터로 준비한다.
+        when: >-
+          F와 D의 링크를 각각 내부 ID로 조회하고 저장되지 않은 내부 ID로도 조회한다.
+          상태 변형마다 같은 링크를 RP-86에서 token 해시로, RP-87에서 내부 ID로 조회한다.
+        then:
+          - 두 링크 모두 snapshot을 반환한다. 링크, Space·Mount 상태, 대상, 조상과 F의 파일 필드가 각 행과 일치하고 D의 File은 null이다.
+          - 상태 변형마다 두 조회 모두 snapshot을 반환한다. 조상 순서를 포함해 두 snapshot의 모든 필드가 서로 일치한다.
+          - 없는 ID는 성공 값 null이다. 각 호출이 보낸 SQL 명령은 하나다.
+      - id: RP-87-DB-02
+        given: 폴더 P 아래의 공유 폴더 D에 버전 3, 시도 2, 완료 0인 링크가 있고 A가 이 링크를 한 번 읽었다.
+        when: B가 한 트랜잭션에서 링크의 정책과 버전, 완료 수, P의 상태를 바꿔 커밋한다. A가 같은 scope에서 다시 읽는다.
+        then:
+          - 첫 snapshot의 버전, 완료 수와 조상 상태는 처음 값 그대로다.
+          - 다시 읽은 snapshot에는 새 버전, 정책, 완료 수와 P의 새 상태가 함께 담긴다.
+
+  - repository_id: [RP-88, RP-89, RP-90]
+    entrypoint:
+      - IShareLinkDownloadCounter.IncrementAttemptAsync
+      - IShareLinkDownloadCounter.TryIncrementCompletedAsync
+      - IShareLinkDownloadCounter.TouchAccessAsync
+    provider: PostgreSQL
+    use_case: [SH-08, SH-09, SH-10, SH-11]
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkDownloadCounter.cs
+    notes:
+      - 세 메서드는 트랜잭션을 요구하지 않는다. 케이스마다 트랜잭션 없이 호출하고 저장을 요청하지 않는다.
+    cases:
+      - id: RP-88-DB-01
+        given: ACTIVE 링크와 REVOKED 링크가 있다. 둘 다 버전 3, 시도 2, 완료 0이고 접근 기록이 없다. Outbox는 비어 있다.
+        when: 링크마다 시도 수 증가, 완료 수 증가, 접근 시각 갱신을 차례로 호출한다.
+        then:
+          - 모두 성공하고 완료 수 증가는 true다. 독립 연결에서 두 링크 모두 시도 3, 완료 1과 전달한 접근 시각이 바로 보인다.
+          - 상태, 버전, updated_at과 정책 열은 그대로이고 Outbox 행이 없다.
+          - 각 호출은 사전 SELECT 없이 해당 링크의 내부 ID와 갱신 조건을 담은 UPDATE 한 문장만 실행한다.
+      - id: RP-88-DB-02
+        given: 지정한 내부 ID의 링크가 없다.
+        when: 세 메서드를 각각 호출한다.
+        then:
+          - 시도 수 증가와 접근 시각 갱신은 성공, 완료 수 증가는 성공 값 false다. 행이 생기지 않는다.
+      - id: RP-88-DB-03
+        given: 조건을 모두 만족하는 링크 행을 별도 연결이 잠그고 있다.
+        when: 메서드별로 호출해 잠금 대기를 확인한 뒤 호출한 연결의 PostgreSQL 세션을 종료한다. 잠금을 풀고 행을 읽는다.
+        then:
+          - 세 메서드 모두 예외 대신 DEPENDENCY_UNAVAILABLE 실패를 반환한다. 다운로드 수와 접근 시각은 그대로다.
+
+  - repository_id: RP-88
+    entrypoint: IShareLinkDownloadCounter.IncrementAttemptAsync
+    provider: PostgreSQL
+    use_case: SH-11
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkDownloadCounter.cs
+    cases:
+      - id: RP-88-DB-04
+        given: 시도 수가 0인 링크가 있다.
+        when: 독립 scope 20개에서 동시에 한 번씩 호출한다.
+        then:
+          - 모두 성공하고 시도 수는 정확히 20이다.
+
+  - repository_id: RP-89
+    entrypoint: IShareLinkDownloadCounter.TryIncrementCompletedAsync
+    provider: PostgreSQL
+    use_case: SH-11
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkDownloadCounter.cs
+    cases:
+      - id: RP-89-DB-01
+        given: >-
+          시도·완료·한도가 각각 (2, 1, 없음), (3, 1, 2), (1, 1, 없음), (3, 2, 2)인 링크 넷이 있다.
+        when: 링크마다 한 번 호출한다.
+        then:
+          - 앞의 둘은 true이고 완료 수가 2다. 뒤의 둘은 false이고 완료 수가 그대로다. CHECK 위반 오류가 나지 않는다.
+      - id: RP-89-DB-02
+        given: 시도 2, 완료 0, 한도 1인 링크 행을 별도 연결이 잠그고 있다.
+        when: A와 B가 동시에 호출해 둘 다 기다리는 것을 확인한 뒤 잠금을 푼다.
+        then:
+          - 하나만 true, 다른 하나는 false다. 완료 수는 1이다.
+      - id: RP-89-DB-03
+        given: 시도 3, 완료 1, 한도 5, 버전 3인 링크가 있다. A의 트랜잭션이 한도를 1로 낮춰 RP-85로 등록하고 저장했지만 커밋하지 않았다.
+        when: B가 호출해 A를 기다리는 것을 확인한 뒤 A를 커밋한다. A를 롤백하는 경우도 별도로 검증한다.
+        then:
+          - 커밋하면 B는 false다. 행은 완료 1, 한도 1, 버전 4다.
+          - 롤백하면 B는 true다. 행은 완료 2, 한도 5, 버전 3이다.
+
+  - repository_id: RP-90
+    entrypoint: IShareLinkDownloadCounter.TouchAccessAsync
+    provider: PostgreSQL
+    use_case: [SH-08, SH-09, SH-10]
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkDownloadCounter.cs
+    cases:
+      - id: RP-90-DB-01
+        given: >-
+          T보다 하루 앞서 만든 링크 넷이 있다. last_accessed_at은 각각 T보다 5분 앞, T보다 4분 59.999999초 앞, T보다 1초 뒤와 null이다.
+        when: 링크마다 접근 시각 T로 호출한다.
+        then:
+          - 네 호출 모두 성공한다. 첫째와 넷째만 T로 바뀌고 둘째와 셋째는 그대로다.
+      - id: RP-90-DB-02
+        given: created_at이 T이고 접근 기록이 없는 링크가 있다.
+        when: 접근 시각을 T보다 1마이크로초 앞으로 호출한 뒤 RP-82, RP-86, RP-87로 링크를 읽는다. 이어서 접근 시각 T로 호출한다.
+        then:
+          - 첫 호출은 성공하지만 last_accessed_at은 null이다. 세 조회가 모두 예외 없이 링크를 반환한다.
+          - 둘째 호출 뒤 last_accessed_at은 T다.
+      - id: RP-90-DB-03
+        given: >-
+          T보다 하루 전에 만든 링크에 접근 기록이 없다. A가 트랜잭션에서 SQL로 last_accessed_at을 T로 바꾸고 아직 커밋하지 않았다.
+        when: >-
+          B가 트랜잭션 없이 접근 시각 T+1초로 호출한다. B가 A의 행 잠금을 기다리는 것을 확인한 뒤 A를 커밋한다.
+          A를 롤백하는 경우도 별도로 검증한다.
+        then:
+          - 두 경우 모두 B는 성공한다.
+          - A가 커밋하면 last_accessed_at은 T로 유지된다. A가 롤백하면 B가 기록한 T+1초다.
+
+  - repository_id: RP-91
+    entrypoint: IShareLinkMaintenanceReader.ReadDueAsync
+    provider: PostgreSQL
+    use_case: SH-12
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkMaintenanceReader.cs
+    cases:
+      - id: RP-91-DB-01
+        given: >-
+          DISABLED인 A가 가장 먼저 만료됐고 A의 Space는 DELETING이다. ACTIVE인 B와 C는 같은 시각에 만료됐고 내부 ID는 B가 작다. B의 Mount는 보관 상태고 C의 대상은 TRASHED다.
+          D는 T에, E는 T보다 1마이크로초 뒤에 만료된다. 만료 시각이 없는 링크와, A보다 먼저 만료 시각이 지난 EXPIRED·REVOKED 링크도 있다. 내부 ID는 D가 가장 작다.
+        when: T를 기준으로 batch 크기 3과 10으로 각각 조회한다.
+        then:
+          - 3이면 A·B·C, 10이면 A·B·C·D를 이 순서로 반환한다. 끝난 링크는 batch 크기를 적용하기 전에 뺀다.
+          - 링크 필드가 행과 일치하고 Location은 각 링크의 Space·Mount PublicId다. 상태는 저장값이고 EF 추적 항목이 남지 않는다.
+      - id: RP-91-DB-02
+        given: >-
+          T에 만료되는 ACTIVE 링크 L1·L2와 DISABLED 링크 L3이 있다. 모두 버전 3이다.
+          B가 트랜잭션에서 T보다 1초 앞서 L2를 폐기하고 RP-85에 등록해 저장했지만 아직 커밋하지 않았다.
+        when: >-
+          A가 트랜잭션 없이 T를 기준으로 batch 크기 3으로 조회한다. 조회가 끝난 뒤 B가 커밋한다.
+          A는 조회한 링크마다 새 트랜잭션에서 Expire(T)를 호출하고 관찰한 버전으로 RP-85에 등록해 저장한다. 끝나면 같은 기준으로 다시 조회한다.
+        then:
+          - A의 첫 조회는 B의 잠금을 기다리지 않고 세 링크를 모두 반환한다. L2는 버전 3의 ACTIVE다.
+          - L2의 저장만 PRECONDITION_FAILED이고 L2는 버전 4의 REVOKED로 남는다.
+          - L1과 L3은 EXPIRED, 버전 4다. 두 링크에만 ShareLinkExpired가 한 건씩 있고 payload의 Space·Mount PublicId가 각 링크와 일치한다.
+          - 다시 조회하면 빈 목록이다.
+
+  - repository_id: RP-92
+    entrypoint: IShareLinkRevoker.RevokeForPurgedTargetsAsync
+    provider: PostgreSQL
+    use_case: SH-13
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkRevoker.cs
+    notes:
+      - RP-92 구현이 실제 폐기한 링크마다 TR-06의 트랜잭션에 감사를 등록한다. 반환형은 Result로 유지하고 TR-06이 저장한다.
+      - OB-SH-03은 지정하지 않은 대상의 보존과 반복·롤백 시 링크 및 Outbox를 검증한다.
+    cases:
+      - id: RP-92-DB-01
+        given: >-
+          M의 PURGED 파일 F에 ACTIVE 링크 A, DISABLED 링크 B, T보다 1마이크로초 뒤에 만료되는 ACTIVE 링크 C, T에 만료되는 ACTIVE 링크 D,
+          REVOKED 링크 E와 EXPIRED 링크 G가 있다. M의 PURGED 폴더와 S의 다른 Mount N의 PURGED 파일에도 ACTIVE 링크 H와 I가 하나씩 있다. 모두 버전 3이다.
+          링크 A에는 비밀번호 해시가 있다.
+        when: 한 트랜잭션에서 세 대상과 기준 시각 T로 두 번 호출한 뒤 한 번 저장하고 커밋한다.
+        then:
+          - A·B·C·H·I만 REVOKED, 버전 4이고 revoked_at과 updated_at이 T다. B의 disabled_at은 남는다.
+          - D·E·G는 상태, 버전과 시각이 그대로다.
+          - ShareLinkRevoked가 바뀐 링크마다 한 건씩 다섯 건 있다. 사유는 TARGET_PURGED이고 I의 Mount PublicId는 N, 나머지는 M이다.
+          - audit_events에는 A·B·C·H·I의 폐기 감사만 한 건씩 있다. 행위자는 SYSTEM, 결과는 SUCCESS이고 발생 시각은 T다.
+          - 각 감사의 Space·Mount, 링크 PublicId, 대상 유형과 PublicId가 원본과 일치한다. token 해시와 비밀번호 해시는 없다.
+      - id: RP-92-DB-02
+        given: PURGED 파일을 대상으로 한 버전 3의 ACTIVE 링크 L이 있다.
+        when: >-
+          A가 트랜잭션에서 호출하고 아직 저장하지 않은 동안 B가 링크를 비활성화해 커밋한다. A가 저장한다.
+          A는 롤백한 뒤 새 트랜잭션에서 다시 호출하고 저장·커밋한다.
+        then:
+          - B는 기다리지 않는다. A의 첫 저장은 PRECONDITION_FAILED이고 링크는 B가 저장한 버전 4의 DISABLED다.
+          - 첫 롤백 뒤 L의 폐기 감사와 ShareLinkRevoked는 없다. 두 번째 시도 뒤 L은 REVOKED, 버전 5이고 폐기 감사와 ShareLinkRevoked가 한 건씩 있다.
+      - id: RP-92-DB-03
+        given: >-
+          PURGED 폴더에 버전 3의 ACTIVE 링크가 있다. 격리된 DB에 audit_events의 INSERT를 거부하는 트리거를 둔다.
+        when: 트랜잭션에서 해당 폴더로 RP-92를 호출하고 저장을 시도한다. 실패하면 롤백한다.
+        then:
+          - 감사 저장 실패로 트랜잭션이 실패한다. 독립 연결에서 링크는 ACTIVE, 버전 3이고 revoked_at은 null이다.
+          - 해당 링크의 ShareLinkRevoked와 폐기 감사가 모두 없다.
+      - id: RP-92-DB-04
+        given: PURGED 파일 하나에 버전 3의 ACTIVE 링크 다섯 개가 있다.
+        when: 트랜잭션에서 그 파일로 RP-92를 호출하고 저장·커밋한다. 호출하는 동안 EF가 추적 중인 모든 행의 변경을 비교한 횟수를 센다.
+        then:
+          - 호출하는 동안의 비교 횟수는 0이고, 호출이 끝나면 자동 변경 감지가 다시 켜져 있다.
+          - 다섯 링크가 모두 REVOKED, 버전 4이고 revoked_at이 T다.
+
+  - repository_id: RP-93
+    entrypoint: IShareLinkCleaner.DeleteEndedAsync
+    provider: PostgreSQL
+    use_case: SH-14
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkCleaner.cs
+    notes:
+      - T는 SH-14가 현재 시각에서 90일을 빼 넘기는 cutoff다.
+    cases:
+      - id: RP-93-DB-01
+        given: >-
+          REVOKED 링크 셋의 revoked_at과 EXPIRED 링크 셋의 expires_at이 각각 T보다 1마이크로초 앞, T, T보다 1마이크로초 뒤다.
+          expires_at이 T인 EXPIRED 링크는 만료 처리가 하루 늦어 updated_at이 T+1일이다.
+          REVOKED 링크 R은 revoked_at이 T 앞이고 expires_at은 T 뒤다. expires_at이 T 앞인 ACTIVE와 DISABLED 링크도 있다. 대상 파일은 모두 ACTIVE다.
+        when: 활성 트랜잭션에서 충분히 큰 batch 크기로 호출하고 저장 없이 커밋한다. 새 트랜잭션에서 같은 기준으로 반복한다.
+        then:
+          - 5를 반환하고 revoked_at이 T 이하인 REVOKED 링크와 expires_at이 T 이하인 EXPIRED 링크만 사라진다.
+          - R과 만료 처리가 하루 늦은 링크도 사라진다. ACTIVE·DISABLED 링크와 상태 시각이 T 뒤인 링크는 그대로다.
+          - 대상 파일은 그대로이고 Outbox 행이 생기지 않는다. 반복하면 0을 반환한다.
+      - id: RP-93-DB-02
+        given: >-
+          보존 기간이 지난 링크 다섯이 있다. 상태 시각은 REVOKED인 R1, EXPIRED인 E1 순으로 오래됐고 그다음 REVOKED인 R2와 EXPIRED인 E2가 같으며 REVOKED인 R3이 가장 최근이다.
+          내부 ID는 R3이 가장 작고 R2가 E2보다 작다.
+        when: batch 크기 3으로 트랜잭션마다 한 번씩 세 번 호출하고 커밋한다.
+        then:
+          - 차례로 3, 2, 0을 반환한다. 첫 호출은 R1·E1·R2, 둘째 호출은 E2·R3을 지운다.
+      - id: RP-93-DB-03
+        given: 보존 기간이 지난 링크가 있다.
+        when: 트랜잭션 없이 호출한다. 이어서 활성 트랜잭션에서 호출한 뒤 롤백한다.
+        then:
+          - 트랜잭션 없는 호출은 InvalidOperationException을 던진다. 롤백 후 독립 연결에서 링크가 그대로 보인다.
+
+  - repository_id: RP-94
+    entrypoint: IShareLinkCleaner.DeleteForPurgedContentAsync
+    provider: PostgreSQL
+    use_case: [SH-14, TR-09]
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareLinkCleaner.cs
+    notes:
+      - T는 purgedAtCutoff다. RP-81과 이어지는 삭제와 롤백은 RP-81-DB-04·07이 다룬다.
+    cases:
+      - id: RP-94-DB-01
+        given: >-
+          PURGED 파일 A·B·C의 purged_at은 각각 T보다 1마이크로초 앞, T, T보다 1마이크로초 뒤이고 PURGED 폴더 P의 purged_at은 T다.
+          A에는 REVOKED 링크, B에는 만료 시각이 지난 ACTIVE 링크, P에는 EXPIRED 링크, C에는 REVOKED 링크가 있다.
+          TRASHED 파일에는 ACTIVE 링크가, ACTIVE 파일에는 1년 전에 폐기한 링크가 있다.
+        when: 활성 트랜잭션에서 T로 호출하고 저장 없이 커밋한다. 새 트랜잭션에서 같은 기준으로 반복한다.
+        then:
+          - 상태와 관계없이 A·B·P를 대상으로 한 링크만 사라진다. 나머지 세 링크와 모든 파일·폴더 행은 그대로다.
+          - Outbox 행이 생기지 않는다. 반복 호출은 추가 변경 없이 성공한다.
+      - id: RP-94-DB-02
+        given: 정리할 수 있는 링크가 있고 활성 트랜잭션은 없다.
+        when: 호출한다.
+        then:
+          - InvalidOperationException을 던지고 링크가 그대로다.
+
+  # Redis의 entrypoint는 P2-06에서 통합할 공통 포트다. interface는 통합 전 Core 포트를 가리킨다.
+  - entrypoint: IDownloadGrantStore.StoreAsync
+    provider: Redis
+    use_case: SH-10
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareDownloadGrantStore.cs
+    notes:
+      - USER와 SHARE_LINK는 IDownloadGrantStore를 함께 쓴다. FindByHashAsync와 RemoveAsync는 P2-06에서 추가한다.
+      - TokenHash로 만든 Redis key 하나에 grant 본문과 집계 표시를 함께 둔다. key 접두사와 필드 이름은 구현이 정한 값으로 관찰한다.
+    cases:
+      - id: SH-10-REDIS-01
+        given: >-
+          Redis 서버 시각으로 지금 발급해 5분 뒤 만료되는 SHARE_LINK grant 두 개의 용도는 각각 DOWNLOAD와 PREVIEW다.
+          두 token은 테스트에서 발급해 해시만 포트에 넘긴다. 링크·파일 내부 ID와 정책 버전은 2의 53제곱보다 큰 홀수다.
+        when: 두 grant를 저장하고 별도 연결에서 key, 값과 PTTL을 읽는다.
+        then:
+          - 두 grant 모두 각 token 해시가 들어간 key에 저장된다. SubjectType은 SHARE_LINK이고 SubjectId는 전달한 링크 내부 ID다.
+          - grant ID, 파일 내부 ID·PublicId, 용도, 정책 버전과 발급·만료 시각이 전달한 값과 일치한다. 큰 정수의 끝자리가 바뀌지 않는다.
+          - Redis에는 grant마다 key가 하나씩만 있다. GrantId 역조회용 key는 없고 두 token의 원문은 key와 값 어디에도 없다.
+          - 두 key 모두 PTTL이 양수이고 Redis 서버 시각에 PTTL을 더한 값과 만료 시각의 차이가 1초 이내다.
+          - 시도·완료 표시는 아직 없다.
+      - id: SH-10-REDIS-02
+        given: Redis 컨테이너가 중지되어 있다.
+        when: grant를 저장한다.
+        then:
+          - 명령 제한 시간 안에 DEPENDENCY_UNAVAILABLE 실패를 반환한다.
+      - id: SH-10-REDIS-03
+        given: 같은 파일에 대해 TokenHash와 GrantId가 서로 다른 USER grant U와 SHARE_LINK grant S가 있다. 두 grant의 용도는 DOWNLOAD다.
+        when: >-
+          공통 포트로 두 grant를 저장하고 각 TokenHash로 FindByHashAsync를 호출한다. S의 TokenHash로 RemoveAsync를 호출한 뒤
+          두 grant를 다시 조회하고 S의 TokenHash로 시도와 완료 표시를 각각 남긴다.
+        then:
+          - 첫 조회에서 각 grant의 SubjectType, SubjectId, GrantId와 파일 식별자가 발급 값과 일치한다.
+          - 제거 후 S는 성공 값 null이고 두 표시 모두 성공 값 false다. U는 처음과 같은 값으로 조회된다.
+          - Redis에는 U의 key만 남고 S의 key가 다시 생기지 않는다.
+
+  - entrypoint: [IDownloadGrantStore.TryMarkAttemptAsync, IDownloadGrantStore.TryMarkCompletionAsync]
+    provider: Redis
+    use_case: SH-11
+    source: docs/repositories/share-link-repositories.md
+    interface: src/CloudSharp.Core/Abstractions/Persistence/ShareLinks/IShareDownloadGrantStore.cs
+    notes:
+      - P2-06에서 두 메서드의 입력을 현재 Guid grantId에서 TokenHash로 바꾼다. SH-11은 ShareGrantStreamContext에 담긴 조회용 TokenHash를 그대로 전달한다.
+      - SH-11의 모든 입력은 SHARE_LINK의 DOWNLOAD grant다. 각 메서드는 한 Lua script에서 key의 존재를 확인하고 최초 표시만 기록한다. GrantId는 본문에 보존한다.
+    cases:
+      - id: SH-11-REDIS-01
+        given: >-
+          같은 링크로 발급한 grant G1과 G2는 TokenHash가 서로 다르다.
+          Redis 서버 시각을 기준으로 두 grant의 IssuedAt은 4분 전이고 ExpiresAt은 1분 뒤다.
+        when: >-
+          G1의 TokenHash로 시도 표시를 두 번, 완료 표시를 두 번 남긴다. 두 grant를 조회한 뒤 G2의 TokenHash로 두 표시를 한 번씩 남긴다.
+          각 호출 전후에 별도 연결로 Redis TIME과 두 grant에 속한 모든 key의 PTTL을 읽는다.
+        then:
+          - G1은 시도와 완료 모두 첫 호출만 true이고 둘째 호출은 false다. G2의 두 호출은 true다.
+          - 최초 표시와 중복 표시 전후 모두 각 key의 PTTL은 양수이고 Redis 서버 시각에 PTTL을 더한 값과 최초 ExpiresAt의 차이는 1초 이내다.
+          - 중간 조회에서는 G1에만 두 표시가 있다. 마지막에는 두 grant에 각각 시도·완료 표시가 남고 그 외의 값과 key 수는 그대로다.
+      - id: SH-11-REDIS-02
+        given: 유효한 grant가 있다.
+        when: 독립 연결 10개에서 같은 TokenHash로 동시에 표시를 남긴다. 메서드별로 별도 grant에 검증한다.
+        then:
+          - 메서드마다 정확히 하나만 true이고 나머지 아홉은 false다.
+      - id: SH-11-REDIS-03
+        given: Redis 서버 시각으로 2초 뒤 만료되는 grant를 저장한다. 이 grant의 TokenHash와 저장한 적 없는 TokenHash를 준비한다.
+        when: 5초 안에 grant의 key가 TTL로 사라지는 것을 확인한 뒤, 두 TokenHash로 각각 조회하고 시도와 완료 표시를 남긴다.
+        then:
+          - 두 조회는 성공 값 null이고 네 표시 호출은 모두 성공 값 false다. 호출 뒤에도 Redis에 key가 하나도 없다.
+      - id: SH-11-REDIS-04
+        given: 유효한 grant를 저장한 뒤 Redis 컨테이너를 중지했다.
+        when: 저장한 grant의 TokenHash로 시도와 완료 표시를 각각 남긴다.
+        then:
+          - 두 호출 모두 예외 대신 DEPENDENCY_UNAVAILABLE 실패를 반환한다.
