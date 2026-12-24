@@ -29,7 +29,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddContentServices();
         services.AddFolderServices();
         services.AddFileServices();
-        services.AddFileAnalysisServices();
+        services.AddFileAnalysisServices(configuration);
         services.AddTrashServices();
         services.AddTagServices();
         services.AddShareServices();

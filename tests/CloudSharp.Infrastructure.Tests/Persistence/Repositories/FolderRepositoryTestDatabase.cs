@@ -1,3 +1,4 @@
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.ShareLinks;
 using CloudSharp.Core.Abstractions.Persistence.Trash;
 using System.Data;
@@ -20,6 +21,7 @@ using CloudSharp.Infrastructure.Tests.Persistence.Repositories.ShareLinks;
 using Dapper;
 using FluentResults;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -65,10 +67,10 @@ internal sealed class FolderRepositoryTestDatabase(
     /// <summary>다른 Space의 ACTIVE Mount X이다.</summary>
     public long ForeignMountId { get; private set; }
 
-    public async Task StartAsync()
+    public async Task StartAsync(DbTransactionInterceptor? interceptor = null)
     {
         postgres = await RepositoryDatabase.CreateAsync(applicationName);
-        services = CreateServices(ConnectionString, trashRetentionBatchSize, logCollector);
+        services = CreateServices(ConnectionString, trashRetentionBatchSize, logCollector, interceptor);
 
         await using var scope = CreateScope();
         await scope.Context.Database.EnsureCreatedAsync();
@@ -258,7 +260,8 @@ internal sealed class FolderRepositoryTestDatabase(
         string? errorCode = null,
         int attempt = 0,
         DateTimeOffset? startedAt = null,
-        DateTimeOffset? completedAt = null)
+        DateTimeOffset? completedAt = null,
+        Guid? publicId = null)
     {
         await using var sql = await OpenConnectionAsync();
         return await sql.QuerySingleAsync<long>("""
@@ -273,7 +276,7 @@ internal sealed class FolderRepositoryTestDatabase(
             RETURNING id;
             """, new
             {
-                PublicId = Guid.CreateVersion7(),
+                PublicId = publicId ?? Guid.CreateVersion7(),
                 FileId = fileId,
                 AnalysisType = ToLabel(analysisType),
                 Status = ToLabel(status),
@@ -385,7 +388,8 @@ internal sealed class FolderRepositoryTestDatabase(
     private static ServiceProvider CreateServices(
         string connectionString,
         int trashRetentionBatchSize,
-        ShareLinkTestLogCollector? logCollector = null)
+        ShareLinkTestLogCollector? logCollector,
+        DbTransactionInterceptor? interceptor)
     {
         var services = new ServiceCollection();
         services.AddPostgreSqlPersistence(new ConfigurationBuilder()
@@ -395,6 +399,11 @@ internal sealed class FolderRepositoryTestDatabase(
                 ["Workers:TrashRetention:BatchSize"] = trashRetentionBatchSize.ToString(),
             })
             .Build());
+        if (interceptor is not null)
+        {
+            services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(interceptor));
+        }
+
         services.AddLogging(logging =>
         {
             logging.SetMinimumLevel(LogLevel.Trace);
@@ -524,6 +533,12 @@ internal sealed class FolderRepositoryScope(AsyncServiceScope scope) : IAsyncDis
     public IFileAnalysisReader AnalysisReader => scope.ServiceProvider.GetRequiredService<IFileAnalysisReader>();
     public IFileAnalysisMaintenanceReader AnalysisMaintenance =>
         scope.ServiceProvider.GetRequiredService<IFileAnalysisMaintenanceReader>();
+    public IFailedFileAnalysisReader FailedAnalyses =>
+        scope.ServiceProvider.GetRequiredService<IFailedFileAnalysisReader>();
+    public IFileAnalysisAuditWriter AnalysisAudit =>
+        scope.ServiceProvider.GetRequiredService<IFileAnalysisAuditWriter>();
+    public IFileAnalysisAuditAlerts AnalysisAuditAlerts =>
+        scope.ServiceProvider.GetRequiredService<IFileAnalysisAuditAlerts>();
     public IFileAnalysisResultPointerWriter ResultPointers =>
         scope.ServiceProvider.GetRequiredService<IFileAnalysisResultPointerWriter>();
     public IShareLinkReader ShareLinkReader => scope.ServiceProvider.GetRequiredService<IShareLinkReader>();

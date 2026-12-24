@@ -77,7 +77,7 @@ public sealed class FileConfigurationTests
             Assert.That(script, Does.Contain(
                 "CREATE UNIQUE INDEX ux_file_analyses_public_id ON file_analyses (public_id)"));
             Assert.That(script, Does.Contain(
-                "CREATE UNIQUE INDEX ux_file_analyses_execution ON file_analyses (file_id, analysis_type, schema_version, execution_sequence)"));
+                "CREATE UNIQUE INDEX ux_file_analyses_execution ON file_analyses (file_id, analysis_type, execution_sequence)"));
             Assert.That(script, Does.Contain(
                 "CREATE UNIQUE INDEX ux_file_analyses_job_id ON file_analyses (job_id) WHERE job_id IS NOT NULL"));
             Assert.That(script, Does.Contain(
@@ -86,6 +86,8 @@ public sealed class FileConfigurationTests
                 "CREATE INDEX idx_file_analyses_pending ON file_analyses (status, created_at, id)"));
             Assert.That(script, Does.Contain(
                 "CREATE INDEX idx_file_analyses_waiting_scan ON file_analyses (created_at, id) WHERE analysis_type = 'MALWARE_SCAN' AND status IN ('PENDING', 'PROCESSING')"));
+            Assert.That(script, Does.Contain(
+                "CREATE INDEX idx_file_analyses_failed_admin ON file_analyses (completed_at DESC, public_id DESC) WHERE status IN ('FAILED', 'PARTIAL')"));
             Assert.That(script, Does.Contain(
                 "CREATE INDEX idx_file_analyses_mount_type_status ON file_analyses (mount_id, analysis_type, status)"));
         });

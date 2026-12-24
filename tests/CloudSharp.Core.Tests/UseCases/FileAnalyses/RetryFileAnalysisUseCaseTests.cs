@@ -1,3 +1,5 @@
+using CloudSharp.Core.Abstractions.Observability;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Domain.DirectoryEntries;
 using CloudSharp.Core.Domain.FileAnalyses;
@@ -67,6 +69,13 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(add.Analysis.CreatedAt, Is.EqualTo(FileAnalysisTestData.Now));
         Assert.That(harness.AnalysisReads, Is.EqualTo(new[] { ((long?)mount.MountId, previous.PublicId) }));
         Assert.That(harness.LatestReads, Is.EqualTo(new[] { (file.Id, type) }));
+        Assert.That(harness.TreeLocks, Is.EqualTo(new[] { (mount.MountId, ContentTreeLockMode.Shared) }));
+        Assert.That(harness.Calls, Is.EqualTo(new[]
+        {
+            "transaction.begin", "mount.lock", "analysis.read-scoped", "file.lock-access", "file.read-access",
+            "analysis.read-latest", "analysis.add", "analysis.event-planned", "analysis.audit", "save",
+            "transaction.commit",
+        }));
         Assert.That(harness.AnalysisUpdates, Is.Empty);
         Assert.That(harness.FileUpdates, Is.Empty);
         Assert.That(harness.PointerAdvances, Is.Empty);
@@ -76,7 +85,7 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(planned.AnalysisType, Is.EqualTo(type));
         Assert.That(planned.AvailableAt, Is.EqualTo(FileAnalysisTestData.Now));
         Assert.That(planned.TransactionId, Is.EqualTo(add.TransactionId));
-        AssertAudit(harness, previous.PublicId, add.Analysis.PublicId, mount);
+        AssertAudit(harness, file, previous, mount);
         Assert.That(dto.AnalysisPublicId, Is.EqualTo(add.Analysis.PublicId));
         Assert.That(dto.AnalysisType, Is.EqualTo(type));
         Assert.That(dto.Status, Is.EqualTo(FileAnalysisStatus.Pending));
@@ -119,7 +128,13 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(add.Analysis.Status, Is.EqualTo(FileAnalysisStatus.Pending));
         Assert.That(fileUpdate.TransactionId, Is.EqualTo(add.TransactionId));
         Assert.That(harness.PlannedEvents.Single().TransactionId, Is.EqualTo(add.TransactionId));
-        AssertAudit(harness, previous.PublicId, add.Analysis.PublicId, mount);
+        AssertAudit(harness, file, previous, mount);
+        Assert.That(harness.Calls, Is.EqualTo(new[]
+        {
+            "transaction.begin", "mount.lock", "analysis.read-scoped", "file.lock-access", "file.read-access",
+            "analysis.read-latest", "scan-policy.read", "file.update", "analysis.add", "analysis.event-planned",
+            "analysis.audit", "save", "transaction.commit",
+        }));
         Assert.That(harness.ScanPolicyReadCount, Is.EqualTo(1));
         Assert.That(dto.AnalysisPublicId, Is.EqualTo(add.Analysis.PublicId));
         Assert.That(dto.ExecutionSequence, Is.EqualTo(7));
@@ -151,8 +166,43 @@ public sealed class RetryFileAnalysisUseCaseTests
         FileAnalysisTestData.Failure(result, ErrorCodes.Common.ResourceNotFound);
         Assert.That(harness.AnalysisReads, Is.EqualTo(new[] { ((long?)mount.MountId, publicId) }));
         Assert.That(harness.ScanPolicyReadCount, Is.Zero);
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
+    }
+
+    [TestCase(null, TestName = "FA-06-04 ExecuteAsync_ShouldReturnResourceNotFoundForMissingMount")]
+    [TestCase(999L, TestName = "FA-06-04 ExecuteAsync_ShouldReturnResourceNotFoundForMountOfAnotherSpace")]
+    public async Task ExecuteAsync_ShouldReturnResourceNotFoundWhenLockedMountIsOutOfScope(long? lockedSpaceId)
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var previous = FileAnalysisTestData.Analysis(file: file, status: FileAnalysisStatus.Failed);
+        harness.Seed(previous, file);
+        harness.LockedMount = lockedSpaceId is { } spaceId ? new(spaceId, MountStatus.Active) : null;
+
+        var result = await harness.Retry.ExecuteAsync(
+            new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), previous.PublicId));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.ResourceNotFound);
+        Assert.That(harness.AnalysisReads, Is.Empty);
+        Assert.That(harness.FileReads, Is.Empty);
+        harness.AssertRejectedInTransaction();
+    }
+
+    [TestCase(TestName = "FA-06-04 ExecuteAsync_ShouldPropagateMountLockFailure")]
+    public async Task ExecuteAsync_ShouldPropagateMountLockFailure()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var previous = FileAnalysisTestData.Analysis(file: file, status: FileAnalysisStatus.Failed);
+        harness.Seed(previous, file);
+        harness.TreeLockFailure = FileAnalysisTestData.Error(ErrorCodes.Common.DependencyUnavailable);
+
+        var result = await harness.Retry.ExecuteAsync(
+            new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), previous.PublicId));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        Assert.That(harness.AnalysisReads, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCaseSource(nameof(UnavailableScopeCases))]
@@ -172,8 +222,7 @@ public sealed class RetryFileAnalysisUseCaseTests
 
         FileAnalysisTestData.Failure(result, expectedError);
         Assert.That(harness.FileReads, Is.EqualTo(new[] { file.Id }));
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCaseSource(nameof(IneligibleCases))]
@@ -199,8 +248,45 @@ public sealed class RetryFileAnalysisUseCaseTests
 
         FileAnalysisTestData.Failure(result, ErrorCodes.FileAnalysis.InvalidState);
         Assert.That(harness.ScanPolicyReadCount, Is.Zero);
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
+    }
+
+    [TestCase(TestName = "FA-06-06 ExecuteAsync_ShouldRejectRepeatedRetryOfSameExecution")]
+    public async Task ExecuteAsync_ShouldRejectRepeatedRetryOfSameExecution()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File();
+        var previous = FileAnalysisTestData.Analysis(
+            file: file, type: FileAnalysisType.Metadata, status: FileAnalysisStatus.Failed, sequence: 4);
+        harness.Seed(previous, file);
+        var command = new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), previous.PublicId);
+
+        FileAnalysisTestData.Success(await harness.Retry.ExecuteAsync(command));
+        var repeated = await harness.Retry.ExecuteAsync(command);
+
+        FileAnalysisTestData.Failure(repeated, ErrorCodes.FileAnalysis.InvalidState);
+        Assert.That(harness.AnalysisAdds, Has.Count.EqualTo(1));
+        Assert.That(harness.Audits, Has.Count.EqualTo(1));
+        Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+    }
+
+    [TestCase(TestName = "FA-06-06 ExecuteAsync_ShouldRejectExecutionCancelledWhileWaitingForLock")]
+    public async Task ExecuteAsync_ShouldRejectExecutionCancelledWhileWaitingForLock()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File(scanStatus: FileScanStatus.Failed);
+        var observed = FileAnalysisTestData.Analysis(file: file, status: FileAnalysisStatus.Failed);
+        var latest = FileAnalysisTestData.Analysis(
+            file: file, status: FileAnalysisStatus.Failed, errorCode: ErrorCodes.FileAnalysis.ScanDisabled);
+        harness.Seed(observed, file);
+        harness.ScriptLatestReads(file.Id, observed.AnalysisType, latest);
+
+        var result = await harness.Retry.ExecuteAsync(
+            new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), observed.PublicId));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.FileAnalysis.InvalidState);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCaseSource(nameof(MalwarePreconditionCases))]
@@ -221,8 +307,7 @@ public sealed class RetryFileAnalysisUseCaseTests
 
         FileAnalysisTestData.Failure(result, expectedError);
         Assert.That(harness.ScanPolicyReadCount, Is.EqualTo(1));
-        harness.AssertNoWrites();
-        Assert.That(harness.Transaction.TransactionIds, Is.Empty);
+        harness.AssertRejectedInTransaction();
     }
 
     [TestCase(TestName = "FA-06-08 ExecuteAsync_ShouldRetryRescanOnceWithLatestFileVersion")]
@@ -250,6 +335,13 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(harness.Audits, Has.Count.EqualTo(2));
         Assert.That(harness.Saves, Has.Count.EqualTo(2));
         Assert.That(harness.ScanPolicyReadCount, Is.EqualTo(2));
+        Assert.That(harness.TreeLocks, Has.Count.EqualTo(2));
+        Assert.That(harness.AnalysisReads, Has.Count.EqualTo(2));
+        Assert.That(harness.LatestReads, Has.Count.EqualTo(2));
+        Assert.That(harness.Calls.Count(call => call == "file.lock-access"), Is.EqualTo(2));
+        Assert.That(harness.Calls.Skip(harness.Calls.IndexOf("transaction.rollback") + 1).Take(3),
+            Is.EqualTo(new[] { "transaction.begin", "mount.lock", "analysis.read-scoped" }));
+        Assert.That(harness.AuditAlerts, Is.Empty);
         Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
         Assert.That(harness.Transaction.CommitCount, Is.EqualTo(1));
         var committed = harness.AnalysisAdds.Last();
@@ -282,6 +374,48 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(harness.Transaction.CommitCount, Is.Zero);
         Assert.That(harness.ScanPolicyReadCount, Is.EqualTo(2));
         Assert.That(harness.CommittedCalls, Is.Empty);
+        Assert.That(harness.AuditAlerts, Is.Empty);
+    }
+
+    [TestCase(TestName = "FA-06-12 ExecuteAsync_ShouldDiscardRetryAuditWhenTheNextTransactionCannotBegin")]
+    public async Task ExecuteAsync_ShouldDiscardRetryAuditWhenTheNextTransactionCannotBegin()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File(scanStatus: FileScanStatus.Failed);
+        var previous = FileAnalysisTestData.Analysis(
+            file: file, type: FileAnalysisType.MalwareScan, status: FileAnalysisStatus.Failed);
+        harness.Seed(previous, file);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.Common.PreconditionFailed));
+        harness.Transaction.FaultAt = (2, TransactionFault.BeginUnavailable);
+
+        var result = await harness.Retry.ExecuteAsync(
+            new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), previous.PublicId));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.Common.DependencyUnavailable);
+        Assert.That(harness.Audits.Single().TransactionId, Is.EqualTo(harness.Transaction.RolledBackTransactionIds.Single()));
+        Assert.That(harness.Transaction.CommitCount, Is.Zero);
+        Assert.That(harness.AuditAlerts, Is.Empty);
+        Assert.That(harness.UnconfirmedCommits, Is.Empty);
+    }
+
+    [TestCase(TestName = "FA-06-10 ExecuteAsync_ShouldReturnInvalidStateWhenSequenceKeyConflictsOnSave")]
+    public async Task ExecuteAsync_ShouldReturnInvalidStateWhenSequenceKeyConflictsOnSave()
+    {
+        var harness = new FileAnalysisTestHarness();
+        var file = FileAnalysisTestData.File(scanStatus: FileScanStatus.Failed, version: 8);
+        var previous = FileAnalysisTestData.Analysis(
+            file: file, type: FileAnalysisType.MalwareScan, status: FileAnalysisStatus.Failed);
+        harness.Seed(previous, file);
+        harness.SaveOutcomes.Enqueue(FileAnalysisTestData.Error(ErrorCodes.FileAnalysis.InvalidState));
+
+        var result = await harness.Retry.ExecuteAsync(
+            new RetryFileAnalysisCommand(FileAnalysisTestData.MountContext(), previous.PublicId));
+
+        FileAnalysisTestData.Failure(result, ErrorCodes.FileAnalysis.InvalidState);
+        Assert.That(harness.Saves, Has.Count.EqualTo(1));
+        Assert.That(harness.Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(harness.CommittedCalls, Is.Empty);
+        Assert.That(harness.AuditAlerts, Is.Empty);
     }
 
     [TestCase(TestName = "FA-06-10 ExecuteAsync_ShouldRollbackDuplicateRetryWithoutVersionRetry")]
@@ -331,22 +465,33 @@ public sealed class RetryFileAnalysisUseCaseTests
         Assert.That(harness.RolledBackCalls, Does.Contain("file.update"));
         Assert.That(harness.RolledBackCalls, Does.Contain("analysis.add"));
         Assert.That(harness.RolledBackCalls, Does.Contain("analysis.event-planned"));
+        Assert.That(harness.AuditAlerts, Is.EqualTo(new[]
+        {
+            new RecordedAuditAlert(FileAnalysisAuditKind.Retry, file.PublicId,
+                harness.AnalysisAdds.Single().Analysis.PublicId, ErrorCodes.Common.DependencyUnavailable),
+        }));
     }
 
     private static void AssertAudit(
         FileAnalysisTestHarness harness,
-        Guid previousPublicId,
-        Guid newPublicId,
+        ContentFile file,
+        FileAnalysis previous,
         AuthorizedMountContext mount)
     {
         var audit = harness.Audits.Single().Audit;
-        Assert.That(audit.PreviousAnalysisPublicId, Is.EqualTo(previousPublicId));
-        Assert.That(audit.NewAnalysisPublicId, Is.EqualTo(newPublicId));
+        var created = harness.AnalysisAdds.Single().Analysis;
+        Assert.That(audit.FilePublicId, Is.EqualTo(file.PublicId));
+        Assert.That(audit.MountPublicId, Is.EqualTo(PublicId(300_000 + file.MountId)));
+        Assert.That(audit.AnalysisType, Is.EqualTo(previous.AnalysisType));
+        Assert.That(audit.OccurredAt, Is.EqualTo(created.CreatedAt));
+        Assert.That(audit.PreviousAnalysisPublicId, Is.EqualTo(previous.PublicId));
+        Assert.That(audit.NewAnalysisPublicId, Is.EqualTo(created.PublicId));
         Assert.That(audit.SpaceId, Is.EqualTo(mount.Space.SpaceId));
         Assert.That(audit.SpacePublicId, Is.EqualTo(mount.Space.SpacePublicId));
         Assert.That(audit.Actor.UserId, Is.EqualTo(mount.Space.UserId));
         Assert.That(audit.Actor.ActorType, Is.EqualTo(mount.Space.ActorType));
         Assert.That(audit.Reason, Is.Null);
+        Assert.That(harness.AuditAlerts, Is.Empty);
         Assert.That(harness.Audits.Single().TransactionId,
             Is.EqualTo(harness.AnalysisAdds.Single().TransactionId));
     }

@@ -337,6 +337,29 @@ public sealed class OutboxSourceWriterTests
         Assert.That(events[2].AggregatePublicId, Is.EqualTo(retry.PublicId));
     }
 
+    [Test]
+    [Property("CaseId", "OB-FA-03")]
+    public async Task Analysis_ShouldRejectDuplicateSequenceAcrossSchemaVersions()
+    {
+        var file = await database.InsertFileAsync(database.MountId, null, "sample.pdf");
+        // 도메인은 아직 버전 1만 만들 수 있으므로 다른 버전의 실행은 행으로 직접 넣는다.
+        var stored = await database.InsertFileAnalysisAsync(
+            file.Id, FileAnalysisType.Metadata, schemaVersion: 2, executionSequence: 3);
+        await using var scope = database.CreateScope();
+        Task<Result<int>> AddAsync(int sequence) => SaveAsync(scope, ct => scope.AnalysisWriter.AddAsync(
+            RequireSuccess(FileAnalysis.Create(
+                file.Id, SpaceId, database.MountId, FileAnalysisType.Metadata, 1, CreatedAt, sequence)), ct));
+
+        AssertErrorCode(await AddAsync(3), ErrorCodes.FileAnalysis.InvalidState);
+
+        Assert.That(await scope.Context.FileAnalyses.Select(x => x.Id).ToArrayAsync(), Is.EqualTo(new[] { stored }));
+        Assert.That(await scope.Context.OutboxEvents.CountAsync(), Is.Zero);
+
+        AssertSuccess(await AddAsync(4));
+        Assert.That(await scope.Context.FileAnalyses.CountAsync(), Is.EqualTo(2));
+        Assert.That(await EventTypesAsync(scope), Is.EqualTo(new[] { "FileAnalysisPlanned" }));
+    }
+
     private static Task<Result<int>> SaveAsync(FolderRepositoryScope scope, Func<CancellationToken, Task<Result>> write) =>
         scope.Executor.ExecuteAsync(async ct =>
         {

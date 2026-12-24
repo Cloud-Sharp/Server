@@ -1,5 +1,4 @@
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
-using CloudSharp.Core.Common.Errors;
 using CloudSharp.Core.Common.Results;
 using CloudSharp.Core.UseCases.FileAnalyses.Dtos;
 using FluentResults;
@@ -8,11 +7,9 @@ namespace CloudSharp.Core.UseCases.FileAnalyses.FailedListings;
 
 public sealed class ListFailedFileAnalysesUseCase : IUseCase<ListFailedFileAnalysesQuery, FileAnalysisPageDto>
 {
-    private IFailedFileAnalysisReader FailedAnalysisReader { get; } = null!;
+    private IFailedFileAnalysisReader FailedAnalysisReader { get; }
 
-    public ListFailedFileAnalysesUseCase() { }
-
-    internal ListFailedFileAnalysesUseCase(IFailedFileAnalysisReader failedAnalysisReader) =>
+    public ListFailedFileAnalysesUseCase(IFailedFileAnalysisReader failedAnalysisReader) =>
         FailedAnalysisReader = failedAnalysisReader;
 
     public async Task<Result<FileAnalysisPageDto>> ExecuteAsync(
@@ -25,11 +22,6 @@ public sealed class ListFailedFileAnalysesUseCase : IUseCase<ListFailedFileAnaly
         if (!validation.IsValid)
         {
             return validation.ToFailureResult<FileAnalysisPageDto>();
-        }
-
-        if (FailedAnalysisReader is null)
-        {
-            return Result.Fail<FileAnalysisPageDto>(CommonError.DependencyUnavailable());
         }
 
         var pageResult = await FailedAnalysisReader.ReadMountPageAsync(

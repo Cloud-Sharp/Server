@@ -305,6 +305,28 @@ public sealed class PersistenceServiceCollectionExtensionsTests
         });
     }
 
+    [TestCase(typeof(IFileAnalysisReader), typeof(FileAnalysisReader))]
+    [TestCase(typeof(IFailedFileAnalysisReader), typeof(FailedFileAnalysisReader))]
+    [TestCase(typeof(IFileAnalysisAuditWriter), typeof(FileAnalysisAuditWriter))]
+    public void AddPostgreSqlPersistence_ShouldRegisterFileAnalysisPortAsScoped(Type portType, Type implementationType)
+    {
+        var services = new ServiceCollection();
+        services.AddPostgreSqlPersistence(CreateConfiguration(
+            "Host=localhost;Database=cloudsharp;Username=cloudsharp"));
+
+        using var provider = services.BuildServiceProvider(validateScopes: true);
+        using var firstScope = provider.CreateScope();
+        using var secondScope = provider.CreateScope();
+
+        var first = firstScope.ServiceProvider.GetRequiredService(portType);
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.TypeOf(implementationType));
+            Assert.That(firstScope.ServiceProvider.GetRequiredService(portType), Is.SameAs(first));
+            Assert.That(secondScope.ServiceProvider.GetRequiredService(portType), Is.Not.SameAs(first));
+        });
+    }
+
     [Test]
     public void AddPostgreSqlPersistence_ShouldRejectMissingConnectionString()
     {

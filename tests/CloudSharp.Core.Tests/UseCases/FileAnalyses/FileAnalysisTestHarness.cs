@@ -1,5 +1,8 @@
 using System.Data;
+using System.Text.Json;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Abstractions.Observability;
+using CloudSharp.Core.Abstractions.Persistence.Contents;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Tags;
@@ -59,6 +62,12 @@ internal sealed record RecordedOutcomeEvent(
 internal sealed record RecordedScanEvent(Guid FilePublicId, FileScanStatus Status, int TransactionId);
 internal sealed record RecordedTagEvent(Guid FilePublicId, int TransactionId);
 internal sealed record RecordedAudit(FileAnalysisRetryAudit Audit, int TransactionId);
+internal sealed record RecordedDetection(FileMalwareDetectionAudit Audit, int TransactionId);
+internal sealed record RecordedAuditAlert(
+    FileAnalysisAuditKind Kind,
+    Guid FilePublicId,
+    Guid AnalysisPublicId,
+    string Cause);
 internal sealed record RecordedTagAdd(FileTag Link, int TransactionId);
 internal sealed record RecordedTagCreate(Tag Tag, int TransactionId);
 internal sealed record RecordedTagUpdate(Tag Tag, long ExpectedVersion, int TransactionId);
@@ -85,6 +94,7 @@ internal sealed record RecordedSave(
     int TagEvents,
     int TagAdds,
     int Audits,
+    int Detections,
     int TagCreates,
     int TagUpdates,
     int TagCreatedEvents);
@@ -97,6 +107,8 @@ internal sealed class FileAnalysisTestHarness
       IFileAnalysisResultPointerWriter,
       IFailedFileAnalysisReader,
       IFileAnalysisAuditWriter,
+      IFileAnalysisAuditAlerts,
+      IContentTreeLock,
       IFileAnalysisMaintenanceReader,
       IEventCollector,
       IFileAnalysisAutoTagReader,
@@ -121,6 +133,7 @@ internal sealed class FileAnalysisTestHarness
     private readonly Dictionary<long, Queue<FileAccessReadSnapshot?>> _fileReadScripts = [];
     private readonly Queue<Tag?> _keyedAutoTagReadScripts = new();
     private readonly Dictionary<long, Queue<IReadOnlyList<FileTag>>> _fileTagReadScripts = [];
+    private readonly Queue<Result<FileMetadataReadSnapshot?>> _appliedMetadataScripts = new();
 
     public FileAnalysisTestHarness()
     {
@@ -152,6 +165,11 @@ internal sealed class FileAnalysisTestHarness
     /// <summary>저장에 성공한 새 Tag다. 저장소처럼 내부 ID를 받은 snapshot으로 남는다.</summary>
     public List<RecordedTagCreate> SavedTags { get; } = [];
     public List<RecordedAudit> Audits { get; } = [];
+    public List<RecordedDetection> Detections { get; } = [];
+    public List<RecordedAuditAlert> AuditAlerts { get; } = [];
+    public List<RecordedAuditAlert> UnconfirmedCommits { get; } = [];
+    public List<(long MountId, ContentTreeLockMode Mode)> TreeLocks { get; } = [];
+    public List<long> AppliedMetadataReads { get; } = [];
     public List<RecordedPointerAdvance> PointerAdvances { get; } = [];
     public List<RecordedSave> Saves { get; } = [];
     public List<Guid> AdminFileReads { get; } = [];
@@ -183,6 +201,14 @@ internal sealed class FileAnalysisTestHarness
     public Queue<IError?> FileUpdateOutcomes { get; } = new();
     public IError? TagAddFailure { get; set; }
     public IError? AuditFailure { get; set; }
+
+    /// <summary>감사 등록이 Result 대신 던지는 예외다.</summary>
+    public Exception? AuditException { get; set; }
+
+    public IError? TreeLockFailure { get; set; }
+
+    /// <summary>Mount 잠금이 읽는 행이다. 없는 Mount는 null이다.</summary>
+    public ContentTreeMountSnapshot? LockedMount { get; set; } = new(SpaceId, MountStatus.Active);
     public IError? PointerFailure { get; set; }
     public IError? AnalysisReadFailure { get; set; }
     public IError? FileReadFailure { get; set; }
@@ -220,7 +246,7 @@ internal sealed class FileAnalysisTestHarness
 
     public ExecuteFileAnalysisUseCase Execute => new(
         this, this, this, this, this, this, this, this, this, this,
-        this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RecoverFileAnalysesUseCase Recover => new(
         this, this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings, Deliveries.Guard);
@@ -232,10 +258,10 @@ internal sealed class FileAnalysisTestHarness
     public ListAdminFailedFileAnalysesUseCase ListAdminFailed => new(this);
 
     public RetryFileAnalysisUseCase Retry => new(
-        this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public RetryAdminFileAnalysisUseCase RetryAdmin => new(
-        this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
+        this, this, this, this, this, this, this, UnitOfWork, Transaction, Clock, Settings);
 
     public void Seed(
         FileAnalysis analysis,
@@ -273,6 +299,18 @@ internal sealed class FileAnalysisTestHarness
 
     public void ScriptFileReads(long fileId, params FileAccessReadSnapshot?[] files) =>
         _fileReadScripts[fileId] = new Queue<FileAccessReadSnapshot?>(files);
+
+    /// <summary>
+    /// 반영된 메타데이터 조회의 결과를 차례로 정한다. 다 쓰면 저장된 COMPLETED·PARTIAL METADATA 중 순서가 가장 큰 결과를
+    /// 파일에 반영된 결과로 본다.
+    /// </summary>
+    public void ScriptAppliedMetadataReads(params Result<FileMetadataReadSnapshot?>[] results)
+    {
+        foreach (var result in results)
+        {
+            _appliedMetadataScripts.Enqueue(result);
+        }
+    }
 
     /// <summary>자동 태그 키 조회의 결과를 차례로 정한다. 다 쓰면 <see cref="KeyedAutoTag"/>로 돌아간다.</summary>
     public void ScriptKeyedAutoTagReads(params Tag?[] tags)
@@ -321,8 +359,19 @@ internal sealed class FileAnalysisTestHarness
         Assert.That(TagUpdates, Is.Empty);
         Assert.That(TagCreatedEvents, Is.Empty);
         Assert.That(Audits, Is.Empty);
+        Assert.That(Detections, Is.Empty);
         Assert.That(PointerAdvances, Is.Empty);
         Assert.That(Saves, Is.Empty);
+    }
+
+    /// <summary>쓰기 트랜잭션을 한 번 열어 확인만 하고, 아무것도 등록하지 않은 채 롤백했다.</summary>
+    public void AssertRejectedInTransaction()
+    {
+        AssertNoWrites();
+        Assert.That(AuditAlerts, Is.Empty);
+        Assert.That(Transaction.TransactionIds, Has.Count.EqualTo(1));
+        Assert.That(Transaction.RollbackCount, Is.EqualTo(1));
+        Assert.That(Transaction.CommitCount, Is.Zero);
     }
 
     public void AssertFailedOutcomeInTransaction(Guid analysisPublicId, string errorCode, int transactionId)
@@ -402,6 +451,7 @@ internal sealed class FileAnalysisTestHarness
         long fileId, CancellationToken cancellationToken = default)
     {
         Transaction.RequireActive();
+        Record("file.lock-access");
         return FindByIdAsync(fileId, cancellationToken);
     }
 
@@ -511,6 +561,44 @@ internal sealed class FileAnalysisTestHarness
         return Task.FromResult(Result.Ok(types));
     }
 
+    public Task<Result<FileMetadataReadSnapshot?>> ReadAppliedMetadataAsync(
+        long fileId,
+        CancellationToken cancellationToken = default)
+    {
+        Record("analysis.read-applied-metadata");
+        AppliedMetadataReads.Add(fileId);
+        if (_appliedMetadataScripts.Count > 0)
+        {
+            return Task.FromResult(_appliedMetadataScripts.Dequeue());
+        }
+
+        var applied = _analyses.Values
+            .Where(item => item.FileId == fileId && item.AnalysisType == FileAnalysisType.Metadata
+                && item.Status is FileAnalysisStatus.Completed or FileAnalysisStatus.Partial)
+            .MaxBy(item => item.ExecutionSequence);
+        if (applied is null)
+        {
+            return Task.FromResult(Result.Ok<FileMetadataReadSnapshot?>(null));
+        }
+
+        using var document = JsonDocument.Parse(applied.ResultJson!);
+        return Task.FromResult(Result.Ok<FileMetadataReadSnapshot?>(new(
+            document.RootElement.TryGetProperty("previewKind", out var kind) ? kind.GetString() : null)));
+    }
+
+    public Task<Result<ContentTreeMountSnapshot?>> AcquireAsync(
+        long mountId,
+        ContentTreeLockMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        Transaction.RequireActive();
+        Record("mount.lock");
+        TreeLocks.Add((mountId, mode));
+        return Task.FromResult(TreeLockFailure is { } failure
+            ? Result.Fail<ContentTreeMountSnapshot?>(failure)
+            : Result.Ok(LockedMount));
+    }
+
     public Task<Result> AddAsync(FileAnalysis analysis, CancellationToken cancellationToken = default)
     {
         var transactionId = Transaction.RequireActive();
@@ -606,7 +694,37 @@ internal sealed class FileAnalysisTestHarness
         var transactionId = Transaction.RequireActive();
         Record("analysis.audit");
         Audits.Add(new(audit, transactionId));
-        return Task.FromResult(AuditFailure is { } failure ? Result.Fail(failure) : Result.Ok());
+        return FinishAudit();
+    }
+
+    public Task<Result> RecordMalwareDetectionAsync(
+        FileMalwareDetectionAudit audit,
+        CancellationToken cancellationToken = default)
+    {
+        var transactionId = Transaction.RequireActive();
+        Record("analysis.audit-detection");
+        Detections.Add(new(audit, transactionId));
+        return FinishAudit();
+    }
+
+    private Task<Result> FinishAudit() => AuditException is { } exception
+        ? throw exception
+        : Task.FromResult(AuditFailure is { } failure ? Result.Fail(failure) : Result.Ok());
+
+    void IFileAnalysisAuditAlerts.Failed(
+        FileAnalysisAuditKind kind, Guid filePublicId, Guid analysisPublicId, string cause)
+    {
+        // 외부로 나가는 경보는 되돌릴 수 없으므로 트랜잭션 밖에서만 보낸다.
+        Transaction.RequireInactive();
+        Record("alert.audit-failed");
+        AuditAlerts.Add(new(kind, filePublicId, analysisPublicId, cause));
+    }
+
+    void IFileAnalysisAuditAlerts.CommitUnconfirmed(
+        FileAnalysisAuditKind kind, Guid filePublicId, Guid analysisPublicId, string cause)
+    {
+        Transaction.RequireInactive();
+        UnconfirmedCommits.Add(new(kind, filePublicId, analysisPublicId, cause));
     }
 
     public Task<Result<FileAnalysis?>> ReadAnalysisForUpdateAsync(
@@ -947,12 +1065,21 @@ internal sealed class FileAnalysisTestHarness
             link.CreatedAt, link.DeletedAt);
 }
 
+internal enum TransactionFault
+{
+    BeginUnavailable,
+    RollbackAndReplay,
+    CommitResponseLost,
+    ThrowAfterCommit,
+}
+
 internal sealed class RecordingFileAnalysisTransaction(FileAnalysisTestHarness owner) : ITransactionExecutor
 {
     private sealed record TransactionState(int Id, List<string> Calls);
 
     private TransactionState? _current;
     private int _nextTransactionId;
+    public (int TransactionId, TransactionFault Fault)? FaultAt { get; set; }
 
     public int CommitCount { get; private set; }
     public int RollbackCount { get; private set; }
@@ -997,12 +1124,35 @@ internal sealed class RecordingFileAnalysisTransaction(FileAnalysisTestHarness o
         IsolationLevel isolationLevel = IsolationLevel.ReadCommitted,
         CancellationToken cancellationToken = default)
     {
+        TransactionFault? fault = FaultAt is { } target && target.TransactionId == _nextTransactionId + 1
+            ? target.Fault : null;
+        if (fault == TransactionFault.BeginUnavailable)
+        {
+            return Result.Fail<T>(CommonError.DependencyUnavailable());
+        }
+
         var state = Begin();
         try
         {
             var result = await operation(cancellationToken);
+            if (result.IsSuccess && fault == TransactionFault.RollbackAndReplay)
+            {
+                Rollback(state);
+                return await ExecuteAsync(operation, isolationLevel, cancellationToken);
+            }
+
             Finish(state, result.IsSuccess);
-            return result;
+            if (result.IsFailed)
+            {
+                return result;
+            }
+
+            return fault switch
+            {
+                TransactionFault.CommitResponseLost => Result.Fail<T>(CommonError.DependencyUnavailable()),
+                TransactionFault.ThrowAfterCommit => throw new TimeoutException(),
+                _ => result,
+            };
         }
         catch
         {
@@ -1077,6 +1227,7 @@ internal sealed class RecordingFileAnalysisUnitOfWork(
             owner.TagEvents.Count(item => item.TransactionId == transactionId),
             owner.TagAdds.Count(item => item.TransactionId == transactionId),
             owner.Audits.Count(item => item.TransactionId == transactionId),
+            owner.Detections.Count(item => item.TransactionId == transactionId),
             owner.TagCreates.Count(item => item.TransactionId == transactionId),
             owner.TagUpdates.Count(item => item.TransactionId == transactionId),
             owner.TagCreatedEvents.Count(item => item.TransactionId == transactionId));

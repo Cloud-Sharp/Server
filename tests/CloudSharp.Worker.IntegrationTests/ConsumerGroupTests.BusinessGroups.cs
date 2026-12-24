@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using CloudSharp.Api.Hosting;
 using CloudSharp.Api.Workers;
 using CloudSharp.Core.Abstractions.Messaging;
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Processing;
 using CloudSharp.Core.Abstractions.Storage;
@@ -35,7 +36,7 @@ public sealed partial class ConsumerGroupTests
     /// </summary>
     private IHost CreateWorkerHost(
         AnalysisAdapters? analysis = null, StorageDeleter? storage = null, bool scanEnabled = true,
-        params (string Key, string Value)[] settings)
+        IFileAnalysisAuditAlerts? auditAlerts = null, params (string Key, string Value)[] settings)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -70,6 +71,7 @@ public sealed partial class ConsumerGroupTests
         services.AddSingleton<IFileAnalysisAutoTagColorSelector>(analysis);
         services.AddSingleton<ITrashFileStorageDeleter>(storage ?? new StorageDeleter());
         services.AddSingleton<IMalwareScanPolicyReader>(new ScanPolicy(scanEnabled));
+        if (auditAlerts is not null) services.AddSingleton(auditAlerts);
         WorkerHost.AddWorkerGroups(services, builder.Configuration);
         return builder.Build();
     }
@@ -188,6 +190,18 @@ public sealed partial class ConsumerGroupTests
         public string? Select(MetadataExtractionResult metadata) => metadata.Group == "image" ? "IMAGE" : null;
 
         public string Select(string magikaGroup) => "#336699";
+    }
+
+    private sealed class RecordingAuditAlerts : IFileAnalysisAuditAlerts
+    {
+        public ConcurrentQueue<(FileAnalysisAuditKind Kind, Guid FilePublicId, Guid AnalysisPublicId)> Alerts { get; } = new();
+        public ConcurrentQueue<Guid> UnconfirmedCommits { get; } = new();
+
+        public void Failed(FileAnalysisAuditKind kind, Guid filePublicId, Guid analysisPublicId, string cause) =>
+            Alerts.Enqueue((kind, filePublicId, analysisPublicId));
+
+        public void CommitUnconfirmed(FileAnalysisAuditKind kind, Guid filePublicId, Guid analysisPublicId, string cause) =>
+            UnconfirmedCommits.Enqueue(analysisPublicId);
     }
 
     private sealed class StorageDeleter : ITrashFileStorageDeleter

@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Text.Json;
 using CloudSharp.Core.Abstractions.Idempotency;
 using CloudSharp.Core.Abstractions.Transactions;
@@ -569,27 +568,6 @@ public sealed class PostgresIdempotencyStoreIntegrationTests
     public sealed record ReportRecovery(Guid ResourceId, int Revision);
 
     private sealed record ReportBusinessResult(Guid ResourceId, int Revision, string Secret);
-
-    private sealed class LoseCommitAcknowledgementInterceptor : DbTransactionInterceptor
-    {
-        private bool _armed;
-
-        internal void Arm() => _armed = true;
-
-        public override Task TransactionCommittedAsync(
-            DbTransaction transaction,
-            TransactionEndEventData eventData,
-            CancellationToken cancellationToken = default)
-        {
-            if (!_armed)
-            {
-                return Task.CompletedTask;
-            }
-
-            _armed = false;
-            throw new NpgsqlException("Simulated transport failure after commit.", new IOException());
-        }
-    }
 
     private sealed class StoredRow
     {

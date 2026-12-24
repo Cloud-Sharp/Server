@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CloudSharp.Core.Abstractions.Observability;
 using CloudSharp.Core.Abstractions.Persistence.FileAnalyses;
 using CloudSharp.Core.Abstractions.Persistence.Files;
 using CloudSharp.Core.Abstractions.Persistence.Tags;
@@ -26,6 +27,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
     private IFileAnalysisWriter AnalysisWriter { get; }
     private IFileWriter FileWriter { get; }
     private IFileAnalysisResultPointerWriter ResultPointerWriter { get; }
+    private IFileAnalysisAuditWriter AuditWriter { get; }
+    private IFileAnalysisAuditAlerts AuditAlerts { get; }
     private IFileAnalysisAutoTagReader AutoTagReader { get; }
     private ITagWriter TagWriter { get; }
     private IFileTagReader FileTagReader { get; }
@@ -46,6 +49,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         IFileAnalysisWriter analysisWriter,
         IFileWriter fileWriter,
         IFileAnalysisResultPointerWriter resultPointerWriter,
+        IFileAnalysisAuditWriter auditWriter,
+        IFileAnalysisAuditAlerts auditAlerts,
         IFileAnalysisAutoTagReader autoTagReader,
         ITagWriter tagWriter,
         IFileTagReader fileTagReader,
@@ -65,6 +70,8 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         AnalysisWriter = analysisWriter;
         FileWriter = fileWriter;
         ResultPointerWriter = resultPointerWriter;
+        AuditWriter = auditWriter;
+        AuditAlerts = auditAlerts;
         AutoTagReader = autoTagReader;
         TagWriter = tagWriter;
         FileTagReader = fileTagReader;
@@ -347,42 +354,18 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         }
     }
 
+    /// <summary>
+    /// 반영된 METADATA 결과의 종류를 읽는다. 재분석이 진행 중이거나 실패해도 앞서 반영한 결과로 썸네일을 만든다.
+    /// 반영된 결과가 없거나 생성기가 지원하지 않는 종류면 null이다.
+    /// </summary>
     private async Task<Result<string?>> ReadThumbnailPreviewKindAsync(
         long fileId,
         CancellationToken cancellationToken)
     {
-        var latest = await AnalysisReader.FindLatestAsync(fileId, FileAnalysisType.Metadata, cancellationToken);
-        if (latest.IsFailed)
-        {
-            return Result.Fail<string?>(latest.Errors);
-        }
-
-        if (latest.Value?.ResultJson is not { } json)
-        {
-            return Result.Ok<string?>(null);
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            if (!document.RootElement.TryGetProperty("previewKind", out var value)
-                || value.ValueKind != JsonValueKind.String
-                || value.GetString() is not { } previewKind
-                || previewKind is not ("IMAGE" or "VIDEO"))
-            {
-                return Result.Ok<string?>(null);
-            }
-
-            return Result.Ok<string?>(previewKind);
-        }
-        catch (JsonException)
-        {
-            return Result.Ok<string?>(null);
-        }
-        catch (InvalidOperationException)
-        {
-            return Result.Ok<string?>(null);
-        }
+        var applied = await AnalysisReader.ReadAppliedMetadataAsync(fileId, cancellationToken);
+        return applied.IsFailed
+            ? Result.Fail<string?>(applied.Errors)
+            : Result.Ok(applied.Value?.PreviewKind is "IMAGE" or "VIDEO" ? applied.Value.PreviewKind : null);
     }
 
     private async Task<Result<ExecuteFileAnalysisResultDto>> ApplyWithRetriesAsync(
@@ -390,12 +373,19 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         ExecutionOutput output,
         CancellationToken cancellationToken)
     {
-        FileAnalysis? preloaded = null;
+        FileAnalysisReadSnapshot? preloaded = null;
+        var transaction = new FileAnalysisAuditedTransaction(TransactionExecutor, AuditWriter, AuditAlerts);
         for (var attempt = 0; ; attempt++)
         {
-            var applied = await TransactionExecutor.ExecuteAsync(
-                ct => ApplyOnceAsync(command, output, ct, preloaded),
-                cancellationToken: cancellationToken);
+            var applied = await transaction.ExecuteAsync(
+                ct =>
+                {
+                    // 충돌 뒤 읽은 객체는 반영 중에 변경된다. 콜백을 다시 실행하면 DB에서 새로 읽는다.
+                    var execution = preloaded;
+                    preloaded = null;
+                    return ApplyOnceAsync(command, output, transaction, ct, execution);
+                },
+                cancellationToken);
             if (applied.IsSuccess)
             {
                 if (applied.Value.AssetKeyToDelete is { } assetKey)
@@ -428,18 +418,19 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
                 return Result.Ok(Stored(current));
             }
 
-            preloaded = current;
+            preloaded = latest.Value;
         }
     }
 
     private async Task<Result<ApplicationResult>> ApplyOnceAsync(
         ExecuteFileAnalysisCommand command,
         ExecutionOutput output,
+        IFileAnalysisAuditWriter auditWriter,
         CancellationToken cancellationToken,
-        FileAnalysis? preloaded)
+        FileAnalysisReadSnapshot? preloaded)
     {
-        FileAnalysis? current = preloaded;
-        if (current is null)
+        var execution = preloaded;
+        if (execution is null)
         {
             var read = await AnalysisReader.ReadAsync(command.AnalysisPublicId, cancellationToken);
             if (read.IsFailed)
@@ -447,9 +438,12 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
                 return Result.Fail<ApplicationResult>(read.Errors);
             }
 
-            current = read.Value?.Analysis;
+            execution = read.Value;
         }
-        if (current is null
+
+        var current = execution?.Analysis;
+        if (execution is null
+            || current is null
             || current.Status != FileAnalysisStatus.Processing
             || current.JobId != command.JobId)
         {
@@ -506,7 +500,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
         switch (analysis.AnalysisType)
         {
             case FileAnalysisType.MalwareScan:
-                applied = await ApplyMalwareResultAsync(analysis, output, now, cancellationToken);
+                applied = await ApplyMalwareResultAsync(execution, output, auditWriter, now, cancellationToken);
                 break;
             case FileAnalysisType.Metadata:
                 applied = target is not null && !IsUnavailable(target)
@@ -577,7 +571,7 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
             && errorCode is not (ErrorCodes.FileAnalysis.TargetUnavailable or ErrorCodes.FileAnalysis.ScanDisabled))
         {
             var applied = await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
-                .ExecuteAsync(analysis.FileId, FileScanStatus.Failed, cancellationToken);
+                .FailAsync(analysis.FileId, cancellationToken);
             if (applied.IsFailed)
             {
                 return Result.Fail<ApplicationResult>(applied.Errors);
@@ -621,19 +615,20 @@ public sealed class ExecuteFileAnalysisUseCase : IUseCase<ExecuteFileAnalysisCom
     }
 
     private async Task<Result> ApplyMalwareResultAsync(
-        FileAnalysis analysis,
+        FileAnalysisReadSnapshot execution,
         ExecutionOutput output,
+        IFileAnalysisAuditWriter auditWriter,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         var verdict = output.MalwareScan!.Verdict;
         var outcome = verdict == MalwareScanVerdict.Malicious
             ? FileScanStatus.Malicious
-            : analysis.Status == FileAnalysisStatus.Partial
+            : execution.Analysis.Status == FileAnalysisStatus.Partial
                 ? FileScanStatus.Failed
                 : FileScanStatus.Passed;
         return await new ApplyMalwareScanResultStep(FileAccessReader, FileWriter, now)
-            .ExecuteAsync(analysis.FileId, outcome, cancellationToken);
+            .ApplyVerdictAsync(execution, outcome, auditWriter, cancellationToken);
     }
 
     private async Task<Result> ApplyMetadataResultAsync(

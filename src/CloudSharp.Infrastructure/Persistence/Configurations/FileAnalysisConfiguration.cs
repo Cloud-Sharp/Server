@@ -68,11 +68,11 @@ public sealed class FileAnalysisConfiguration : IEntityTypeConfiguration<FileAna
             .HasConstraintName("fk_file_analyses_file");
 
         builder.HasIndex(analysis => analysis.PublicId).IsUnique().HasDatabaseName("ux_file_analyses_public_id");
+        // 실행 순서는 schema version이 바뀌어도 이어지므로 버전을 키에 넣지 않는다.
         builder.HasIndex(analysis => new
             {
                 analysis.FileId,
                 analysis.AnalysisType,
-                analysis.SchemaVersion,
                 analysis.ExecutionSequence,
             })
             .IsUnique()
@@ -95,6 +95,11 @@ public sealed class FileAnalysisConfiguration : IEntityTypeConfiguration<FileAna
         builder.HasIndex(analysis => new { analysis.CreatedAt, analysis.Id })
             .HasFilter("analysis_type = 'MALWARE_SCAN' AND status IN ('PENDING', 'PROCESSING')")
             .HasDatabaseName("idx_file_analyses_waiting_scan");
+        // RP-105가 전체 실패를 최근 순으로 읽는다. 큰 Mount의 RP-104도 이 인덱스를 쓴다.
+        builder.HasIndex(analysis => new { analysis.CompletedAt, analysis.PublicId })
+            .IsDescending()
+            .HasFilter("status IN ('FAILED', 'PARTIAL')")
+            .HasDatabaseName("idx_file_analyses_failed_admin");
         builder.HasIndex(analysis => new { analysis.MountId, analysis.AnalysisType, analysis.Status })
             .HasDatabaseName("idx_file_analyses_mount_type_status");
     }
